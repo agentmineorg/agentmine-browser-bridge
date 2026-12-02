@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Autonomous Browser Bridge</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <img src="../icons/icon48.png" alt="Logo" class="logo" />
+        <div>
+          <h1>Browser Bridge</h1>
+          <p class="subtitle">MCP Local · Zero-Exposure</p>
+        </div>
+      </div>
+      <div class="native-status">
+        <span id="native-dot" class="dot dot-off"></span>
+        <span id="native-label">Sin host</span>
+        <button id="reconnect-btn" class="icon-btn" title="Reconectar Native Host">↻</button>
+      </div>
+    </header>
+
+    <section class="control-bar">
+      <button id="global-pause-btn" class="btn btn-secondary">Pausar agentes</button>
+      <button id="stop-all-btn" class="btn btn-danger">Detener todo</button>
+    </section>
+
+    <section id="approvals-section" class="card card-warn hidden">
+      <div class="section-head">
+        <h2>Confirmaciones 1-clic</h2>
+        <span id="approvals-count" class="badge badge-warn">0</span>
+      </div>
+      <div id="approvals-list" class="stack"></div>
+    </section>
+
+    <section id="human-section" class="card card-info hidden">
+      <div class="section-head">
+        <h2>Paso humano requerido</h2>
+        <span id="human-count" class="badge badge-info">0</span>
+      </div>
+      <div id="human-list" class="stack"></div>
+    </section>
+
+    <section class="card" id="current-tab-card">
+      <div class="section-head">
+        <h2>Pestaña actual</h2>
+        <span id="current-policy-badge" class="badge badge-off">Inactiva</span>
+      </div>
+      <div id="current-host" class="host-name">—</div>
+      <p id="current-reason" class="muted small"></p>
+
+      <div id="current-controls" class="current-controls hidden">
+        <label class="toggle-row">
+          <span>Permitir agente en este dominio</span>
+          <input type="checkbox" id="current-enable-toggle" />
+        </label>
+
+        <div class="risk-group" id="current-risk-group">
+          <button type="button" class="risk-btn risk-green" data-level="autonomous">
+            <span class="risk-dot"></span>Autónomo
+          </button>
+          <button type="button" class="risk-btn risk-yellow" data-level="confirm">
+            <span class="risk-dot"></span>1-clic
+          </button>
+          <button type="button" class="risk-btn risk-red" data-level="blocked">
+            <span class="risk-dot"></span>Bloqueado
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <h2>Allowlist de dominios</h2>
+        <span id="allowlist-count" class="badge badge-neutral">0</span>
+      </div>
+      <form id="add-domain-form" class="add-form">
+        <input
+          id="add-domain-input"
+          type="text"
+          placeholder="ej. labs.google, studio.youtube.com"
+          autocomplete="off"
+        />
+        <select id="add-domain-level" aria-label="Nivel de riesgo">
+          <option value="autonomous">Autónomo</option>
+          <option value="confirm" selected>1-clic</option>
+          <option value="blocked">Bloqueado</option>
+        </select>
+        <button type="submit" class="btn btn-primary">+</button>
+      </form>
+      <p id="add-domain-error" class="error-text hidden"></p>
+      <div id="allowlist-list" class="allowlist"></div>
+    </section>
+
+    <footer class="footer">
+      <span id="footer-hint">Inactiva por defecto en todos los sitios.</span>
+    </footer>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

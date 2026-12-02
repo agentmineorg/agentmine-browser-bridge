@@ -1,0 +1,602 @@
+(() => {
+  if (window.__ABB_CONTENT_SCRIPT_LOADED__) return;
+  window.__ABB_CONTENT_SCRIPT_LOADED__ = true;
+
+  const OVERLAY_HOST_ID = 'agentmine-browser-bridge-overlay-host';
+  const BLOCKED_TEXT_RE =
+    /\b(pay\s*now|place\s*order|confirm\s*payment|complete\s*purchase|submit\s*payment|wire\s*transfer|send\s*money|transfer\s*funds|delete\s*(my\s*)?account|permanently\s*delete\s*account|close\s*(my\s*)?account|deactivate\s*account|checkout\s*now)\b/i;
+
+  const refMap = new Map(); // refId -> Element
+  let overlayRoot = null;
+  let overlayState = {
+    visible: false,
+    paused: false,
+    status: 'idle',
+    actionLabel: '',
+    approval: null,
+    humanStep: null,
+  };
+
+  function maskSecret(value) {
+    const str = String(value ?? '');
+    if (!str) return '';
+    if (str.length <= 8) return '••••••••';
+    return `${str.slice(0, 4)}••••${str.slice(-4)}`;
+  }
+
+  function isElementVisible(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    if (el.id === OVERLAY_HOST_ID || el.closest(`#${OVERLAY_HOST_ID}`)) return false;
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function inferRole(el) {
+    const explicit = el.getAttribute('role');
+    if (explicit) return explicit.toLowerCase();
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'button') return 'button';
+    if (tag === 'a' && el.hasAttribute('href')) return 'link';
+    if (tag === 'textarea') return 'textbox';
+    if (tag === 'select') return 'combobox';
+    if (tag === 'input') {
+      const type = (el.getAttribute('type') || 'text').toLowerCase();
+      if (['button', 'submit', 'reset'].includes(type)) return 'button';
+      if (type === 'checkbox') return 'checkbox';
+      if (type === 'radio') return 'radio';
+      if (type === 'search') return 'searchbox';
+      return 'textbox';
+    }
+    if (tag === 'video') return 'video';
+    if (/^h[1-6]$/.test(tag)) return 'heading';
+    if (tag === 'dialog') return 'dialog';
+    if (el.isContentEditable) return 'textbox';
+    return null;
+  }
+
+  function getAccessibleName(el) {
+    const ariaLabel = el.getAttribute('aria-label');
+    if (ariaLabel && ariaLabel.trim()) return ariaLabel.trim();
+
+    const labelledBy = el.getAttribute('aria-labelledby');
+    if (labelledBy) {
+      const parts = labelledBy
+        .split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent?.trim())
+        .filter(Boolean);
+      if (parts.length > 0) return parts.join(' ');
+    }
+
+    if (el.id) {
+      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (lbl?.textContent?.trim()) return lbl.textContent.trim();
+    }
+
+    const parentLabel = el.closest('label');
+    if (parentLabel?.textContent?.trim()) {
+      return parentLabel.textContent.trim().slice(0, 120);
+    }
+
+    const placeholder = el.getAttribute('placeholder');
+    if (placeholder && placeholder.trim()) return placeholder.trim();
+
+    const title = el.getAttribute('title');
+    if (title && title.trim()) return title.trim();
+
+    const alt = el.getAttribute('alt');
+    if (alt && alt.trim()) return alt.trim();
+
+    const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    return text.slice(0, 140);
+  }
+
+  function isSecretLikeElement(el) {
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (tag === 'input' && type === 'password') return true;
+    const hint = [
+      el.getAttribute('name'),
+      el.getAttribute('id'),
+      el.getAttribute('aria-label'),
+      el.getAttribute('data-secret'),
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return /\b(password|passcode|secret|api[-_ ]?key|token)\b/.test(hint);
+  }
+
+  function detectHumanChallenge() {
+    // Passive detection only — NEVER bypasses CAPTCHAs, 2FA, or logins.
+    const captchaSelectors = [
+      'iframe[src*="recaptcha"]',
+      'iframe[src*="hcaptcha"]',
+      'iframe[src*="challenges.cloudflare.com"]',
+      '.g-recaptcha',
+      '.h-captcha',
+      '.cf-turnstile',
+      '[data-sitekey]',
+    ];
+    for (const sel of captchaSelectors) {
+      const found = document.querySelector(sel);
+      if (found && isElementVisible(found)) {
+        return {
+          detected: true,
+          type: 'captcha',
+          message: 'Se detectó una verificación CAPTCHA/anti-bot. Completa el desafío manualmente y reanuda.',
+        };
+      }
+    }
+
+    const otpInput = document.querySelector(
+      'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="totp" i], input[name*="2fa" i]'
+    );
+    if (otpInput && isElementVisible(otpInput)) {
+      return {
+        detected: true,
+        type: '2fa',
+        message: 'Se detectó un paso de verificación en dos pasos (2FA/OTP). Ingrésalo manualmente y reanuda.',
+      };
+    }
+
+    const pwdInput = document.querySelector('input[type="password"]');
+    if (pwdInput && isElementVisible(pwdInput)) {
+      return {
+        detected: true,
+        type: 'login',
+        message: 'Se detectó un formulario de inicio de sesión. Inicia sesión manualmente y reanuda.',
+      };
+    }
+
+    return { detected: false, type: null, message: null };
+  }
+
+  function detectMediaInfo() {
+    const videos = [...document.querySelectorAll('video')].filter(isElementVisible);
+    const readyVideo = videos.find((v) => v.readyState >= 2 || Boolean(v.currentSrc || v.src));
+    return {
+      videoCount: videos.length,
+      ready: Boolean(readyVideo),
+      durationSec:
+        readyVideo && Number.isFinite(readyVideo.duration) && readyVideo.duration > 0
+          ? Math.round(readyVideo.duration * 10) / 10
+          : null,
+    };
+  }
+
+  function buildA11ySnapshot(maxNodes = 180) {
+    refMap.clear();
+    const nodes = [];
+    let counter = 0;
+
+    const selector = [
+      'a[href]',
+      'button',
+      'input',
+      'textarea',
+      'select',
+      '[role]',
+      '[contenteditable="true"]',
+      'h1, h2, h3',
+      'video',
+      '[data-secret]',
+      'code',
+    ].join(',');
+
+    const elements = document.querySelectorAll(selector);
+    for (const el of elements) {
+      if (nodes.length >= maxNodes) break;
+      if (!isElementVisible(el)) continue;
+      if (el.getAttribute('aria-hidden') === 'true') continue;
+
+      const role = inferRole(el) || (el.hasAttribute('data-secret') ? 'code' : null);
+      if (!role) continue;
+
+      const name = getAccessibleName(el);
+      // Skip empty generic headings/containers
+      if (!name && !['textbox', 'combobox', 'searchbox', 'video', 'checkbox', 'radio'].includes(role)) {
+        continue;
+      }
+
+      counter += 1;
+      const refId = `e${counter}`;
+      refMap.set(refId, el);
+
+      const node = {
+        refId,
+        role,
+        name: name.slice(0, 140),
+      };
+
+      if (el.hasAttribute('placeholder')) {
+        node.placeholder = el.getAttribute('placeholder');
+      }
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') {
+        node.disabled = true;
+      }
+      if (role === 'checkbox' || role === 'radio') {
+        node.checked = Boolean(el.checked);
+      }
+      if (role === 'textbox' || role === 'searchbox' || role === 'combobox') {
+        if (isSecretLikeElement(el)) {
+          node.value = '[REDACTED_SECRET_FIELD]';
+          node.sensitive = true;
+        } else {
+          const val = el.isContentEditable ? el.textContent || '' : el.value || '';
+          if (val) node.value = String(val).slice(0, 120);
+        }
+      }
+      if (role === 'combobox' && el.tagName.toLowerCase() === 'select') {
+        node.options = [...el.options].slice(0, 20).map((o) => ({
+          value: o.value,
+          label: o.textContent.trim(),
+        }));
+      }
+
+      nodes.push(node);
+    }
+
+    return {
+      url: window.location.href,
+      title: document.title || '',
+      nodeCount: nodes.length,
+      nodes,
+      humanChallenge: detectHumanChallenge(),
+      media: detectMediaInfo(),
+    };
+  }
+
+  function setInputValue(el, value) {
+    el.focus();
+    if (el.isContentEditable) {
+      el.textContent = value;
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+    const proto =
+      el.tagName.toLowerCase() === 'textarea'
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) {
+      setter.call(el, value);
+    } else {
+      el.value = value;
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  async function runStructuredAction({ action, refId, value, timeoutMs = 15000 }) {
+    if (action === 'scroll') {
+      const dir = String(value || 'down').toLowerCase();
+      if (dir === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
+      else if (dir === 'bottom') window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+      else if (dir === 'up') window.scrollBy({ top: -500, behavior: 'smooth' });
+      else window.scrollBy({ top: 500, behavior: 'smooth' });
+      return { ok: true, status: 'scrolled', direction: dir };
+    }
+
+    if (action === 'wait_for') {
+      const query = String(value || '').trim();
+      const deadline = Date.now() + Number(timeoutMs || 15000);
+      while (Date.now() <= deadline) {
+        if (!query) return { ok: true, status: 'ready' };
+        let matched = false;
+        try {
+          const bySel = document.querySelector(query);
+          if (bySel && isElementVisible(bySel)) matched = true;
+        } catch {
+          // Treat as plain text search
+        }
+        if (!matched && (document.body?.innerText || '').toLowerCase().includes(query.toLowerCase())) {
+          matched = true;
+        }
+        if (matched) return { ok: true, status: 'found', query };
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      return { ok: false, status: 'timeout', query };
+    }
+
+    if (action === 'press_key') {
+      const target = (refId && refMap.get(refId)) || document.activeElement || document.body;
+      const key = String(value || 'Enter');
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      target.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+      return { ok: true, status: 'key_pressed', key };
+    }
+
+    const el = refMap.get(refId);
+    if (!el || !el.isConnected) {
+      throw new Error(`Elemento "${refId}" no encontrado o expiró. Toma un nuevo browser_snapshot_a11y.`);
+    }
+
+    const label = getAccessibleName(el);
+    if (BLOCKED_TEXT_RE.test(label)) {
+      throw new Error(`Acción bloqueada permanentemente sobre "${label}".`);
+    }
+
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+
+    if (action === 'click') {
+      el.click();
+      return { ok: true, status: 'clicked', refId, label };
+    }
+
+    if (action === 'fill') {
+      setInputValue(el, String(value ?? ''));
+      return { ok: true, status: 'filled', refId, label };
+    }
+
+    if (action === 'select') {
+      if (el.tagName.toLowerCase() === 'select') {
+        const want = String(value ?? '');
+        const opt = [...el.options].find(
+          (o) => o.value === want || o.textContent.trim().toLowerCase() === want.toLowerCase()
+        );
+        if (!opt) {
+          throw new Error(`Opción "${want}" no encontrada en select ${refId}.`);
+        }
+        el.value = opt.value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return { ok: true, status: 'selected', refId, value: opt.value };
+      }
+      el.click();
+      return { ok: true, status: 'clicked_combobox', refId };
+    }
+
+    throw new Error(`Acción no soportada: ${action}`);
+  }
+
+  function resolveSecretElement(refId, cssSelector) {
+    if (refId && refMap.has(refId)) {
+      const el = refMap.get(refId);
+      if (el && el.isConnected) return el;
+    }
+    if (cssSelector) {
+      try {
+        const el = document.querySelector(cssSelector);
+        if (el) return el;
+      } catch {
+        // invalid selector
+      }
+    }
+    return null;
+  }
+
+  function readElementRawText(el) {
+    if (!el) return '';
+    if ('value' in el && typeof el.value === 'string' && el.value.trim()) {
+      return el.value.trim();
+    }
+    return (el.textContent || '').trim();
+  }
+
+  // --- Floating Shadow-DOM Active Agent Indicator + 1-Click Approval / Human Step Card ---
+
+  function ensureOverlay() {
+    if (overlayRoot) return overlayRoot;
+    const host = document.createElement('div');
+    host.id = OVERLAY_HOST_ID;
+    host.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:2147483647;font-family:Inter,system-ui,-apple-system,sans-serif;';
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>
+        .abb-wrap { display: flex; flex-direction: column; gap: 10px; align-items: flex-end; }
+        .abb-pill {
+          display: inline-flex; align-items: center; gap: 10px;
+          background: rgba(11, 17, 32, 0.94); color: #F8FAFC;
+          border: 1px solid rgba(56, 189, 248, 0.45);
+          border-radius: 999px; padding: 8px 14px;
+          box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+          font-size: 12px; line-height: 1.2;
+        }
+        .abb-pill.paused { border-color: rgba(148, 163, 184, 0.5); }
+        .abb-dot {
+          width: 8px; height: 8px; border-radius: 50%; background: #22C55E;
+          box-shadow: 0 0 8px #22C55E;
+        }
+        .abb-pill.paused .abb-dot { background: #94A3B8; box-shadow: none; }
+        .abb-title { font-weight: 600; letter-spacing: 0.01em; }
+        .abb-sub { color: #94A3B8; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .abb-btn {
+          border: 1px solid rgba(148,163,184,0.3); background: #1E293B; color: #F8FAFC;
+          border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+        }
+        .abb-btn:hover { background: #334155; }
+        .abb-btn.stop { border-color: rgba(239,68,68,0.5); color: #FCA5A5; }
+        .abb-btn.approve { background: #16A34A; border-color: #22C55E; color: #FFFFFF; }
+        .abb-btn.approve:hover { background: #15803D; }
+        .abb-card {
+          width: 320px; background: rgba(11, 17, 32, 0.97); color: #F8FAFC;
+          border: 1px solid rgba(245, 158, 11, 0.6); border-radius: 14px; padding: 14px;
+          box-shadow: 0 14px 36px rgba(0,0,0,0.55); font-size: 12px;
+        }
+        .abb-card-h { font-weight: 700; font-size: 13px; margin-bottom: 6px; color: #FDE68A; }
+        .abb-card-p { color: #CBD5E1; margin: 0 0 10px 0; line-height: 1.4; }
+        .abb-card-actions { display: flex; gap: 8px; justify-content: flex-end; }
+        .hidden { display: none !important; }
+      </style>
+      <div class="abb-wrap hidden" id="abb-wrap">
+        <div class="abb-card hidden" id="abb-approval-card">
+          <div class="abb-card-h" id="abb-approval-title"></div>
+          <p class="abb-card-p" id="abb-approval-summary"></p>
+          <div class="abb-card-actions">
+            <button class="abb-btn stop" id="abb-deny-btn">Rechazar</button>
+            <button class="abb-btn approve" id="abb-approve-btn">Aprobar 1-clic</button>
+          </div>
+        </div>
+        <div class="abb-card hidden" id="abb-human-card">
+          <div class="abb-card-h" id="abb-human-title">Paso humano requerido</div>
+          <p class="abb-card-p" id="abb-human-instructions"></p>
+          <div class="abb-card-actions">
+            <button class="abb-btn stop" id="abb-human-cancel">Cancelar</button>
+            <button class="abb-btn approve" id="abb-human-resume">Reanudar agente</button>
+          </div>
+        </div>
+        <div class="abb-pill" id="abb-pill">
+          <span class="abb-dot"></span>
+          <span class="abb-title" id="abb-pill-title">Agente activo</span>
+          <span class="abb-sub" id="abb-pill-sub"></span>
+          <button class="abb-btn" id="abb-pause-btn">Pausar</button>
+          <button class="abb-btn stop" id="abb-stop-btn">Detener</button>
+        </div>
+      </div>
+    `;
+
+    shadow.getElementById('abb-pause-btn').addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'abb_tab_pause' }).catch(() => {});
+    });
+    shadow.getElementById('abb-stop-btn').addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'abb_tab_stop' }).catch(() => {});
+    });
+    shadow.getElementById('abb-approve-btn').addEventListener('click', () => {
+      if (overlayState.approval?.id) {
+        chrome.runtime
+          .sendMessage({
+            type: 'abb_resolve_approval',
+            approvalId: overlayState.approval.id,
+            approved: true,
+          })
+          .catch(() => {});
+      }
+    });
+    shadow.getElementById('abb-deny-btn').addEventListener('click', () => {
+      if (overlayState.approval?.id) {
+        chrome.runtime
+          .sendMessage({
+            type: 'abb_resolve_approval',
+            approvalId: overlayState.approval.id,
+            approved: false,
+          })
+          .catch(() => {});
+      }
+    });
+    shadow.getElementById('abb-human-resume').addEventListener('click', () => {
+      if (overlayState.humanStep?.id) {
+        chrome.runtime
+          .sendMessage({
+            type: 'abb_resolve_human_step',
+            stepId: overlayState.humanStep.id,
+            resumed: true,
+          })
+          .catch(() => {});
+      }
+    });
+    shadow.getElementById('abb-human-cancel').addEventListener('click', () => {
+      if (overlayState.humanStep?.id) {
+        chrome.runtime
+          .sendMessage({
+            type: 'abb_resolve_human_step',
+            stepId: overlayState.humanStep.id,
+            resumed: false,
+          })
+          .catch(() => {});
+      }
+    });
+
+    (document.documentElement || document.body).appendChild(host);
+    overlayRoot = shadow;
+    return shadow;
+  }
+
+  function renderOverlay(nextState) {
+    overlayState = { ...overlayState, ...nextState };
+    const root = ensureOverlay();
+    const wrap = root.getElementById('abb-wrap');
+    const pill = root.getElementById('abb-pill');
+    const pillTitle = root.getElementById('abb-pill-title');
+    const pillSub = root.getElementById('abb-pill-sub');
+    const pauseBtn = root.getElementById('abb-pause-btn');
+    const approvalCard = root.getElementById('abb-approval-card');
+    const humanCard = root.getElementById('abb-human-card');
+
+    if (!overlayState.visible) {
+      wrap.classList.add('hidden');
+      return;
+    }
+    wrap.classList.remove('hidden');
+
+    pill.classList.toggle('paused', Boolean(overlayState.paused));
+    pillTitle.textContent = overlayState.paused ? 'Agente pausado' : 'Agente activo';
+    pillSub.textContent = overlayState.actionLabel || '';
+    pauseBtn.textContent = overlayState.paused ? 'Reanudar' : 'Pausar';
+
+    if (overlayState.approval) {
+      approvalCard.classList.remove('hidden');
+      root.getElementById('abb-approval-title').textContent = overlayState.approval.title || 'Confirmación 1-clic';
+      root.getElementById('abb-approval-summary').textContent = overlayState.approval.summary || '';
+    } else {
+      approvalCard.classList.add('hidden');
+    }
+
+    if (overlayState.humanStep) {
+      humanCard.classList.remove('hidden');
+      root.getElementById('abb-human-title').textContent = `Paso humano (${overlayState.humanStep.reason})`;
+      root.getElementById('abb-human-instructions').textContent = overlayState.humanStep.instructions || '';
+    } else {
+      humanCard.classList.add('hidden');
+    }
+  }
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    (async () => {
+      switch (msg?.type) {
+        case 'abb_snapshot_a11y': {
+          const snap = buildA11ySnapshot(msg.maxNodes || 180);
+          sendResponse(snap);
+          return;
+        }
+        case 'abb_inspect_ref': {
+          const el = refMap.get(msg.refId);
+          sendResponse({
+            found: Boolean(el && el.isConnected),
+            role: el ? inferRole(el) : null,
+            label: el ? getAccessibleName(el) : '',
+          });
+          return;
+        }
+        case 'abb_act': {
+          const res = await runStructuredAction(msg);
+          sendResponse(res);
+          return;
+        }
+        case 'abb_extract_secret_preview': {
+          const el = resolveSecretElement(msg.refId, msg.cssSelector);
+          const val = readElementRawText(el);
+          sendResponse({
+            found: Boolean(el && val),
+            masked: maskSecret(val),
+            length: val.length,
+          });
+          return;
+        }
+        case 'abb_extract_secret_value': {
+          const el = resolveSecretElement(msg.refId, msg.cssSelector);
+          const val = readElementRawText(el);
+          sendResponse({
+            found: Boolean(el && val),
+            rawValue: val,
+          });
+          return;
+        }
+        case 'abb_overlay_update': {
+          renderOverlay(msg.payload || {});
+          sendResponse({ ok: true });
+          return;
+        }
+        default:
+          sendResponse({ ok: false, error: 'Unknown content message' });
+      }
+    })().catch((err) => {
+      sendResponse({ ok: false, error: err?.message || String(err) });
+    });
+    return true;
+  });
+})();

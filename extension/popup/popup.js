@@ -1,0 +1,324 @@
+const RISK_LABELS = {
+  autonomous: { label: 'Autónomo', badge: 'badge-green' },
+  confirm: { label: 'Confirmación 1-clic', badge: 'badge-warn' },
+  blocked: { label: 'Bloqueado', badge: 'badge-red' },
+};
+
+let latestState = null;
+
+function sendBg(msg) {
+  return chrome.runtime.sendMessage(msg);
+}
+
+function el(id) {
+  return document.getElementById(id);
+}
+
+function render(state) {
+  latestState = state;
+
+  // Native Host status
+  const dot = el('native-dot');
+  const label = el('native-label');
+  dot.className = `dot ${state.nativeConnected ? 'dot-on' : 'dot-off'}`;
+  label.textContent = state.nativeConnected ? 'Host activo' : 'Sin host';
+  label.title = state.nativeLastError || state.hostName;
+
+  // Global pause button
+  const pauseBtn = el('global-pause-btn');
+  pauseBtn.textContent = state.globalPaused ? 'Reanudar agentes' : 'Pausar agentes';
+
+  // Pending 1-click approvals
+  const approvalsSec = el('approvals-section');
+  const approvalsList = el('approvals-list');
+  approvalsList.textContent = '';
+  const approvals = state.pendingApprovals || [];
+  el('approvals-count').textContent = String(approvals.length);
+  approvalsSec.classList.toggle('hidden', approvals.length === 0);
+
+  for (const item of approvals) {
+    const card = document.createElement('div');
+    card.className = 'approval-item';
+
+    const title = document.createElement('div');
+    title.className = 'approval-title';
+    title.textContent = item.title;
+    card.appendChild(title);
+
+    const summary = document.createElement('p');
+    summary.className = 'muted small';
+    summary.textContent = item.summary;
+    card.appendChild(summary);
+
+    if (item.secretName && item.maskedPreview) {
+      const prev = document.createElement('div');
+      prev.className = 'approval-preview';
+      prev.textContent = `${item.secretName} = ${item.maskedPreview}`;
+      card.appendChild(prev);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'approval-actions';
+
+    const denyBtn = document.createElement('button');
+    denyBtn.className = 'btn btn-danger';
+    denyBtn.textContent = 'Rechazar';
+    denyBtn.addEventListener('click', async () => {
+      await sendBg({ type: 'abb_resolve_approval', approvalId: item.id, approved: false });
+      await refresh();
+    });
+
+    const okBtn = document.createElement('button');
+    okBtn.className = 'btn btn-approve';
+    okBtn.textContent = 'Aprobar 1-clic';
+    okBtn.addEventListener('click', async () => {
+      await sendBg({ type: 'abb_resolve_approval', approvalId: item.id, approved: true });
+      await refresh();
+    });
+
+    actions.append(denyBtn, okBtn);
+    card.appendChild(actions);
+    approvalsList.appendChild(card);
+  }
+
+  // Pending human steps
+  const humanSec = el('human-section');
+  const humanList = el('human-list');
+  humanList.textContent = '';
+  const steps = state.pendingHumanSteps || [];
+  el('human-count').textContent = String(steps.length);
+  humanSec.classList.toggle('hidden', steps.length === 0);
+
+  for (const step of steps) {
+    const card = document.createElement('div');
+    card.className = 'approval-item';
+
+    const title = document.createElement('div');
+    title.className = 'approval-title';
+    title.textContent = `Paso humano: ${step.reason}`;
+    card.appendChild(title);
+
+    const desc = document.createElement('p');
+    desc.className = 'muted small';
+    desc.textContent = step.instructions;
+    card.appendChild(desc);
+
+    const actions = document.createElement('div');
+    actions.className = 'approval-actions';
+
+    const focusBtn = document.createElement('button');
+    focusBtn.className = 'btn btn-secondary';
+    focusBtn.textContent = 'Ver pestaña';
+    focusBtn.addEventListener('click', async () => {
+      await sendBg({ type: 'abb_focus_tab', tabId: step.tabId });
+    });
+
+    const resumeBtn = document.createElement('button');
+    resumeBtn.className = 'btn btn-approve';
+    resumeBtn.textContent = 'Reanudar';
+    resumeBtn.addEventListener('click', async () => {
+      await sendBg({ type: 'abb_resolve_human_step', stepId: step.id, resumed: true });
+      await refresh();
+    });
+
+    actions.append(focusBtn, resumeBtn);
+    card.appendChild(actions);
+    humanList.appendChild(card);
+  }
+
+  // Current Tab section
+  const tab = state.currentTab;
+  const hostEl = el('current-host');
+  const reasonEl = el('current-reason');
+  const badgeEl = el('current-policy-badge');
+  const controlsEl = el('current-controls');
+  const toggleEl = el('current-enable-toggle');
+
+  if (!tab || !tab.policy || !tab.policy.hostname) {
+    hostEl.textContent = 'Pestaña del navegador (no web)';
+    reasonEl.textContent = 'Abre una web http/https para gestionar su política.';
+    badgeEl.textContent = 'Inactiva';
+    badgeEl.className = 'badge badge-off';
+    controlsEl.classList.add('hidden');
+  } else {
+    const policy = tab.policy;
+    hostEl.textContent = policy.hostname;
+    const entry = state.allowlist[policy.hostname];
+
+    if (policy.hardBlocked) {
+      badgeEl.textContent = 'Bloqueado (Política)';
+      badgeEl.className = 'badge badge-red';
+      reasonEl.textContent = policy.reason;
+      controlsEl.classList.add('hidden');
+    } else {
+      controlsEl.classList.remove('hidden');
+      const enabled = Boolean(entry?.enabled);
+      const level = entry?.level || 'confirm';
+      toggleEl.checked = enabled;
+
+      if (!enabled) {
+        badgeEl.textContent = 'Inactiva';
+        badgeEl.className = 'badge badge-off';
+        reasonEl.textContent = 'Inactiva por defecto. Activa el interruptor para permitir agentes.';
+      } else {
+        const meta = RISK_LABELS[level] || RISK_LABELS.confirm;
+        badgeEl.textContent = meta.label;
+        badgeEl.className = `badge ${meta.badge}`;
+        reasonEl.textContent =
+          level === 'autonomous'
+            ? 'Verde: lectura ARIA y ejecución autónoma en este dominio.'
+            : level === 'confirm'
+              ? 'Amarillo: requiere aprobación 1-clic para acciones de escritura.'
+              : 'Rojo: dominio bloqueado explícitamente para agentes.';
+      }
+
+      for (const btn of document.querySelectorAll('#current-risk-group .risk-btn')) {
+        btn.classList.toggle('active', btn.dataset.level === level);
+      }
+    }
+  }
+
+  // Allowlist entries
+  const listEl = el('allowlist-list');
+  listEl.textContent = '';
+  const entries = Object.entries(state.allowlist || {}).sort((a, b) => a[0].localeCompare(b[0]));
+  el('allowlist-count').textContent = String(entries.length);
+
+  if (entries.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'muted small';
+    empty.textContent = 'Sin dominios activos todavía. Agrega labs.google o activa la pestaña actual.';
+    listEl.appendChild(empty);
+  } else {
+    for (const [host, cfg] of entries) {
+      const row = document.createElement('div');
+      row.className = 'domain-row';
+
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = Boolean(cfg.enabled);
+      chk.title = 'Activar/desactivar dominio';
+      chk.addEventListener('change', async () => {
+        await sendBg({ type: 'abb_set_domain', domain: host, enabled: chk.checked, level: cfg.level });
+        await refresh();
+      });
+
+      const name = document.createElement('span');
+      name.className = 'domain-host';
+      name.textContent = host;
+
+      const sel = document.createElement('select');
+      sel.className = 'row-select';
+      for (const [val, txt] of [
+        ['autonomous', 'Autónomo'],
+        ['confirm', '1-clic'],
+        ['blocked', 'Bloqueado'],
+      ]) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = txt;
+        if (cfg.level === val) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', async () => {
+        await sendBg({ type: 'abb_set_domain', domain: host, enabled: cfg.enabled, level: sel.value });
+        await refresh();
+      });
+
+      const del = document.createElement('button');
+      del.className = 'icon-btn';
+      del.textContent = '✕';
+      del.title = 'Eliminar de allowlist';
+      del.addEventListener('click', async () => {
+        await sendBg({ type: 'abb_remove_domain', domain: host });
+        await refresh();
+      });
+
+      row.append(chk, name, sel, del);
+      listEl.appendChild(row);
+    }
+  }
+}
+
+async function refresh() {
+  const res = await sendBg({ type: 'abb_get_state' });
+  if (res?.ok && res.state) {
+    render(res.state);
+  }
+}
+
+el('current-enable-toggle').addEventListener('change', async (e) => {
+  const host = latestState?.currentTab?.policy?.hostname;
+  if (!host) return;
+  const currentLevel = latestState?.allowlist?.[host]?.level || 'confirm';
+  await sendBg({
+    type: 'abb_set_domain',
+    domain: host,
+    enabled: e.target.checked,
+    level: currentLevel,
+  });
+  await refresh();
+});
+
+for (const btn of document.querySelectorAll('#current-risk-group .risk-btn')) {
+  btn.addEventListener('click', async () => {
+    const host = latestState?.currentTab?.policy?.hostname;
+    if (!host) return;
+    const enabled = btn.dataset.level !== 'blocked' ? true : Boolean(latestState?.allowlist?.[host]?.enabled);
+    await sendBg({
+      type: 'abb_set_domain',
+      domain: host,
+      enabled,
+      level: btn.dataset.level,
+    });
+    await refresh();
+  });
+}
+
+el('add-domain-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = el('add-domain-input');
+  const level = el('add-domain-level').value;
+  const errEl = el('add-domain-error');
+  errEl.classList.add('hidden');
+
+  const raw = input.value.trim();
+  if (!raw) return;
+
+  const res = await sendBg({
+    type: 'abb_set_domain',
+    domain: raw,
+    enabled: level !== 'blocked',
+    level,
+  });
+  if (!res?.ok) {
+    errEl.textContent = res?.error || 'No se pudo agregar el dominio.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  input.value = '';
+  await refresh();
+});
+
+el('global-pause-btn').addEventListener('click', async () => {
+  await sendBg({ type: 'abb_set_global_paused', paused: !latestState?.globalPaused });
+  await refresh();
+});
+
+el('stop-all-btn').addEventListener('click', async () => {
+  await sendBg({ type: 'abb_stop_all' });
+  await refresh();
+});
+
+el('reconnect-btn').addEventListener('click', async () => {
+  await sendBg({ type: 'abb_reconnect_native' });
+  setTimeout(refresh, 300);
+});
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === 'abb_state_changed') {
+    refresh().catch(() => {});
+  }
+});
+
+refresh().catch(() => {});
