@@ -1,5 +1,7 @@
 # Autonomous Browser Bridge (`agentmine-browser-bridge`)
 
+**Sitio oficial & descargas (`.crx` / `.zip` / `updates.xml` / `/privacy`):** https://bridge.agentmine.org
+
 **Extensión Chrome/Brave MV3 + Native Messaging Host + Servidor MCP local + integración *Zero-Exposure* con Secret Vault + Site Recipes.**
 
 Convierte cualquier aplicación web donde ya tienes sesión activa (Google Flow, consolas de API keys como WaveSpeed/fal.ai, YouTube Studio) en herramientas **MCP estándar** utilizables desde **Antigravity (`agy`)**, **ShortForge**, Claude Code o Codex — sin exportar cookies, sin perfiles desechables y sin exponer secretos al contexto del LLM.

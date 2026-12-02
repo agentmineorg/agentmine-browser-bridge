@@ -15,7 +15,7 @@
     "name": "AgentMine",
     "url": "https://github.com/agentmineorg"
   },
-  "homepage": "https://github.com/agentmineorg/agentmine-browser-bridge#readme",
+  "homepage": "https://bridge.agentmine.org",
   "repository": "https://github.com/agentmineorg/agentmine-browser-bridge",
   "license": "MIT",
   "keywords": [

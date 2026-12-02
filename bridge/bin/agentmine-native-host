@@ -1,4 +1,39 @@
 #!/usr/bin/env bash
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec node "${SCRIPT_DIR}/../native-host.mjs" "$@"
+
+find_node() {
+  if [[ -n "${AGENTMINE_NODE_BIN:-}" && -x "${AGENTMINE_NODE_BIN}" ]]; then
+    echo "${AGENTMINE_NODE_BIN}"
+    return 0
+  fi
+  if command -v node >/dev/null 2>&1; then
+    command -v node
+    return 0
+  fi
+  # Chrome/Brave GUI on Linux/macOS often launches Native Messaging hosts without nvm/fnm/volta in PATH
+  for candidate in \
+    "${HOME}/.nvm/current/bin/node" \
+    "${HOME}/.volta/bin/node" \
+    "${HOME}/.fnm/current/bin/node" \
+    /opt/homebrew/bin/node \
+    /usr/local/bin/node \
+    /usr/bin/node; do
+    if [[ -x "${candidate}" ]]; then
+      echo "${candidate}"
+      return 0
+    fi
+  done
+  if [[ -d "${HOME}/.nvm/versions/node" ]]; then
+    local latest
+    latest="$(ls -1d "${HOME}/.nvm/versions/node"/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [[ -n "${latest}" && -x "${latest}" ]]; then
+      echo "${latest}"
+      return 0
+    fi
+  fi
+  echo "node"
+}
+
+NODE_BIN="$(find_node)"
+exec "${NODE_BIN}" "${SCRIPT_DIR}/../native-host.mjs" "$@"

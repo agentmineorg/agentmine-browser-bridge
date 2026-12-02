@@ -6,3 +6,6 @@ node_modules/
 dist/*.map
 .test-tmp/
 coverage/
+.wrangler/
+*.pem
+*.key
