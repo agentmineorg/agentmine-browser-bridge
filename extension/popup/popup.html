@@ -12,17 +12,21 @@
         <img src="../icons/icon48.png" alt="Logo" class="logo" />
         <div>
           <h1>Browser Bridge</h1>
-          <p class="subtitle">MCP Local · Zero-Exposure</p>
+          <p class="subtitle">Multi-Agente · RBAC · MCP</p>
         </div>
       </div>
       <div class="native-status">
+        <span id="cloud-dot" class="dot dot-off" title="Cloud Relay"></span>
+        <span id="cloud-label">Cloud</span>
+        <span style="opacity:0.35;">|</span>
         <span id="native-dot" class="dot dot-off"></span>
         <span id="native-label">Sin host</span>
-        <button id="reconnect-btn" class="icon-btn" title="Reconectar Native Host">↻</button>
+        <button id="reconnect-btn" class="icon-btn" title="Reconectar Relay y Native Host">↻</button>
       </div>
     </header>
 
     <section class="control-bar">
+      <button id="open-sidepanel-btn" class="btn btn-primary" style="grid-column:1/-1;">🤖 Abrir Asistente IA (API Key / OAuth / Ollama)</button>
       <button id="global-pause-btn" class="btn btn-secondary">Pausar agentes</button>
       <button id="stop-all-btn" class="btn btn-danger">Detener todo</button>
     </section>
@@ -80,7 +84,7 @@
         <input
           id="add-domain-input"
           type="text"
-          placeholder="ej. labs.google, studio.youtube.com"
+          placeholder="ej. x.com, labs.google"
           autocomplete="off"
         />
         <select id="add-domain-level" aria-label="Nivel de riesgo">
@@ -92,6 +96,41 @@
       </form>
       <p id="add-domain-error" class="error-text hidden"></p>
       <div id="allowlist-list" class="allowlist"></div>
+    </section>
+
+    <section class="card" id="cloud-card">
+      <div class="section-head">
+        <h2>☁ Cloud Relay &amp; Multi-Admin</h2>
+        <span id="cloud-badge" class="badge badge-off">Desconectado</span>
+      </div>
+      <p class="muted small">
+        Conecta este navegador a <code>bridge.agentmine.org</code> para dar acceso MCP/API con roles RBAC a agentes externos sin instalar Native Host.
+      </p>
+
+      <div id="cloud-disconnected-box" class="stack">
+        <button type="button" id="cloud-create-btn" class="btn btn-approve">⚡ Crear Workspace en 1 clic</button>
+        <form id="cloud-pair-form" class="add-form">
+          <input
+            id="cloud-token-input"
+            type="password"
+            placeholder="O pega token de navegador (abb_ext_...)"
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-secondary">Unir</button>
+        </form>
+        <p id="cloud-error" class="error-text hidden"></p>
+      </div>
+
+      <div id="cloud-connected-box" class="stack hidden">
+        <div class="muted small">
+          Workspace: <strong id="cloud-ws-id" style="color:var(--text);">—</strong>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" id="cloud-copy-mcp-btn" class="btn btn-secondary" style="flex:1;font-size:11px;">📋 Copiar MCP Config</button>
+          <button type="button" id="cloud-console-btn" class="btn btn-primary" style="flex:1;font-size:11px;">🛡️ Consola Admin</button>
+          <button type="button" id="cloud-disconnect-btn" class="btn btn-danger" style="font-size:11px;">Salir</button>
+        </div>
+      </div>
     </section>
 
     <section class="card" id="nuance-card">
@@ -122,7 +161,7 @@
     </section>
 
     <footer class="footer">
-      <span id="footer-hint">Inactiva por defecto en todos los sitios.</span>
+      <span id="footer-hint">Inactiva por defecto · RBAC + Tab Locks activos.</span>
     </footer>
 
     <script type="module" src="popup.js"></script>

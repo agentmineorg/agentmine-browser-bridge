@@ -37,5 +37,15 @@ test('bridge.agentmine.org Worker serves bilingual homepage, /privacy, /api/reci
 
   const llmsRes = await worker.fetch(new Request('https://bridge.agentmine.org/llms.txt'), {});
   assert.equal(llmsRes.status, 200);
-  assert.match(await llmsRes.text(), /updates\.xml/);
+  const llmsTxt = await llmsRes.text();
+  assert.match(llmsTxt, /updates\.xml/);
+  assert.match(llmsTxt, /\/mcp/);
+
+  const consoleRes = await worker.fetch(new Request('https://bridge.agentmine.org/console'), {});
+  assert.equal(consoleRes.status, 200);
+  const consoleHtml = await consoleRes.text();
+  assert.match(consoleHtml, /Multi-Admin/);
+  const cm = consoleHtml.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(cm, 'Console inline script should exist');
+  new Function(cm[1]);
 });

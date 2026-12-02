@@ -41,7 +41,7 @@ export const BLOCKED_ACTION_TEXT_RE =
   /\b(pay\s*now|place\s*order|confirm\s*payment|complete\s*purchase|submit\s*payment|wire\s*transfer|send\s*money|transfer\s*funds|delete\s*(my\s*)?account|permanently\s*delete\s*account|close\s*(my\s*)?account|deactivate\s*account|checkout\s*now)\b/i;
 
 export const CONFIRM_ACTION_TEXT_RE =
-  /\b(publish|post\s*now|schedule\s*(video|short|post)?|create\s*(new\s*)?api\s*key|generate\s*(new\s*)?(api\s*)?key|rotate\s*key|revoke\s*key|oauth|authorize\s*app|grant\s*access|save\s*permissions|delete\s*key)\b/i;
+  /\b(publish|publicar|post(\s*now)?|postear|tweet|twittear|reply|responder|repost|retweet|send(\s*now)?|enviar|schedule\s*(video|short|post)?|programar|create\s*(new\s*)?api\s*key|generate\s*(new\s*)?(api\s*)?key|rotate\s*key|revoke\s*key|oauth|authorize\s*app|grant\s*access|save\s*permissions|delete\s*key)\b/i;
 
 export function parseUrlSafe(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return null;

@@ -166,6 +166,7 @@ test('Full E2E: Mock Chrome Extension <-> Real Native Host <-> Unix Socket <-> R
       'browser_capture_secret_to_vault',
       'browser_download_to',
       'browser_list_tabs',
+      'browser_release_tab_lock',
       'browser_request_human_step',
       'browser_run_recipe',
       'browser_snapshot_a11y',

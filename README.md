@@ -1,12 +1,12 @@
-# Autonomous Browser Bridge (`agentmine-browser-bridge`)
+# Autonomous Browser Bridge (`agentmine-browser-bridge` v1.0)
 
-**Sitio oficial & descargas (`.crx` / `.zip` / `updates.xml` / `/privacy`):** https://bridge.agentmine.org
+**Sitio oficial, descargas & Cloud Relay:** https://bridge.agentmine.org · **Consola Multi-Admin:** https://bridge.agentmine.org/console · **Remote MCP:** `https://bridge.agentmine.org/mcp` · **Arquitectura:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
-**Extensión Chrome/Brave MV3 + Native Messaging Host + Servidor MCP local + integración *Zero-Exposure* con Secret Vault + Site Recipes.**
+**Extensión Chrome/Brave/Android MV3 + Asistente IA Side Panel (API Key / OAuth PKCE / Ollama) + Cloud Relay Multi-Admin (`bridge.agentmine.org`, Durable Objects SQLite) + Native Messaging Host local + RBAC + Tab Locks + integración *Zero-Exposure* con Secret Vault.**
 
-Convierte cualquier aplicación web donde ya tienes sesión activa (Google Flow, consolas de API keys como WaveSpeed/fal.ai, YouTube Studio) en herramientas **MCP estándar** utilizables desde **Antigravity (`agy`)**, **ShortForge**, Claude Code o Codex — sin exportar cookies, sin perfiles desechables y sin exponer secretos al contexto del LLM.
+Convierte cualquier aplicación web donde ya tienes sesión activa (`x.com`, Google Flow, YouTube Studio, consolas de API keys) en herramientas **MCP / API multi-agente con roles RBAC** — usable en 1 clic desde el **Side Panel IA** o el **Cloud Relay (`bridge.agentmine.org/mcp`)** sin terminal, o 100% local/offline mediante el Native Messaging Host.
 
-> *Turn authenticated web apps in your real Chrome/Brave browser into local MCP tools with explicit domain allowlists, 3-level risk controls, declarative Site Recipes, and zero-exposure Secret Vault capture.*
+> *Multi-user, multi-admin, multi-role (RBAC), multi-agent browser automation with built-in AI Side Panel, Cloudflare Durable Objects Cloud Relay (`bridge.agentmine.org/mcp`), local Native Messaging Host, tab concurrency locks, declarative Site Recipes, and zero-exposure Secret Vault capture.*
 
 ---
 

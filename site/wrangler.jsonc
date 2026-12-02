@@ -4,12 +4,31 @@
   "main": "src/index.js",
   "compatibility_date": "2026-10-30",
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS"
   },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WORKSPACE_RELAY",
+        "class_name": "WorkspaceRelayDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "WorkspaceRelayDO"
+      ]
+    }
+  ],
   "routes": [
     {
       "pattern": "bridge.agentmine.org",

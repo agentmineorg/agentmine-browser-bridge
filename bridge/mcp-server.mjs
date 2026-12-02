@@ -18,6 +18,9 @@ function parseCliArgs(argv) {
     dataDir: process.env.AGENTMINE_BRIDGE_DATA_DIR || '',
     socketPath: process.env.AGENTMINE_BRIDGE_SOCKET || '',
     recipesDir: process.env.AGENTMINE_RECIPES_DIR || path.resolve(__dirname, '../recipes'),
+    agentId: process.env.AGENTMINE_AGENT_ID || 'local-mcp',
+    agentName: process.env.AGENTMINE_AGENT_NAME || 'Local MCP Agent',
+    agentRole: process.env.AGENTMINE_AGENT_ROLE || 'admin',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -27,6 +30,12 @@ function parseCliArgs(argv) {
     else if (a.startsWith('--socket=')) opts.socketPath = a.slice('--socket='.length);
     else if (a === '--recipes-dir' && argv[i + 1]) opts.recipesDir = argv[++i];
     else if (a.startsWith('--recipes-dir=')) opts.recipesDir = a.slice('--recipes-dir='.length);
+    else if (a === '--agent-id' && argv[i + 1]) opts.agentId = argv[++i];
+    else if (a.startsWith('--agent-id=')) opts.agentId = a.slice('--agent-id='.length);
+    else if (a === '--agent-name' && argv[i + 1]) opts.agentName = argv[++i];
+    else if (a.startsWith('--agent-name=')) opts.agentName = a.slice('--agent-name='.length);
+    else if (a === '--agent-role' && argv[i + 1]) opts.agentRole = argv[++i];
+    else if (a.startsWith('--agent-role=')) opts.agentRole = a.slice('--agent-role='.length);
   }
   return opts;
 }
@@ -37,10 +46,18 @@ export function createBrowserBridgeMcpServer(options = {}) {
     dataDir: options.dataDir,
   });
   const recipesDir = options.recipesDir || path.resolve(__dirname, '../recipes');
+  const principal = {
+    agentId: options.agentId || 'local-mcp',
+    name: options.agentName || 'Local MCP Agent',
+    role: options.agentRole || 'admin',
+    source: 'local_mcp',
+  };
+  const callWithPrincipal = (method, params = {}) =>
+    client.call(method, { ...(params || {}), _principal: principal });
 
   const server = new McpServer({
     name: 'autonomous-browser-bridge',
-    version: '0.1.0',
+    version: '1.0.0',
   });
 
   function okResult(summary, structuredContent) {
@@ -76,7 +93,7 @@ export function createBrowserBridgeMcpServer(options = {}) {
     },
     async (args = {}) => {
       try {
-        const res = await client.call('browser_list_tabs', {
+        const res = await callWithPrincipal('browser_list_tabs', {
           domainFilter: args.domainFilter || undefined,
         });
         const tabs = Array.isArray(res?.tabs) ? res.tabs : [];
@@ -116,7 +133,7 @@ export function createBrowserBridgeMcpServer(options = {}) {
     },
     async ({ tabId, maxNodes }) => {
       try {
-        const snap = await client.call('browser_snapshot_a11y', {
+        const snap = await callWithPrincipal('browser_snapshot_a11y', {
           tabId,
           maxNodes: maxNodes || 180,
         });
@@ -185,7 +202,7 @@ export function createBrowserBridgeMcpServer(options = {}) {
           e.code = 'ACTION_BLOCKED';
           throw e;
         }
-        const res = await client.call('browser_act', {
+        const res = await callWithPrincipal('browser_act', {
           tabId,
           action,
           refId,
@@ -257,7 +274,7 @@ export function createBrowserBridgeMcpServer(options = {}) {
           recipe,
           inputs,
           tabId: tabId || null,
-          bridgeCall: (method, params) => client.call(method, params),
+          bridgeCall: (method, params) => callWithPrincipal(method, params),
         });
 
         const summary = result.ok
@@ -467,6 +484,26 @@ export function createBrowserBridgeMcpServer(options = {}) {
           `• Guion 35s: ${analysis.short_video_script_35s.hook_0_5s} ${analysis.short_video_script_35s.add_nuance_15_28s}`,
         ].join('\n');
         return okResult(summary, analysis);
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  // 9. browser_release_tab_lock
+  server.registerTool(
+    'browser_release_tab_lock',
+    {
+      title: 'Release concurrency tab lock',
+      description: 'Releases this agent\'s concurrency lock on a tab so other agents can act on it immediately.',
+      inputSchema: {
+        tabId: z.number().int().positive().describe('Target tabId to unlock.'),
+      },
+    },
+    async ({ tabId }) => {
+      try {
+        const res = await callWithPrincipal('browser_release_tab_lock', { tabId });
+        return okResult(`Tab ${tabId} lock released: ${Boolean(res?.released)}`, res);
       } catch (err) {
         return errResult(err);
       }

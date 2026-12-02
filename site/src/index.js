@@ -3,6 +3,15 @@ import flowRecipe from '../../recipes/google-flow.generate-short.json' with { ty
 import keyRecipe from '../../recipes/provider-api-key.provision.json' with { type: 'json' };
 import ytRecipe from '../../recipes/youtube-studio.upload-short.json' with { type: 'json' };
 import nuanceRecipe from '../../recipes/social-post.extract-nuance.json' with { type: 'json' };
+import { WorkspaceRelayDO } from './relay-do.js';
+import {
+  extractBearerToken,
+  generateWorkspaceId,
+  parseScopedToken,
+} from './relay-core.js';
+import { renderConsoleHtml } from './console-html.js';
+
+export { WorkspaceRelayDO };
 
 const RECIPES = [flowRecipe, keyRecipe, ytRecipe, nuanceRecipe].map((r) => ({
   id: r.id,
@@ -28,9 +37,42 @@ const MCP_TOOLS = [
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Bridge-Token,X-Workspace-Id,Mcp-Session-Id',
 };
+
+function forwardToWorkspaceDo(request, env, workspaceId, overridePath = null) {
+  if (!env?.WORKSPACE_RELAY) {
+    return json(
+      {
+        ok: false,
+        code: 'RELAY_NOT_CONFIGURED',
+        error: 'Cloud Relay Durable Object binding (WORKSPACE_RELAY) is not configured in this environment.',
+      },
+      503,
+      0
+    );
+  }
+  const stub =
+    typeof env.WORKSPACE_RELAY.getByName === 'function'
+      ? env.WORKSPACE_RELAY.getByName(workspaceId)
+      : env.WORKSPACE_RELAY.get(env.WORKSPACE_RELAY.idFromName(workspaceId));
+
+  const url = new URL(request.url);
+  if (overridePath) url.pathname = overridePath;
+  const headers = new Headers(request.headers);
+  headers.set('X-Internal-Workspace-Id', workspaceId);
+  const init = {
+    method: request.method,
+    headers,
+  };
+  if (request.method !== 'GET' && request.method !== 'HEAD' && request.body) {
+    init.body = request.body;
+    init.duplex = 'half';
+  }
+  const proxied = new Request(url.toString(), init);
+  return stub.fetch(proxied);
+}
 
 function json(data, status = 200, maxAge = 120) {
   return new Response(JSON.stringify(data, null, 2), {
@@ -250,6 +292,7 @@ function renderHomeHtml(baseUrl, initialLang = 'es') {
         <a class="eco-link" href="https://models.agentmine.org">📡 Models</a>
         <a class="eco-link" href="https://transparencia.agentmine.org">🏛️ Transparencia</a>
         <a class="eco-link active" href="/">🔌 Bridge</a>
+        <a class="eco-link" href="/console">🛡️ Console</a>
         <a class="eco-link" href="/privacy">🔒 <span data-i18n="navPrivacy">${isEn ? 'Privacy' : 'Privacidad'}</span></a>
         <a class="eco-link" href="/api/recipes" target="_blank" rel="noopener">JSON API</a>
         <a class="eco-link" href="/llms.txt" target="_blank" rel="noopener">llms.txt</a>
@@ -499,6 +542,10 @@ function buildLlmsTxt(baseUrl) {
     '',
     '## Endpoints & Downloads',
     `- Homepage (ES / EN): ${baseUrl}/ | ${baseUrl}/?lang=en`,
+    `- Multi-Admin & Multi-Agent Console: ${baseUrl}/console`,
+    `- Remote MCP Streamable HTTP Endpoint: ${baseUrl}/mcp (Authorization: Bearer abb_agt_<workspaceId>_<secret>)`,
+    `- Extension Outbound WebSocket Relay: wss://${baseUrl.replace(/^https?:\/\//, '')}/ws/extension?token=abb_ext_<workspaceId>_<secret>`,
+    `- Control Plane REST API: ${baseUrl}/api/v1/workspaces`,
     `- Privacy Policy (Chrome Web Store): ${baseUrl}/privacy`,
     `- Signed CRX3 Extension: ${baseUrl}/downloads/agentmine-browser-bridge.crx`,
     `- ZIP Extension Bundle: ${baseUrl}/downloads/agentmine-browser-bridge.zip`,
@@ -532,7 +579,50 @@ export default {
         crx_extension_id: releaseMeta.crx_extension_id,
         recipes_count: RECIPES.length,
         mcp_tools_count: MCP_TOOLS.length,
+        cloud_relay: Boolean(env?.WORKSPACE_RELAY),
+        endpoints: {
+          mcp: `${baseUrl}/mcp`,
+          console: `${baseUrl}/console`,
+          workspaces: `${baseUrl}/api/v1/workspaces`,
+        },
       });
+    }
+
+    // Multi-Admin Web Console
+    if ((pathname === '/console' || pathname === '/console/') && request.method === 'GET') {
+      return new Response(renderConsoleHtml(baseUrl), {
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+
+    // Cloud Relay: Create new multi-admin workspace
+    if (pathname === '/api/v1/workspaces' && request.method === 'POST') {
+      const wsId = generateWorkspaceId();
+      return forwardToWorkspaceDo(request, env, wsId, '/_internal/create');
+    }
+
+    // Cloud Relay: Outbound WebSocket from Browser Extension
+    if (pathname === '/ws/extension' && request.method === 'GET') {
+      const parsed = parseScopedToken(extractBearerToken(request));
+      if (!parsed) {
+        return json({ ok: false, code: 'UNAUTHORIZED', error: 'Invalid or missing extension token (abb_ext_...).' }, 401, 0);
+      }
+      return forwardToWorkspaceDo(request, env, parsed.workspaceId);
+    }
+
+    // Cloud Relay: Remote MCP Streamable HTTP endpoint (single URL, token routes to workspace DO)
+    if (pathname === '/mcp') {
+      const parsed = parseScopedToken(extractBearerToken(request));
+      if (!parsed) {
+        return json({ ok: false, code: 'UNAUTHORIZED', error: 'Invalid or missing Bearer token (abb_agt_... or abb_usr_...).' }, 401, 0);
+      }
+      return forwardToWorkspaceDo(request, env, parsed.workspaceId);
+    }
+
+    // Cloud Relay: Workspace-scoped REST API & MCP routes
+    const wsMatch = /^\/api\/v1\/workspaces\/(ws_[a-f0-9]{8,32})(?:\/.*)?$/i.exec(pathname);
+    if (wsMatch) {
+      return forwardToWorkspaceDo(request, env, wsMatch[1].toLowerCase());
     }
 
     if (pathname === '/api/release' && request.method === 'GET') {

@@ -19,12 +19,42 @@ function el(id) {
 function render(state) {
   latestState = state;
 
-  // Native Host status
+  // Cloud Relay & Native Host status
+  const cloudDot = el('cloud-dot');
+  const cloudLabel = el('cloud-label');
+  if (cloudDot && cloudLabel) {
+    cloudDot.className = `dot ${state.cloudConnected ? 'dot-on' : 'dot-off'}`;
+    cloudLabel.textContent = state.cloudConnected ? 'Cloud ON' : 'Cloud';
+    cloudLabel.title = state.cloudLastError || state.cloudRelay?.relayOrigin || 'bridge.agentmine.org';
+  }
+
   const dot = el('native-dot');
   const label = el('native-label');
   dot.className = `dot ${state.nativeConnected ? 'dot-on' : 'dot-off'}`;
   label.textContent = state.nativeConnected ? 'Host activo' : 'Sin host';
   label.title = state.nativeLastError || state.hostName;
+
+  // Cloud Workspace card
+  const cloudBadge = el('cloud-badge');
+  const cloudDisc = el('cloud-disconnected-box');
+  const cloudConn = el('cloud-connected-box');
+  const relayCfg = state.cloudRelay || {};
+  const isCloudConfigured = Boolean(relayCfg.enabled && relayCfg.hasBrowserToken);
+
+  if (cloudBadge && cloudDisc && cloudConn) {
+    if (isCloudConfigured) {
+      cloudDisc.classList.add('hidden');
+      cloudConn.classList.remove('hidden');
+      cloudBadge.textContent = state.cloudConnected ? 'Conectado' : 'Reconectando…';
+      cloudBadge.className = `badge ${state.cloudConnected ? 'badge-green' : 'badge-warn'}`;
+      el('cloud-ws-id').textContent = relayCfg.workspaceId || 'Conectado';
+    } else {
+      cloudDisc.classList.remove('hidden');
+      cloudConn.classList.add('hidden');
+      cloudBadge.textContent = 'Desconectado';
+      cloudBadge.className = 'badge badge-off';
+    }
+  }
 
   // Global pause button
   const pauseBtn = el('global-pause-btn');
@@ -44,7 +74,7 @@ function render(state) {
 
     const title = document.createElement('div');
     title.className = 'approval-title';
-    title.textContent = item.title;
+    title.textContent = item.agentName ? `${item.title} (${item.agentName} · ${item.agentRole || 'agent'})` : item.title;
     card.appendChild(title);
 
     const summary = document.createElement('p');
@@ -168,9 +198,9 @@ function render(state) {
         badgeEl.className = `badge ${meta.badge}`;
         reasonEl.textContent =
           level === 'autonomous'
-            ? 'Verde: lectura ARIA y ejecución autónoma en este dominio.'
+            ? 'Verde: lectura ARIA y ejecución autónoma según rol RBAC (publicar siempre pide 1-clic).'
             : level === 'confirm'
-              ? 'Amarillo: requiere aprobación 1-clic para acciones de escritura.'
+              ? 'Amarillo: requiere aprobación 1-clic para acciones de escritura o clic.'
               : 'Rojo: dominio bloqueado explícitamente para agentes.';
       }
 
@@ -189,7 +219,7 @@ function render(state) {
   if (entries.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'muted small';
-    empty.textContent = 'Sin dominios activos todavía. Agrega labs.google o activa la pestaña actual.';
+    empty.textContent = 'Sin dominios activos todavía. Agrega x.com, labs.google o activa la pestaña actual.';
     listEl.appendChild(empty);
   } else {
     for (const [host, cfg] of entries) {
@@ -207,7 +237,7 @@ function render(state) {
 
       const name = document.createElement('span');
       name.className = 'domain-host';
-      name.textContent = host;
+      name.textContent = cfg.syncedFromAdmin ? `${host} ☁` : host;
 
       const sel = document.createElement('select');
       sel.className = 'row-select';
@@ -248,6 +278,91 @@ async function refresh() {
     render(res.state);
   }
 }
+
+el('open-sidepanel-btn')?.addEventListener('click', async () => {
+  await sendBg({ type: 'abb_open_sidepanel' });
+  window.close();
+});
+
+el('cloud-create-btn')?.addEventListener('click', async (ev) => {
+  const btn = ev.currentTarget;
+  const errEl = el('cloud-error');
+  errEl.classList.add('hidden');
+  btn.disabled = true;
+  btn.textContent = 'Creando workspace…';
+  try {
+    const res = await sendBg({
+      type: 'abb_cloud_create_workspace',
+      workspaceName: 'My Browser Workspace',
+      ownerName: 'Admin',
+      browserName: navigator.userAgent.includes('Brave') ? 'Brave Browser' : 'Chrome Browser',
+    });
+    if (!res?.ok) {
+      errEl.textContent = res?.error || 'No se pudo crear el workspace en bridge.agentmine.org.';
+      errEl.classList.remove('hidden');
+    } else {
+      await refresh();
+    }
+  } catch (err) {
+    errEl.textContent = err?.message || 'Error de red conectando a bridge.agentmine.org.';
+    errEl.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '⚡ Crear Workspace en 1 clic';
+  }
+});
+
+el('cloud-pair-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errEl = el('cloud-error');
+  errEl.classList.add('hidden');
+  const tokenInput = el('cloud-token-input');
+  const token = tokenInput.value.trim();
+  if (!token) return;
+  const res = await sendBg({ type: 'abb_cloud_connect', browserToken: token });
+  if (!res?.ok) {
+    errEl.textContent = res?.error || 'Token inválido.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  tokenInput.value = '';
+  await refresh();
+});
+
+el('cloud-copy-mcp-btn')?.addEventListener('click', async (ev) => {
+  const relay = latestState?.cloudRelay || {};
+  const origin = (relay.relayOrigin || 'https://bridge.agentmine.org').replace(/\/$/, '');
+  const token = relay.defaultAgentToken || relay.ownerToken || '<TU_AGENT_TOKEN>';
+  const cfg = JSON.stringify(
+    {
+      mcpServers: {
+        'browser-bridge-cloud': {
+          url: `${origin}/mcp`,
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      },
+    },
+    null,
+    2
+  );
+  try {
+    await navigator.clipboard.writeText(cfg);
+    ev.currentTarget.textContent = '✓ Copiado';
+    setTimeout(() => { ev.currentTarget.textContent = '📋 Copiar MCP Config'; }, 1400);
+  } catch {}
+});
+
+el('cloud-console-btn')?.addEventListener('click', async () => {
+  const relay = latestState?.cloudRelay || {};
+  const origin = (relay.relayOrigin || 'https://bridge.agentmine.org').replace(/\/$/, '');
+  const hash = relay.ownerToken ? `#token=${encodeURIComponent(relay.ownerToken)}` : '';
+  await chrome.tabs.create({ url: `${origin}/console${hash}` });
+});
+
+el('cloud-disconnect-btn')?.addEventListener('click', async () => {
+  await sendBg({ type: 'abb_cloud_disconnect' });
+  await refresh();
+});
 
 el('current-enable-toggle').addEventListener('change', async (e) => {
   const host = latestState?.currentTab?.policy?.hostname;

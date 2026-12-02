@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Browser Bridge — Asistente IA</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="sp-header">
+      <div class="sp-brand">
+        <img src="../icons/icon48.png" alt="Logo" class="sp-logo" />
+        <div>
+          <h1>Asistente Browser Bridge</h1>
+          <p class="sp-sub" id="sp-status-line">RBAC activo · Solo pestañas permitidas</p>
+        </div>
+      </div>
+      <select id="sp-role-select" class="sp-role-select" title="Rol RBAC del Asistente IA">
+        <option value="analyst">Rol: Analyst (Solo lectura)</option>
+        <option value="drafter">Rol: Drafter (Borradores)</option>
+        <option value="operator">Rol: Operator (Acciones)</option>
+        <option value="publisher">Rol: Publisher (Publicar 1-clic)</option>
+      </select>
+    </header>
+
+    <nav class="sp-tabs">
+      <button type="button" class="sp-tab active" data-tab="chat">💬 Chat Agente</button>
+      <button type="button" class="sp-tab" data-tab="creds">🔑 Credenciales IA</button>
+      <button type="button" class="sp-tab" data-tab="audit">📜 Auditoría</button>
+    </nav>
+
+    <main id="tab-chat" class="sp-panel active">
+      <div class="quick-chips">
+        <button type="button" class="chip" data-prompt="Lista mis pestañas permitidas y dime qué ves en la pestaña activa.">👁️ Leer pestaña</button>
+        <button type="button" class="chip" data-prompt="Analiza con matiz (Contra-Ruido) el post de la pestaña activa y propón una respuesta empática sin publicar.">⚖️ Contra-Ruido</button>
+        <button type="button" class="chip" data-prompt="Resume los puntos principales y botones disponibles de mi pestaña activa.">🧭 Resumir UI</button>
+      </div>
+
+      <div id="chat-log" class="chat-log">
+        <div class="msg msg-assistant">
+          Hola. Configura tu credencial de IA en <strong>🔑 Credenciales IA</strong> (API Key, OAuth o Ollama local) y activa el dominio en el popup para que pueda leer o operar tus pestañas bajo el rol RBAC elegido.
+        </div>
+      </div>
+
+      <form id="chat-form" class="chat-form">
+        <textarea id="chat-input" rows="2" placeholder="Pide algo sobre tus pestañas permitidas (ej. x.com)…"></textarea>
+        <button type="submit" id="chat-send-btn" class="btn-primary">Enviar</button>
+      </form>
+    </main>
+
+    <main id="tab-creds" class="sp-panel">
+      <div class="card">
+        <h2>Conectar Proveedor de IA</h2>
+        <p class="muted">
+          Tus credenciales se guardan localmente en <code>chrome.storage.local</code>. Nunca se exponen a las páginas web ni a otros agentes externos.
+        </p>
+
+        <label class="field">
+          <span>Proveedor / Método</span>
+          <select id="cfg-provider"></select>
+        </label>
+
+        <label class="field">
+          <span>Base URL</span>
+          <input id="cfg-base-url" type="text" autocomplete="off" />
+        </label>
+
+        <label class="field">
+          <span>Modelo</span>
+          <input id="cfg-model" type="text" autocomplete="off" />
+        </label>
+
+        <label class="field">
+          <span>API Key / OAuth Bearer Token</span>
+          <input id="cfg-api-key" type="password" autocomplete="off" />
+        </label>
+
+        <div id="oauth-openrouter-box" class="oauth-box hidden">
+          <button type="button" id="openrouter-oauth-btn" class="btn-secondary">🔐 Conectar con OpenRouter OAuth (PKCE)</button>
+          <p class="muted" style="font-size:11px;margin:4px 0 0;">
+            Abre el flujo OAuth oficial de OpenRouter y guarda el token automáticamente.
+          </p>
+        </div>
+
+        <div class="btn-row">
+          <button type="button" id="cfg-save-btn" class="btn-primary">💾 Guardar credenciales</button>
+          <button type="button" id="cfg-clear-btn" class="btn-danger">Limpiar</button>
+        </div>
+        <p id="cfg-feedback" class="feedback hidden"></p>
+      </div>
+    </main>
+
+    <main id="tab-audit" class="sp-panel">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h2>Registro de Auditoría Local</h2>
+          <button type="button" id="audit-refresh-btn" class="btn-secondary" style="padding:4px 8px;font-size:11px;">↻ Actualizar</button>
+        </div>
+        <div id="audit-list" class="audit-list">
+          <p class="muted">Sin eventos registrados todavía.</p>
+        </div>
+      </div>
+    </main>
+
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>

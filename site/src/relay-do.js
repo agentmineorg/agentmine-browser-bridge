@@ -1,0 +1,988 @@
+import {
+  AGENT_ROLES,
+  BLOCKED_ACTION_TEXT_RE,
+  CAPABILITIES,
+  MEMBER_ROLES,
+  RISK_LEVELS,
+  TOKEN_KINDS,
+  analyzeLocalPostNuance,
+  authorizePrincipalAction,
+  extractBearerToken,
+  extractTextFromSnapshot,
+  generateScopedToken,
+  handleMcpJsonRpc,
+  isOriginBlocked,
+  normalizeDomainKey,
+  normalizePrincipal,
+  parseScopedToken,
+  randomHex,
+  sha256Hex,
+} from './relay-core.js';
+
+const RELAY_CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Bridge-Token,X-Workspace-Id,Mcp-Session-Id',
+};
+
+function jsonRes(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data, null, 2), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...RELAY_CORS,
+      ...extraHeaders,
+    },
+  });
+}
+
+function makeError(message, code = 'ERROR', status = 400) {
+  const err = new Error(message);
+  err.code = code;
+  err.status = status;
+  return err;
+}
+
+export class WorkspaceRelayDO {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.pendingRpc = new Map(); // reqId -> { resolve, reject, timer, browserId }
+
+    if (typeof this.ctx?.setWebSocketAutoResponse === 'function' && typeof WebSocketRequestResponsePair === 'function') {
+      try {
+        this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+      } catch {
+        // Ignore in non-CF test harnesses
+      }
+    }
+
+    const initSchema = () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS workspace_meta (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS members (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          email TEXT DEFAULT '',
+          role TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          token_prefix TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          revoked_at TEXT DEFAULT NULL
+        );
+        CREATE TABLE IF NOT EXISTS agents (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          role TEXT NOT NULL,
+          capabilities_json TEXT DEFAULT NULL,
+          allowed_domains_json TEXT DEFAULT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          token_prefix TEXT NOT NULL,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          last_used_at TEXT DEFAULT NULL,
+          revoked_at TEXT DEFAULT NULL
+        );
+        CREATE TABLE IF NOT EXISTS browsers (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          token_prefix TEXT NOT NULL,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          last_seen_at TEXT DEFAULT NULL,
+          revoked_at TEXT DEFAULT NULL
+        );
+        CREATE TABLE IF NOT EXISTS policies (
+          domain TEXT PRIMARY KEY,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          level TEXT NOT NULL DEFAULT 'confirm',
+          updated_by TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS audit_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ts TEXT NOT NULL,
+          actor_id TEXT NOT NULL,
+          actor_name TEXT NOT NULL,
+          actor_role TEXT NOT NULL,
+          source TEXT NOT NULL,
+          method TEXT NOT NULL,
+          browser_id TEXT DEFAULT '',
+          tab_id INTEGER DEFAULT NULL,
+          domain TEXT DEFAULT '',
+          status TEXT NOT NULL,
+          detail TEXT DEFAULT ''
+        );
+      `);
+    };
+
+    if (typeof this.ctx?.blockConcurrencyWhile === 'function') {
+      this.ctx.blockConcurrencyWhile(async () => {
+        initSchema();
+      });
+    } else {
+      initSchema();
+    }
+  }
+
+  _sqlAll(query, ...params) {
+    return this.ctx.storage.sql.exec(query, ...params).toArray();
+  }
+
+  _sqlOne(query, ...params) {
+    const rows = this._sqlAll(query, ...params);
+    return rows.length > 0 ? rows[0] : null;
+  }
+
+  _recordAudit({ actor, source = 'cloud_relay', method, browserId = '', tabId = null, domain = '', status, detail = '' }) {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO audit_events (ts, actor_id, actor_name, actor_role, source, method, browser_id, tab_id, domain, status, detail)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      new Date().toISOString(),
+      actor?.agentId || actor?.id || 'system',
+      actor?.name || 'System',
+      actor?.role || 'system',
+      source,
+      method,
+      browserId || '',
+      tabId ?? null,
+      domain || '',
+      status,
+      String(detail || '').slice(0, 400)
+    );
+  }
+
+  _getMeta() {
+    return this._sqlOne('SELECT id, name, created_at, updated_at FROM workspace_meta LIMIT 1');
+  }
+
+  _getPoliciesMap() {
+    const rows = this._sqlAll('SELECT domain, enabled, level, updated_by, updated_at FROM policies ORDER BY domain ASC');
+    const out = {};
+    for (const r of rows) {
+      out[r.domain] = {
+        enabled: Boolean(r.enabled),
+        level: r.level,
+        updatedBy: r.updated_by,
+        updatedAt: r.updated_at,
+      };
+    }
+    return out;
+  }
+
+  _listConnectedBrowserSockets() {
+    if (typeof this.ctx?.getWebSockets !== 'function') return [];
+    const sockets = this.ctx.getWebSockets('browser');
+    const result = [];
+    for (const ws of sockets) {
+      const att = typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : ws.__abbAttachment;
+      if (att && att.browserId) {
+        result.push({ ws, ...att });
+      }
+    }
+    return result;
+  }
+
+  _broadcastPoliciesToBrowsers() {
+    const policies = this._getPoliciesMap();
+    const payload = JSON.stringify({
+      type: 'policy_sync',
+      policies,
+      updatedAt: new Date().toISOString(),
+    });
+    for (const item of this._listConnectedBrowserSockets()) {
+      try {
+        item.ws.send(payload);
+      } catch {
+        // Ignore stale socket
+      }
+    }
+  }
+
+  async _authenticate(request, expectedWorkspaceId = null) {
+    const raw = extractBearerToken(request);
+    if (!raw) throw makeError('Falta token de autorización (Authorization: Bearer ...).', 'UNAUTHORIZED', 401);
+    const parsed = parseScopedToken(raw);
+    if (!parsed) throw makeError('Formato de token inválido.', 'UNAUTHORIZED', 401);
+    if (expectedWorkspaceId && parsed.workspaceId !== expectedWorkspaceId.toLowerCase()) {
+      throw makeError('El token no pertenece a este workspace.', 'FORBIDDEN', 403);
+    }
+
+    const tokenHash = await sha256Hex(parsed.raw);
+    const meta = this._getMeta();
+    if (!meta) throw makeError('Workspace no encontrado.', 'NOT_FOUND', 404);
+
+    if (parsed.kind === TOKEN_KINDS.USER) {
+      const row = this._sqlOne(
+        'SELECT id, name, email, role, token_prefix FROM members WHERE token_hash = ? AND revoked_at IS NULL',
+        tokenHash
+      );
+      if (!row) throw makeError('Token de miembro inválido o revocado.', 'UNAUTHORIZED', 401);
+      return {
+        kind: TOKEN_KINDS.USER,
+        workspaceId: meta.id,
+        principal: normalizePrincipal({
+          agentId: row.id,
+          name: row.name,
+          role: row.role,
+          source: 'cloud_member',
+        }),
+        member: row,
+      };
+    }
+
+    if (parsed.kind === TOKEN_KINDS.AGENT) {
+      const row = this._sqlOne(
+        `SELECT id, name, role, capabilities_json, allowed_domains_json, token_prefix
+         FROM agents WHERE token_hash = ? AND revoked_at IS NULL`,
+        tokenHash
+      );
+      if (!row) throw makeError('Token de agente inválido o revocado.', 'UNAUTHORIZED', 401);
+      this.ctx.storage.sql.exec('UPDATE agents SET last_used_at = ? WHERE id = ?', new Date().toISOString(), row.id);
+      return {
+        kind: TOKEN_KINDS.AGENT,
+        workspaceId: meta.id,
+        principal: normalizePrincipal({
+          agentId: row.id,
+          name: row.name,
+          role: row.role,
+          capabilities: row.capabilities_json ? JSON.parse(row.capabilities_json) : null,
+          allowedDomains: row.allowed_domains_json ? JSON.parse(row.allowed_domains_json) : null,
+          source: 'cloud_mcp',
+        }),
+        agent: row,
+      };
+    }
+
+    if (parsed.kind === TOKEN_KINDS.EXTENSION) {
+      const row = this._sqlOne(
+        'SELECT id, name, token_prefix FROM browsers WHERE token_hash = ? AND revoked_at IS NULL',
+        tokenHash
+      );
+      if (!row) throw makeError('Token de navegador inválido o revocado.', 'UNAUTHORIZED', 401);
+      this.ctx.storage.sql.exec('UPDATE browsers SET last_seen_at = ? WHERE id = ?', new Date().toISOString(), row.id);
+      return {
+        kind: TOKEN_KINDS.EXTENSION,
+        workspaceId: meta.id,
+        browser: row,
+      };
+    }
+
+    throw makeError('Tipo de token no soportado.', 'UNAUTHORIZED', 401);
+  }
+
+  _requireAdmin(auth) {
+    if (auth.kind !== TOKEN_KINDS.USER && auth.kind !== TOKEN_KINDS.AGENT) {
+      throw makeError('Se requiere cuenta de administrador.', 'FORBIDDEN', 403);
+    }
+    if (![MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, AGENT_ROLES.ADMIN, AGENT_ROLES.OWNER].includes(auth.principal.role)) {
+      throw makeError(`Rol "${auth.principal.role}" no tiene privilegios de administrador.`, 'FORBIDDEN', 403);
+    }
+  }
+
+  async _sendRpcToBrowser({ browserId, method, params, principal, timeoutMs = 45_000 }) {
+    const connected = this._listConnectedBrowserSockets();
+    if (connected.length === 0) {
+      throw makeError(
+        'No hay ningún navegador conectado a este workspace. Abre la extensión Browser Bridge y activa Cloud Relay.',
+        'NO_BROWSER_CONNECTED',
+        503
+      );
+    }
+    const target = browserId
+      ? connected.find((c) => c.browserId === browserId)
+      : connected[0];
+    if (!target) {
+      throw makeError(`Navegador "${browserId}" no está conectado actualmente.`, 'BROWSER_OFFLINE', 404);
+    }
+
+    const reqId = crypto.randomUUID();
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingRpc.delete(reqId);
+        reject(makeError(`Tiempo de espera agotado (${Math.round(timeoutMs / 1000)}s) esperando respuesta del navegador.`, 'RPC_TIMEOUT', 504));
+      }, timeoutMs);
+
+      this.pendingRpc.set(reqId, { resolve, reject, timer, browserId: target.browserId });
+      try {
+        target.ws.send(
+          JSON.stringify({
+            type: 'rpc_request',
+            id: reqId,
+            method,
+            params: {
+              ...(params || {}),
+              _principal: principal,
+            },
+          })
+        );
+      } catch (err) {
+        clearTimeout(timer);
+        this.pendingRpc.delete(reqId);
+        reject(makeError(`Error enviando RPC al navegador: ${err.message}`, 'BROWSER_SEND_ERROR', 502));
+      }
+    });
+  }
+
+  async _dispatchAgentTool(toolName, args, auth) {
+    const principal = auth.principal;
+    const browserId = args?.browserId ? String(args.browserId) : '';
+
+    if (toolName === 'browser_list_browsers') {
+      const connected = this._listConnectedBrowserSockets();
+      const rows = this._sqlAll('SELECT id, name, created_at, last_seen_at FROM browsers WHERE revoked_at IS NULL ORDER BY created_at DESC');
+      const connectedIds = new Set(connected.map((c) => c.browserId));
+      const browsers = rows.map((r) => ({
+        browserId: r.id,
+        name: r.name,
+        online: connectedIds.has(r.id),
+        lastSeenAt: r.last_seen_at,
+      }));
+      this._recordAudit({ actor: principal, method: toolName, status: 'ok', detail: `${browsers.length} browsers (${connected.length} online)` });
+      return {
+        summary:
+          browsers.length === 0
+            ? 'No browsers paired to this workspace yet.'
+            : browsers.map((b) => `- [${b.browserId}] ${b.name} (${b.online ? 'ONLINE' : 'offline'})`).join('\n'),
+        data: { browsers, onlineCount: connected.length },
+      };
+    }
+
+    // Edge-level RBAC check before touching the browser
+    const rbac = authorizePrincipalAction({
+      principal,
+      method: toolName,
+      params: args,
+      targetLabel: args?.targetLabel || args?.value || '',
+    });
+    if (!rbac.allowed) {
+      this._recordAudit({
+        actor: principal,
+        method: toolName,
+        browserId,
+        tabId: args?.tabId ?? null,
+        status: 'denied_rbac',
+        detail: rbac.reason,
+      });
+      throw makeError(rbac.reason, rbac.code, 403);
+    }
+
+    // Edge-level hard block for payment/account-deletion actions
+    if (toolName === 'browser_act' && args?.value && BLOCKED_ACTION_TEXT_RE.test(String(args.value))) {
+      const msg = 'Acción bloqueada permanentemente por política de pagos/borrado de cuenta.';
+      this._recordAudit({ actor: principal, method: toolName, browserId, tabId: args?.tabId ?? null, status: 'blocked', detail: msg });
+      throw makeError(msg, 'ACTION_BLOCKED', 403);
+    }
+
+    if (toolName === 'browser_analyze_post_nuance') {
+      let postText = String(args?.text || '').trim();
+      let title = '';
+      let url = '';
+      if (!postText && args?.tabId) {
+        const snap = await this._sendRpcToBrowser({
+          browserId,
+          method: 'browser_snapshot_a11y',
+          params: { tabId: args.tabId, maxNodes: 180 },
+          principal,
+        });
+        postText = extractTextFromSnapshot(snap);
+        title = snap?.title || snap?.source?.title || '';
+        url = snap?.url || snap?.source?.url || '';
+      }
+      if (!postText && !title) {
+        throw makeError('Proporciona "text" o un "tabId" permitido con contenido legible.', 'INVALID_INPUT', 400);
+      }
+      const analysis = analyzeLocalPostNuance({ text: postText, title, url, tone: args?.tone || 'empathetic' });
+      this._recordAudit({
+        actor: principal,
+        method: toolName,
+        browserId,
+        tabId: args?.tabId ?? null,
+        domain: url ? normalizeDomainKey(url) || '' : '',
+        status: 'ok',
+        detail: 'read-only nuance analysis',
+      });
+      return {
+        summary: `[CONTRA-RUIDO · READ-ONLY]\n• Parte válida: ${analysis.whats_true}\n• Matiz faltante: ${analysis.whats_missing}\n• Borrador empático: ${analysis.empathetic_reply}`,
+        data: analysis,
+      };
+    }
+
+    const forwardParams = { ...args };
+    delete forwardParams.browserId;
+
+    try {
+      const result = await this._sendRpcToBrowser({
+        browserId,
+        method: toolName,
+        params: forwardParams,
+        principal,
+        timeoutMs: toolName === 'browser_request_human_step' ? Math.min(Number(args?.timeoutSec || 300) * 1000, 300_000) : 60_000,
+      });
+      this._recordAudit({
+        actor: principal,
+        method: toolName,
+        browserId,
+        tabId: args?.tabId ?? null,
+        domain: result?.hostname || result?.origin || '',
+        status: 'ok',
+        detail: args?.action ? `action=${args.action}` : 'ok',
+      });
+      return {
+        summary:
+          toolName === 'browser_list_tabs'
+            ? (result?.tabs || []).map((t) => `- [tab ${t.tabId}] (${t.policyLevel}) ${t.title} — ${t.url}`).join('\n') || 'No allowlisted tabs open.'
+            : JSON.stringify(result, null, 2),
+        data: result,
+      };
+    } catch (err) {
+      this._recordAudit({
+        actor: principal,
+        method: toolName,
+        browserId,
+        tabId: args?.tabId ?? null,
+        status: 'error',
+        detail: `[${err?.code || 'ERROR'}] ${err?.message || String(err)}`,
+      });
+      throw err;
+    }
+  }
+
+  async _handleCreateWorkspace(request, workspaceId) {
+    if (this._getMeta()) {
+      return jsonRes({ ok: false, error: 'Workspace already exists.' }, 409);
+    }
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+    const now = new Date().toISOString();
+    const workspaceName = String(body.name || 'My Browser Workspace').trim().slice(0, 80) || 'My Browser Workspace';
+    const ownerName = String(body.ownerName || 'Workspace Owner').trim().slice(0, 80) || 'Workspace Owner';
+    const ownerEmail = String(body.ownerEmail || '').trim().slice(0, 120);
+    const browserName = String(body.browserName || 'Primary Browser').trim().slice(0, 80) || 'Primary Browser';
+
+    const ownerId = `usr_${randomHex(6)}`;
+    const ownerToken = generateScopedToken(TOKEN_KINDS.USER, workspaceId);
+    const ownerHash = await sha256Hex(ownerToken);
+
+    const browserId = `brw_${randomHex(6)}`;
+    const browserToken = generateScopedToken(TOKEN_KINDS.EXTENSION, workspaceId);
+    const browserHash = await sha256Hex(browserToken);
+
+    const defaultAgentId = `agt_${randomHex(6)}`;
+    const defaultAgentToken = generateScopedToken(TOKEN_KINDS.AGENT, workspaceId);
+    const defaultAgentHash = await sha256Hex(defaultAgentToken);
+
+    this.ctx.storage.sql.exec(
+      'INSERT INTO workspace_meta (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      workspaceId,
+      workspaceName,
+      now,
+      now
+    );
+    this.ctx.storage.sql.exec(
+      'INSERT INTO members (id, name, email, role, token_hash, token_prefix, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ownerId,
+      ownerName,
+      ownerEmail,
+      MEMBER_ROLES.OWNER,
+      ownerHash,
+      parseScopedToken(ownerToken).prefix,
+      now
+    );
+    this.ctx.storage.sql.exec(
+      'INSERT INTO browsers (id, name, token_hash, token_prefix, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      browserId,
+      browserName,
+      browserHash,
+      parseScopedToken(browserToken).prefix,
+      ownerId,
+      now
+    );
+    this.ctx.storage.sql.exec(
+      `INSERT INTO agents (id, name, role, capabilities_json, allowed_domains_json, token_hash, token_prefix, created_by, created_at)
+       VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
+      defaultAgentId,
+      'Default Analyst Agent',
+      AGENT_ROLES.ANALYST,
+      defaultAgentHash,
+      parseScopedToken(defaultAgentToken).prefix,
+      ownerId,
+      now
+    );
+
+    this._recordAudit({
+      actor: { agentId: ownerId, name: ownerName, role: MEMBER_ROLES.OWNER },
+      source: 'control_plane',
+      method: 'workspace_created',
+      browserId,
+      status: 'ok',
+      detail: `Created workspace "${workspaceName}"`,
+    });
+
+    const url = new URL(request.url);
+    const baseUrl = `${url.protocol}//${url.host}`;
+    const wsProto = url.protocol === 'https:' ? 'wss:' : 'ws:';
+
+    return jsonRes(
+      {
+        ok: true,
+        workspace: { id: workspaceId, name: workspaceName, createdAt: now },
+        owner: { id: ownerId, name: ownerName, role: MEMBER_ROLES.OWNER, token: ownerToken },
+        browser: {
+          id: browserId,
+          name: browserName,
+          token: browserToken,
+          wsUrl: `${wsProto}//${url.host}/ws/extension?token=${encodeURIComponent(browserToken)}`,
+        },
+        defaultAgent: {
+          id: defaultAgentId,
+          name: 'Default Analyst Agent',
+          role: AGENT_ROLES.ANALYST,
+          token: defaultAgentToken,
+        },
+        endpoints: {
+          mcpUrl: `${baseUrl}/mcp`,
+          restRpcUrl: `${baseUrl}/api/v1/workspaces/${workspaceId}/rpc`,
+          consoleUrl: `${baseUrl}/console`,
+        },
+      },
+      201
+    );
+  }
+
+  async _handleExtensionWebSocket(request, workspaceId) {
+    let auth;
+    try {
+      auth = await this._authenticate(request, workspaceId);
+      if (auth.kind !== TOKEN_KINDS.EXTENSION) {
+        return jsonRes({ ok: false, error: 'Se requiere un token de navegador (abb_ext_...).' }, 403);
+      }
+    } catch (err) {
+      return jsonRes({ ok: false, code: err.code || 'UNAUTHORIZED', error: err.message }, err.status || 401);
+    }
+
+    const upgrade = request.headers.get('Upgrade') || '';
+    if (upgrade.toLowerCase() !== 'websocket') {
+      return jsonRes({ ok: false, error: 'Expected WebSocket upgrade.' }, 426);
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+
+    const url = new URL(request.url);
+    const browserLabel = (url.searchParams.get('browserName') || auth.browser.name || 'Browser').slice(0, 80);
+    const attachment = {
+      browserId: auth.browser.id,
+      browserName: browserLabel,
+      workspaceId,
+      connectedAt: new Date().toISOString(),
+    };
+
+    if (typeof this.ctx?.acceptWebSocket === 'function') {
+      this.ctx.acceptWebSocket(server, ['browser', `browser:${auth.browser.id}`]);
+      if (typeof server.serializeAttachment === 'function') {
+        server.serializeAttachment(attachment);
+      } else {
+        server.__abbAttachment = attachment;
+      }
+    } else {
+      server.accept();
+      server.__abbAttachment = attachment;
+    }
+
+    // Send initial hello + synced workspace policies
+    server.send(
+      JSON.stringify({
+        type: 'relay_ready',
+        workspaceId,
+        browserId: auth.browser.id,
+        browserName: browserLabel,
+        policies: this._getPoliciesMap(),
+        serverTime: new Date().toISOString(),
+      })
+    );
+
+    this._recordAudit({
+      actor: { agentId: auth.browser.id, name: browserLabel, role: 'browser' },
+      source: 'extension_ws',
+      method: 'browser_connected',
+      browserId: auth.browser.id,
+      status: 'ok',
+      detail: 'WebSocket relay connected',
+    });
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  webSocketMessage(ws, message) {
+    let parsed;
+    try {
+      const raw = typeof message === 'string' ? message : new TextDecoder().decode(message);
+      if (raw === 'ping') {
+        ws.send('pong');
+        return;
+      }
+      parsed = JSON.parse(raw);
+    } catch {
+      return;
+    }
+
+    if (parsed?.type === 'ping') {
+      ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+      return;
+    }
+
+    if (parsed?.type === 'rpc_response' && parsed.id) {
+      const waiter = this.pendingRpc.get(parsed.id);
+      if (!waiter) return;
+      clearTimeout(waiter.timer);
+      this.pendingRpc.delete(parsed.id);
+      if (parsed.ok) {
+        waiter.resolve(parsed.result);
+      } else {
+        waiter.reject(makeError(parsed.error || 'Extension error', parsed.code || 'EXTENSION_ERROR', 400));
+      }
+    }
+  }
+
+  webSocketClose(ws) {
+    const att = typeof ws?.deserializeAttachment === 'function' ? ws.deserializeAttachment() : ws?.__abbAttachment;
+    if (!att?.browserId) return;
+    for (const [id, waiter] of this.pendingRpc.entries()) {
+      if (waiter.browserId === att.browserId) {
+        clearTimeout(waiter.timer);
+        this.pendingRpc.delete(id);
+        waiter.reject(makeError('El navegador cerró la conexión WebSocket.', 'BROWSER_DISCONNECTED', 503));
+      }
+    }
+  }
+
+  webSocketError(ws) {
+    this.webSocketClose(ws);
+  }
+
+  async fetch(request) {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: RELAY_CORS });
+    }
+
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+    const workspaceId = request.headers.get('X-Internal-Workspace-Id') || '';
+
+    try {
+      // Internal creation route
+      if (pathname === '/_internal/create' && request.method === 'POST') {
+        return await this._handleCreateWorkspace(request, workspaceId);
+      }
+
+      // Extension WebSocket relay route
+      if (pathname === '/ws/extension' && request.method === 'GET') {
+        return await this._handleExtensionWebSocket(request, workspaceId);
+      }
+
+      // Remote MCP Streamable HTTP endpoint
+      if (pathname === '/mcp' || /^\/api\/v1\/workspaces\/[^/]+\/mcp$/.test(pathname)) {
+        if (request.method !== 'POST') {
+          return jsonRes({ ok: false, error: 'Use POST with JSON-RPC 2.0 payload for MCP.' }, 405);
+        }
+        const auth = await this._authenticate(request, workspaceId);
+        if (auth.kind === TOKEN_KINDS.EXTENSION) {
+          return jsonRes({ ok: false, error: 'Extension tokens cannot call MCP tools.' }, 403);
+        }
+        const payload = await request.json();
+        const mcpRes = await handleMcpJsonRpc(payload, {
+          principal: auth.principal,
+          workspaceId: auth.workspaceId,
+          dispatchTool: (toolName, args) => this._dispatchAgentTool(toolName, args, auth),
+        });
+        if (mcpRes.status === 202 || mcpRes.body === null) {
+          return new Response(null, { status: 202, headers: RELAY_CORS });
+        }
+        return jsonRes(mcpRes.body, mcpRes.status);
+      }
+
+      // Authenticated REST API routes
+      const auth = await this._authenticate(request, workspaceId);
+
+      // Overview
+      if (/^\/api\/v1\/workspaces\/[^/]+\/overview$/.test(pathname) && request.method === 'GET') {
+        const meta = this._getMeta();
+        const members = this._sqlAll(
+          'SELECT id, name, email, role, token_prefix, created_at, revoked_at FROM members ORDER BY created_at ASC'
+        );
+        const agents = this._sqlAll(
+          `SELECT id, name, role, capabilities_json, allowed_domains_json, token_prefix, created_by, created_at, last_used_at, revoked_at
+           FROM agents ORDER BY created_at DESC`
+        ).map((a) => ({
+          id: a.id,
+          name: a.name,
+          role: a.role,
+          capabilities: a.capabilities_json ? JSON.parse(a.capabilities_json) : null,
+          allowedDomains: a.allowed_domains_json ? JSON.parse(a.allowed_domains_json) : null,
+          tokenPrefix: a.token_prefix,
+          createdBy: a.created_by,
+          createdAt: a.created_at,
+          lastUsedAt: a.last_used_at,
+          revokedAt: a.revoked_at,
+        }));
+        const connectedSet = new Set(this._listConnectedBrowserSockets().map((c) => c.browserId));
+        const browsers = this._sqlAll(
+          'SELECT id, name, token_prefix, created_by, created_at, last_seen_at, revoked_at FROM browsers ORDER BY created_at DESC'
+        ).map((b) => ({
+          ...b,
+          online: connectedSet.has(b.id) && !b.revoked_at,
+        }));
+        const audit = this._sqlAll('SELECT * FROM audit_events ORDER BY id DESC LIMIT 50');
+        return jsonRes({
+          ok: true,
+          workspace: meta,
+          viewer: auth.principal,
+          members,
+          agents,
+          browsers,
+          policies: this._getPoliciesMap(),
+          audit,
+        });
+      }
+
+      // Add member / co-admin
+      if (/^\/api\/v1\/workspaces\/[^/]+\/members$/.test(pathname) && request.method === 'POST') {
+        this._requireAdmin(auth);
+        const body = await request.json();
+        const role = String(body.role || MEMBER_ROLES.ADMIN).toLowerCase();
+        if (!Object.values(MEMBER_ROLES).includes(role)) {
+          throw makeError(`Rol de miembro inválido: ${role}`, 'INVALID_ROLE', 400);
+        }
+        const id = `usr_${randomHex(6)}`;
+        const name = String(body.name || 'Team Member').trim().slice(0, 80);
+        const email = String(body.email || '').trim().slice(0, 120);
+        const token = generateScopedToken(TOKEN_KINDS.USER, auth.workspaceId);
+        const hash = await sha256Hex(token);
+        const now = new Date().toISOString();
+        this.ctx.storage.sql.exec(
+          'INSERT INTO members (id, name, email, role, token_hash, token_prefix, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          id,
+          name,
+          email,
+          role,
+          hash,
+          parseScopedToken(token).prefix,
+          now
+        );
+        this._recordAudit({
+          actor: auth.principal,
+          source: 'control_plane',
+          method: 'member_added',
+          status: 'ok',
+          detail: `${name} (${role})`,
+        });
+        return jsonRes({ ok: true, member: { id, name, email, role, token, createdAt: now } }, 201);
+      }
+
+      // Revoke member
+      const delMember = /^\/api\/v1\/workspaces\/[^/]+\/members\/([^/]+)$/.exec(pathname);
+      if (delMember && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const memberId = delMember[1];
+        if (memberId === auth.principal.agentId) {
+          throw makeError('No puedes revocar tu propio token activo.', 'CANNOT_SELF_REVOKE', 400);
+        }
+        this.ctx.storage.sql.exec('UPDATE members SET revoked_at = ? WHERE id = ?', new Date().toISOString(), memberId);
+        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'member_revoked', status: 'ok', detail: memberId });
+        return jsonRes({ ok: true, revokedId: memberId });
+      }
+
+      // Provision scoped agent token
+      if (/^\/api\/v1\/workspaces\/[^/]+\/agents$/.test(pathname) && request.method === 'POST') {
+        this._requireAdmin(auth);
+        const body = await request.json();
+        const role = String(body.role || AGENT_ROLES.ANALYST).toLowerCase();
+        if (!Object.values(AGENT_ROLES).includes(role)) {
+          throw makeError(`Rol de agente inválido: ${role}`, 'INVALID_ROLE', 400);
+        }
+        const id = `agt_${randomHex(6)}`;
+        const name = String(body.name || `Agent (${role})`).trim().slice(0, 80);
+        const caps = Array.isArray(body.capabilities)
+          ? body.capabilities.filter((c) => Object.values(CAPABILITIES).includes(c))
+          : null;
+        const allowedDomains = Array.isArray(body.allowedDomains)
+          ? body.allowedDomains.map((d) => String(d).trim().toLowerCase()).filter(Boolean)
+          : null;
+        const token = generateScopedToken(TOKEN_KINDS.AGENT, auth.workspaceId);
+        const hash = await sha256Hex(token);
+        const now = new Date().toISOString();
+        this.ctx.storage.sql.exec(
+          `INSERT INTO agents (id, name, role, capabilities_json, allowed_domains_json, token_hash, token_prefix, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id,
+          name,
+          role,
+          caps && caps.length > 0 ? JSON.stringify(caps) : null,
+          allowedDomains && allowedDomains.length > 0 ? JSON.stringify(allowedDomains) : null,
+          hash,
+          parseScopedToken(token).prefix,
+          auth.principal.agentId,
+          now
+        );
+        this._recordAudit({
+          actor: auth.principal,
+          source: 'control_plane',
+          method: 'agent_created',
+          status: 'ok',
+          detail: `${name} (${role})`,
+        });
+        const baseUrl = `${url.protocol}//${url.host}`;
+        return jsonRes(
+          {
+            ok: true,
+            agent: { id, name, role, capabilities: caps, allowedDomains, token, createdAt: now },
+            mcpConfig: {
+              url: `${baseUrl}/mcp`,
+              headers: { Authorization: `Bearer ${token}` },
+            },
+          },
+          201
+        );
+      }
+
+      // Revoke agent
+      const delAgent = /^\/api\/v1\/workspaces\/[^/]+\/agents\/([^/]+)$/.exec(pathname);
+      if (delAgent && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const agentId = delAgent[1];
+        this.ctx.storage.sql.exec('UPDATE agents SET revoked_at = ? WHERE id = ?', new Date().toISOString(), agentId);
+        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'agent_revoked', status: 'ok', detail: agentId });
+        return jsonRes({ ok: true, revokedId: agentId });
+      }
+
+      // Issue pairing token for another browser
+      if (/^\/api\/v1\/workspaces\/[^/]+\/browsers\/pairing$/.test(pathname) && request.method === 'POST') {
+        if (![MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, MEMBER_ROLES.OPERATOR].includes(auth.principal.role)) {
+          throw makeError('Se requiere rol owner, admin u operator para vincular un navegador.', 'FORBIDDEN', 403);
+        }
+        const body = await request.json().catch(() => ({}));
+        const id = `brw_${randomHex(6)}`;
+        const name = String(body.name || 'Connected Browser').trim().slice(0, 80);
+        const token = generateScopedToken(TOKEN_KINDS.EXTENSION, auth.workspaceId);
+        const hash = await sha256Hex(token);
+        const now = new Date().toISOString();
+        this.ctx.storage.sql.exec(
+          'INSERT INTO browsers (id, name, token_hash, token_prefix, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          id,
+          name,
+          hash,
+          parseScopedToken(token).prefix,
+          auth.principal.agentId,
+          now
+        );
+        this._recordAudit({
+          actor: auth.principal,
+          source: 'control_plane',
+          method: 'browser_paired',
+          browserId: id,
+          status: 'ok',
+          detail: name,
+        });
+        const wsProto = url.protocol === 'https:' ? 'wss:' : 'ws:';
+        return jsonRes(
+          {
+            ok: true,
+            browser: {
+              id,
+              name,
+              token,
+              wsUrl: `${wsProto}//${url.host}/ws/extension?token=${encodeURIComponent(token)}`,
+            },
+          },
+          201
+        );
+      }
+
+      // Update workspace-wide policies (broadcasted live to connected extensions!)
+      if (/^\/api\/v1\/workspaces\/[^/]+\/policies$/.test(pathname) && request.method === 'PUT') {
+        this._requireAdmin(auth);
+        const body = await request.json();
+        const entries = body?.policies && typeof body.policies === 'object' ? body.policies : {};
+        const now = new Date().toISOString();
+        const updated = [];
+        for (const [rawDomain, cfg] of Object.entries(entries)) {
+          const host = normalizeDomainKey(rawDomain);
+          if (!host) throw makeError(`Dominio inválido: ${rawDomain}`, 'INVALID_DOMAIN', 400);
+          const hard = isOriginBlocked(`https://${host}`);
+          if (hard.blocked) throw makeError(hard.reason, 'ORIGIN_BLOCKED', 403);
+
+          if (cfg === null || cfg?.remove === true) {
+            this.ctx.storage.sql.exec('DELETE FROM policies WHERE domain = ?', host);
+            updated.push(`${host}:removed`);
+            continue;
+          }
+          const level = Object.values(RISK_LEVELS).includes(cfg?.level) ? cfg.level : RISK_LEVELS.CONFIRM;
+          const enabled = cfg?.enabled === false ? 0 : 1;
+          this.ctx.storage.sql.exec(
+            `INSERT INTO policies (domain, enabled, level, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(domain) DO UPDATE SET enabled = excluded.enabled, level = excluded.level, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+            host,
+            enabled,
+            level,
+            auth.principal.agentId,
+            now
+          );
+          updated.push(`${host}:${enabled ? level : 'disabled'}`);
+        }
+        this._recordAudit({
+          actor: auth.principal,
+          source: 'control_plane',
+          method: 'policies_updated',
+          status: 'ok',
+          detail: updated.join(', '),
+        });
+        this._broadcastPoliciesToBrowsers();
+        return jsonRes({ ok: true, policies: this._getPoliciesMap() });
+      }
+
+      // Audit log query
+      if (/^\/api\/v1\/workspaces\/[^/]+\/audit$/.test(pathname) && request.method === 'GET') {
+        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+        const events = this._sqlAll('SELECT * FROM audit_events ORDER BY id DESC LIMIT ?', limit);
+        return jsonRes({ ok: true, count: events.length, events });
+      }
+
+      // Direct REST RPC execution for any API agent
+      if (/^\/api\/v1\/workspaces\/[^/]+\/rpc$/.test(pathname) && request.method === 'POST') {
+        if (auth.kind === TOKEN_KINDS.EXTENSION) {
+          throw makeError('Extension tokens cannot invoke REST RPC.', 'FORBIDDEN', 403);
+        }
+        const body = await request.json();
+        const method = String(body?.method || '');
+        const params = body?.params && typeof body.params === 'object' ? body.params : {};
+        if (!method) throw makeError('Missing "method" field.', 'INVALID_INPUT', 400);
+        const outcome = await this._dispatchAgentTool(method, params, auth);
+        return jsonRes({ ok: true, result: outcome.data, summary: outcome.summary });
+      }
+
+      return jsonRes({ ok: false, error: 'Route not found in workspace relay.' }, 404);
+    } catch (err) {
+      return jsonRes(
+        {
+          ok: false,
+          code: err?.code || 'ERROR',
+          error: err?.message || String(err),
+        },
+        err?.status || 400
+      );
+    }
+  }
+}

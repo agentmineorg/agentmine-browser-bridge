@@ -209,6 +209,56 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     assert.equal(blockedAct.ok, false);
     assert.equal(blockedAct.code, 'ACTION_BLOCKED');
 
+    // 10b. Verify RBAC enforcement & multi-agent Tab Locks directly inside the real MV3 Service Worker
+    const analystFill = await rpc('browser_act', {
+      tabId,
+      action: 'fill',
+      refId: promptNode.refId,
+      value: 'Blocked analyst write',
+      _principal: { agentId: 'ext-analyst', name: 'X Analyst', role: 'analyst', source: 'cloud_mcp' },
+    });
+    assert.equal(analystFill.ok, false);
+    assert.equal(analystFill.code, 'RBAC_CAPABILITY_DENIED');
+
+    // Release default local-mcp lock first, then let agent-a lock the tab and verify agent-b gets TAB_LOCKED_BY_OTHER_AGENT
+    await rpc('browser_release_tab_lock', { tabId });
+    const agentAFill = await rpc('browser_act', {
+      tabId,
+      action: 'fill',
+      refId: promptNode.refId,
+      value: 'Owned by Agent A',
+      _principal: { agentId: 'agent-a', name: 'Agent A', role: 'operator', source: 'cloud_mcp' },
+    });
+    assert.equal(agentAFill.ok, true);
+
+    const agentBCollision = await rpc('browser_act', {
+      tabId,
+      action: 'fill',
+      refId: promptNode.refId,
+      value: 'Stomp by Agent B',
+      _principal: { agentId: 'agent-b', name: 'Agent B', role: 'operator', source: 'cloud_mcp' },
+    });
+    assert.equal(agentBCollision.ok, false);
+    assert.equal(agentBCollision.code, 'TAB_LOCKED_BY_OTHER_AGENT');
+
+    await rpc('browser_release_tab_lock', {
+      tabId,
+      _principal: { agentId: 'agent-a', name: 'Agent A', role: 'operator', source: 'cloud_mcp' },
+    });
+
+    // 10c. Open the built-in AI Side Panel page and verify 0 console errors & provider presets
+    const spPage = await context.newPage();
+    spPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[sidepanel] ${msg.text()}`);
+    });
+    spPage.on('pageerror', (err) => pageErrors.push(`[sidepanel] ${err.message}`));
+    await spPage.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`, { waitUntil: 'domcontentloaded' });
+    await spPage.click('.sp-tab[data-tab="creds"]');
+    await spPage.waitForSelector('#cfg-provider', { state: 'visible' });
+    await spPage.waitForSelector('#cfg-provider option[value="openrouter"]', { state: 'attached' });
+    await spPage.waitForSelector('#cfg-provider option[value="ollama"]', { state: 'attached' });
+    await spPage.close();
+
     // 11. Test 1-click approval flow for capture_secret_to_vault via popup UI
     const capturePromise = rpc('browser_capture_secret_to_vault', {
       tabId,
