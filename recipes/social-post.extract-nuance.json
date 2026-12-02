@@ -1,0 +1,28 @@
+{
+  "id": "social-post.extract-nuance",
+  "version": "1.0.0",
+  "name": "Social Post — Contra-Ruido con Matiz (Read-Only)",
+  "description": "Reads the visible social post from an allowlisted tab (X, YouTube, LinkedIn, Reddit) strictly read-only so the agent can extract truth vs. missing context and draft an empathetic reply or 35s video script without ever auto-posting.",
+  "origin": "https://x.com",
+  "risk": "autonomous",
+  "defaults": {
+    "postUrl": "https://x.com/home",
+    "tone": "empathetic"
+  },
+  "inputs": [
+    "postUrl",
+    "tone"
+  ],
+  "steps": [
+    {
+      "action": "ensure_tab",
+      "url": "{{postUrl}}"
+    },
+    {
+      "action": "snapshot"
+    }
+  ],
+  "outputs": [
+    "snapshot"
+  ]
+}

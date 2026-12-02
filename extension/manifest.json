@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Autonomous Browser Bridge",
   "short_name": "Browser Bridge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local MCP bridge for authenticated web apps with explicit domain allowlist, 3-level risk controls, Site Recipes, and zero-exposure Secret Vault capture.",
   "icons": {
     "16": "icons/icon16.png",

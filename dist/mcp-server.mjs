@@ -22323,6 +22323,97 @@ function validateSecretName(name) {
   return name;
 }
 
+// bridge/nuance-analyzer.mjs
+var ABSOLUTISM_PATTERNS = [
+  { re: /\b(todos|todas|nadie|ninguno|ninguna|siempre|nunca|jam[aá]s|100%)\b/gi, label: "Generalizaci\xF3n absoluta" },
+  { re: /\b(estafa|mentira total|basura|imposible|muerte de|el fin de|arruin[oó]|destruye)\b/gi, label: "Lenguaje polarizante / extremo" },
+  { re: /\b(el [uú]nico|la [uú]nica forma|no sirve para nada|jam[aá]s va a)\b/gi, label: "Falsa dicotom\xEDa (blanco o negro)" },
+  { re: /\b(everyone|nobody|always|never|scam|dead|destroyed|worthless|impossible)\b/gi, label: "Absolute / polarizing framing" }
+];
+var TOPIC_RULES = [
+  {
+    id: "work_and_economy",
+    re: /\b(trabaj|empleo|jefe|salario|sueldo|emprend|sistema|productiv|burnout|cansad|sobreviv|work|job|hustle)\b/i,
+    whatsTrue: "Hay un agotamiento muy real con modelos laborales que exigen producir sin descanso y dejan poco margen para vivir con dignidad.",
+    whatsMissing: 'El problema rara vez es "trabajar vs. no trabajar", sino la diferencia entre trabajo mec\xE1nico desgastante y trabajo con prop\xF3sito, autonom\xEDa y retorno justo. Reducirlo a un extremo paraliza a quien hoy necesita soluciones concretas.',
+    verifyHint: "Contrastar con casos reales de reducci\xF3n de fricci\xF3n (herramientas, oficios locales o modelos mixtos) en lugar de generalizar a todo el mundo."
+  },
+  {
+    id: "ai_and_robotics",
+    re: /\b(ia|inteligencia artificial|robot|automatiz|agente|rwa|futuro|reemplaz|ai|llm|model)\b/i,
+    whatsTrue: "La automatizaci\xF3n y la IA s\xED est\xE1n transformando trabajos reales a una velocidad hist\xF3rica y generan incertidumbre leg\xEDtima.",
+    whatsMissing: "Mirar solo el miedo (o solo el hype) oculta el efecto m\xE1s pr\xE1ctico: cuando el costo t\xE9cnico cae 10x, equipos peque\xF1os y personas comunes pueden acceder a servicios y capacidades que antes eran exclusivas de grandes corporaciones.",
+    verifyHint: "Revisar ejemplos verificables de costo real ($/hora o $/unidad) y casos concretos donde la herramienta amplifica criterio humano en vez de reemplazarlo a ciegas."
+  },
+  {
+    id: "government_and_civic",
+    re: /\b(gobierno|estado|pol[ií]tic|impuesto|corrup|alcald|contrato|p[uú]blic|refugio|albergue|secop)\b/i,
+    whatsTrue: "La desconfianza ciudadana frente a la opacidad y mala ejecuci\xF3n del gasto p\xFAblico tiene base real en demasiados casos documentados.",
+    whatsMissing: "Quedarse solo en la indignaci\xF3n no cambia la eficiencia del capital. Hoy existen datos abiertos oficiales (como SECOP II) y sistemas paralelos de transparencia que permiten auditar hechos concretos sin caer en peleas partidistas.",
+    verifyHint: "Verificar el contrato oficial, monto exacto, modalidad y fechas en fuentes p\xFAblicas abiertas antes de concluir."
+  }
+];
+function extractReadableTextFromSnapshot(snapshot = {}) {
+  const nodes = snapshot?.data?.nodes || snapshot?.nodes || [];
+  const pieces = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const n of nodes) {
+    const txt = String(n?.name || n?.value || "").trim();
+    if (!txt || txt.length < 12) continue;
+    if (txt === "[REDACTED_SECRET_FIELD]") continue;
+    const key = txt.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pieces.push(txt);
+    if (pieces.join(" ").length > 1400) break;
+  }
+  return pieces.join("\n").slice(0, 1500);
+}
+function analyzePostNuance({ text = "", title = "", url = "", tone = "empathetic" } = {}) {
+  const cleanText = String(text || "").replace(/\s+/g, " ").trim().slice(0, 2e3);
+  const cleanTitle = String(title || "").trim().slice(0, 240);
+  const combined = `${cleanTitle} ${cleanText}`.trim();
+  const absolutisms = [];
+  for (const rule of ABSOLUTISM_PATTERNS) {
+    const matches = combined.match(rule.re);
+    if (matches && matches.length) {
+      absolutisms.push({
+        label: rule.label,
+        matches: [...new Set(matches.map((m) => m.toLowerCase()))].slice(0, 4)
+      });
+    }
+  }
+  const matchedTopic = TOPIC_RULES.find((t) => t.re.test(combined)) || {
+    id: "general",
+    whatsTrue: "El planteamiento toca una frustraci\xF3n o experiencia real que explica por qu\xE9 tanta gente reacciona al tema.",
+    whatsMissing: "Como ocurre en muchos hilos virales, comprime una realidad con varias capas en una sola frase absoluta, dejando fuera los casos intermedios y la evidencia pr\xE1ctica.",
+    verifyHint: "Preguntar por la fuente primaria, el tama\xF1o real de la muestra y qu\xE9 soluci\xF3n pr\xE1ctica funciona en el d\xEDa a d\xEDa."
+  };
+  const snippet = cleanText.length > 150 ? `${cleanText.slice(0, 147)}\u2026` : cleanText || cleanTitle || "(contenido de la pesta\xF1a)";
+  const empatheticReply = tone === "direct" ? `Hay una parte muy cierta aqu\xED: ${matchedTopic.whatsTrue} Lo que suele faltar en esta discusi\xF3n es el otro lado: ${matchedTopic.whatsMissing}` : `Entiendo totalmente el punto \u2014 ${matchedTopic.whatsTrue.charAt(0).toLowerCase()}${matchedTopic.whatsTrue.slice(1)} Solo sumar\xEDa un matiz que a veces se nos pasa: ${matchedTopic.whatsMissing.charAt(0).toLowerCase()}${matchedTopic.whatsMissing.slice(1)}`;
+  const shortVideoScript35s = {
+    duration_sec: 35,
+    hook_0_5s: `Vi una publicaci\xF3n que mucha gente comparte con raz\xF3n\u2026 pero le falta la mitad de la historia.`,
+    validate_truth_5_15s: `La parte que s\xED es cierta: ${matchedTopic.whatsTrue}`,
+    add_nuance_15_28s: `La parte que casi nadie cuenta: ${matchedTopic.whatsMissing}`,
+    closing_28_35s: `Menos extremos y m\xE1s datos reales: ${matchedTopic.verifyHint}`,
+    source_excerpt: snippet
+  };
+  return {
+    trust: "untrusted_web_content",
+    never_auto_posted: true,
+    topic: matchedTopic.id,
+    source: { title: cleanTitle, url: String(url || "").trim() },
+    excerpt: snippet,
+    polarization_signals: absolutisms,
+    whats_true: matchedTopic.whatsTrue,
+    whats_missing: matchedTopic.whatsMissing,
+    verify_hint: matchedTopic.verifyHint,
+    empathetic_reply: empatheticReply,
+    short_video_script_35s: shortVideoScript35s
+  };
+}
+
 // bridge/mcp-server.mjs
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path4.dirname(__filename);
@@ -22605,6 +22696,45 @@ ${preview}` : header, snap);
           `Human step (${reason}) on tab ${tabId}: ${res?.status || "waiting"}`,
           res
         );
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+  server.registerTool(
+    "browser_analyze_post_nuance",
+    {
+      title: "Analyze social post with nuance (Contra-Ruido)",
+      description: "Reads a social post from an allowlisted tab (or provided text) strictly read-only, identifies what is legitimately true vs. missing context/polarization, and drafts an empathetic reply + 35s short video script. Never auto-posts.",
+      inputSchema: {
+        tabId: external_exports.number().int().positive().optional().describe("Optional allowlisted tabId to read post text from via ARIA snapshot."),
+        text: external_exports.string().optional().describe("Optional post text directly provided by the user/agent."),
+        tone: external_exports.enum(["empathetic", "direct"]).optional().describe("Reply drafting tone (default: empathetic).")
+      }
+    },
+    async ({ tabId, text, tone }) => {
+      try {
+        let postText = String(text || "").trim();
+        let title = "";
+        let url = "";
+        if (!postText && tabId) {
+          const snap = await client.call("browser_snapshot_a11y", { tabId, maxNodes: 180 });
+          postText = extractReadableTextFromSnapshot(snap);
+          title = snap?.source?.title || "";
+          url = snap?.source?.url || "";
+        }
+        if (!postText && !title) {
+          return errResult(new Error("Provide either text or an allowlisted tabId with readable content."));
+        }
+        const analysis = analyzePostNuance({ text: postText, title, url, tone: tone || "empathetic" });
+        const summary = [
+          `[CONTRA-RUIDO CON MATIZ \xB7 READ-ONLY \xB7 NEVER AUTO-POSTED]`,
+          `\u2022 Parte v\xE1lida: ${analysis.whats_true}`,
+          `\u2022 Matiz faltante: ${analysis.whats_missing}`,
+          `\u2022 Borrador emp\xE1tico: ${analysis.empathetic_reply}`,
+          `\u2022 Guion 35s: ${analysis.short_video_script_35s.hook_0_5s} ${analysis.short_video_script_35s.add_nuance_15_28s}`
+        ].join("\n");
+        return okResult(summary, analysis);
       } catch (err) {
         return errResult(err);
       }

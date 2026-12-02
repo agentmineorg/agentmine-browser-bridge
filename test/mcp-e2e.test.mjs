@@ -157,11 +157,12 @@ test('Full E2E: Mock Chrome Extension <-> Real Native Host <-> Unix Socket <-> R
   try {
     await mcpClient.connect(transport);
 
-    // Verify all 7 blueprint tools are registered
+    // Verify all 8 tools are registered (7 core + Contra-Ruido con Matiz)
     const listedTools = await mcpClient.listTools();
     const names = listedTools.tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
       'browser_act',
+      'browser_analyze_post_nuance',
       'browser_capture_secret_to_vault',
       'browser_download_to',
       'browser_list_tabs',

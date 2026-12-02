@@ -18,7 +18,7 @@
     "icons": "node scripts/generate-icons.mjs",
     "install:host": "node bridge/install-native-host.mjs",
     "launch:agent-browser": "node scripts/launch-agent-browser.mjs",
-    "test": "node --test test/protocol.test.mjs test/policy.test.mjs test/vault-writer.test.mjs test/recipe-engine.test.mjs test/mcp-e2e.test.mjs",
+    "test": "node --test test/protocol.test.mjs test/policy.test.mjs test/vault-writer.test.mjs test/recipe-engine.test.mjs test/nuance-analyzer.test.mjs test/mcp-e2e.test.mjs",
     "test:browser": "node --test test/extension-playwright.test.mjs",
     "test:fullstack": "node --test test/full-stack-chromium-mcp.test.mjs",
     "test:all": "npm test && npm run test:browser && npm run test:fullstack",

@@ -94,6 +94,33 @@
       <div id="allowlist-list" class="allowlist"></div>
     </section>
 
+    <section class="card" id="nuance-card">
+      <div class="section-head">
+        <h2>⚖️ Contra-Ruido con Matiz</h2>
+        <span class="badge badge-info">Solo lectura</span>
+      </div>
+      <p class="muted small" style="margin:0 0 6px;">
+        Analiza el post visible (o pega texto) para separar verdad vs. sesgo y redactar una respuesta empática o guion de 35s. Nunca publica solo.
+      </p>
+      <textarea
+        id="nuance-input"
+        rows="2"
+        placeholder="Opcional: pega aquí el post o déjalo vacío para leer la pestaña activa…"
+        style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:11.5px;resize:vertical;box-sizing:border-box;"
+      ></textarea>
+      <div style="display:flex;gap:6px;margin-top:6px;">
+        <button type="button" id="nuance-run-btn" class="btn btn-primary" style="flex:1;">⚖️ Analizar con matiz</button>
+      </div>
+      <div id="nuance-out" class="hidden" style="margin-top:8px;font-size:11.5px;display:flex;flex-direction:column;gap:6px;">
+        <div><strong style="color:#6ee7b7;">✓ Parte válida:</strong> <span id="nuance-true"></span></div>
+        <div><strong style="color:#fcd34d;">⚖️ Matiz faltante:</strong> <span id="nuance-missing"></span></div>
+        <div style="display:flex;gap:6px;margin-top:2px;">
+          <button type="button" id="nuance-copy-reply" class="btn btn-secondary" style="flex:1;font-size:11px;">📋 Copiar respuesta</button>
+          <button type="button" id="nuance-copy-script" class="btn btn-secondary" style="flex:1;font-size:11px;">🎬 Copiar guion 35s</button>
+        </div>
+      </div>
+    </section>
+
     <footer class="footer">
       <span id="footer-hint">Inactiva por defecto en todos los sitios.</span>
     </footer>

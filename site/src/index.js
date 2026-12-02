@@ -2,13 +2,14 @@ import releaseMeta from '../public/downloads/manifest-meta.json' with { type: 'j
 import flowRecipe from '../../recipes/google-flow.generate-short.json' with { type: 'json' };
 import keyRecipe from '../../recipes/provider-api-key.provision.json' with { type: 'json' };
 import ytRecipe from '../../recipes/youtube-studio.upload-short.json' with { type: 'json' };
+import nuanceRecipe from '../../recipes/social-post.extract-nuance.json' with { type: 'json' };
 
-const RECIPES = [flowRecipe, keyRecipe, ytRecipe].map((r) => ({
+const RECIPES = [flowRecipe, keyRecipe, ytRecipe, nuanceRecipe].map((r) => ({
   id: r.id,
   name: r.name,
   version: r.version,
-  domain: r.domain,
-  riskLevel: r.riskLevel || r.risk_level || 'confirm',
+  domain: r.domain || (r.origin ? new URL(r.origin).hostname : 'any'),
+  riskLevel: r.risk || r.riskLevel || r.risk_level || 'confirm',
   description: r.description,
   steps_count: Array.isArray(r.steps) ? r.steps.length : 0,
   github_url: `https://github.com/agentmineorg/agentmine-browser-bridge/blob/main/recipes/${r.id}.json`,
@@ -22,6 +23,7 @@ const MCP_TOOLS = [
   { name: 'browser_download_to', risk: 'low', desc_es: 'Guarda descargas en raíces locales permitidas (con protección anti path-traversal).', desc_en: 'Saves downloads strictly inside allowed local roots (path-traversal protected).' },
   { name: 'browser_capture_secret_to_vault', risk: 'high', desc_es: 'Con confirmación 1-clic, guarda API keys directo en Secret Vault (0600) sin exponerlas al LLM.', desc_en: 'After 1-click confirmation, saves API keys directly to Secret Vault (0600) with zero LLM exposure.' },
   { name: 'browser_request_human_step', risk: 'pause', desc_es: 'Enfoca la pestaña y pausa limpiamente ante 2FA, login o CAPTCHA hasta que pulses Reanudar.', desc_en: 'Focuses the tab and pauses cleanly on 2FA, login, or CAPTCHA until you click Resume.' },
+  { name: 'browser_analyze_post_nuance', risk: 'low', desc_es: 'Modo Contra-Ruido con Matiz (solo lectura): separa verdad vs. sesgo y redacta respuesta empática + guion 35s sin auto-publicar.', desc_en: 'Nuance / Contra-Ruido mode (read-only): separates valid truth vs. missing context and drafts an empathetic reply + 35s script without auto-posting.' },
 ];
 
 const CORS = {
@@ -246,6 +248,7 @@ function renderHomeHtml(baseUrl, initialLang = 'es') {
         <a class="eco-link" href="https://agentmine.org">⛏️ AgentMine</a>
         <a class="eco-link" href="https://shorts.agentmine.org">🎬 Shorts</a>
         <a class="eco-link" href="https://models.agentmine.org">📡 Models</a>
+        <a class="eco-link" href="https://transparencia.agentmine.org">🏛️ Transparencia</a>
         <a class="eco-link active" href="/">🔌 Bridge</a>
         <a class="eco-link" href="/privacy">🔒 <span data-i18n="navPrivacy">${isEn ? 'Privacy' : 'Privacidad'}</span></a>
         <a class="eco-link" href="/api/recipes" target="_blank" rel="noopener">JSON API</a>
@@ -426,7 +429,7 @@ npm run test:fullstack</pre></div>
       ).join('')}
     </div>
 
-    <h2 class="sec-title"><span data-i18n="toolsTitle">${isEn ? '🧰 7 Local MCP Tools' : '🧰 7 Herramientas MCP Locales'}</span></h2>
+    <h2 class="sec-title"><span data-i18n="toolsTitle">${isEn ? '🧰 8 Local MCP Tools' : '🧰 8 Herramientas MCP Locales'}</span></h2>
     <div class="card" style="padding:0;overflow-x:auto;">
       <table>
         <thead>

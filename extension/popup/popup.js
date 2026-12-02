@@ -1,3 +1,5 @@
+import { analyzeLocalPostNuance } from '../shared/nuance.js';
+
 const RISK_LABELS = {
   autonomous: { label: 'Autónomo', badge: 'badge-green' },
   confirm: { label: 'Confirmación 1-clic', badge: 'badge-warn' },
@@ -308,6 +310,56 @@ el('global-pause-btn').addEventListener('click', async () => {
 el('stop-all-btn').addEventListener('click', async () => {
   await sendBg({ type: 'abb_stop_all' });
   await refresh();
+});
+
+let lastNuanceResult = null;
+el('nuance-run-btn')?.addEventListener('click', async () => {
+  const inputEl = el('nuance-input');
+  const outEl = el('nuance-out');
+  let text = (inputEl?.value || '').trim();
+  const title = latestState?.currentTab?.title || '';
+  const url = latestState?.currentTab?.url || '';
+
+  if (!text && latestState?.currentTab?.tabId && latestState?.currentTab?.policy?.allowed) {
+    try {
+      const snap = await sendBg({
+        type: 'abb_local_rpc',
+        method: 'browser_snapshot_a11y',
+        params: { tabId: latestState.currentTab.tabId, maxNodes: 140 },
+      });
+      const nodes = snap?.result?.nodes || snap?.result?.data?.nodes || [];
+      text = nodes
+        .map((n) => String(n?.name || n?.value || '').trim())
+        .filter((s) => s.length >= 12 && s !== '[REDACTED_SECRET_FIELD]')
+        .slice(0, 14)
+        .join(' ');
+    } catch {
+      // Fallback to title/manual input
+    }
+  }
+
+  lastNuanceResult = analyzeLocalPostNuance({ text: text || title, title, url });
+  el('nuance-true').textContent = lastNuanceResult.whatsTrue;
+  el('nuance-missing').textContent = lastNuanceResult.whatsMissing;
+  outEl.classList.remove('hidden');
+});
+
+el('nuance-copy-reply')?.addEventListener('click', async (ev) => {
+  if (!lastNuanceResult?.reply) return;
+  try {
+    await navigator.clipboard.writeText(lastNuanceResult.reply);
+    ev.currentTarget.textContent = '✓ Copiado';
+    setTimeout(() => { ev.currentTarget.textContent = '📋 Copiar respuesta'; }, 1200);
+  } catch {}
+});
+
+el('nuance-copy-script')?.addEventListener('click', async (ev) => {
+  if (!lastNuanceResult?.script35s) return;
+  try {
+    await navigator.clipboard.writeText(lastNuanceResult.script35s);
+    ev.currentTarget.textContent = '✓ Copiado';
+    setTimeout(() => { ev.currentTarget.textContent = '🎬 Copiar guion 35s'; }, 1200);
+  } catch {}
 });
 
 el('reconnect-btn').addEventListener('click', async () => {

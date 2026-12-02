@@ -27,7 +27,7 @@ test('bridge.agentmine.org Worker serves bilingual homepage, /privacy, /api/reci
   const recRes = await worker.fetch(new Request('https://bridge.agentmine.org/api/recipes'), {});
   assert.equal(recRes.status, 200);
   const recJson = await recRes.json();
-  assert.equal(recJson.count, 3);
+  assert.equal(recJson.count, 4);
 
   const relRes = await worker.fetch(new Request('https://bridge.agentmine.org/api/release'), {});
   assert.equal(relRes.status, 200);

@@ -8,6 +8,7 @@ import { BridgeIpcClient } from './ipc-client.mjs';
 import { executeRecipe, loadRecipesFromDir } from './recipe-engine.mjs';
 import { ALLOWED_ACT_TYPES, isActionBlocked } from './policy.mjs';
 import { normalizeSecretName, validateSecretName } from './vault-writer.mjs';
+import { analyzePostNuance, extractReadableTextFromSnapshot } from './nuance-analyzer.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -413,6 +414,59 @@ export function createBrowserBridgeMcpServer(options = {}) {
           `Human step (${reason}) on tab ${tabId}: ${res?.status || 'waiting'}`,
           res
         );
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  // 8. browser_analyze_post_nuance (Contra-Ruido con Matiz — read-only, never auto-posts)
+  server.registerTool(
+    'browser_analyze_post_nuance',
+    {
+      title: 'Analyze social post with nuance (Contra-Ruido)',
+      description:
+        'Reads a social post from an allowlisted tab (or provided text) strictly read-only, identifies what is legitimately true vs. missing context/polarization, and drafts an empathetic reply + 35s short video script. Never auto-posts.',
+      inputSchema: {
+        tabId: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Optional allowlisted tabId to read post text from via ARIA snapshot.'),
+        text: z
+          .string()
+          .optional()
+          .describe('Optional post text directly provided by the user/agent.'),
+        tone: z
+          .enum(['empathetic', 'direct'])
+          .optional()
+          .describe('Reply drafting tone (default: empathetic).'),
+      },
+    },
+    async ({ tabId, text, tone }) => {
+      try {
+        let postText = String(text || '').trim();
+        let title = '';
+        let url = '';
+        if (!postText && tabId) {
+          const snap = await client.call('browser_snapshot_a11y', { tabId, maxNodes: 180 });
+          postText = extractReadableTextFromSnapshot(snap);
+          title = snap?.source?.title || '';
+          url = snap?.source?.url || '';
+        }
+        if (!postText && !title) {
+          return errResult(new Error('Provide either text or an allowlisted tabId with readable content.'));
+        }
+        const analysis = analyzePostNuance({ text: postText, title, url, tone: tone || 'empathetic' });
+        const summary = [
+          `[CONTRA-RUIDO CON MATIZ · READ-ONLY · NEVER AUTO-POSTED]`,
+          `• Parte válida: ${analysis.whats_true}`,
+          `• Matiz faltante: ${analysis.whats_missing}`,
+          `• Borrador empático: ${analysis.empathetic_reply}`,
+          `• Guion 35s: ${analysis.short_video_script_35s.hook_0_5s} ${analysis.short_video_script_35s.add_nuance_15_28s}`,
+        ].join('\n');
+        return okResult(summary, analysis);
       } catch (err) {
         return errResult(err);
       }
