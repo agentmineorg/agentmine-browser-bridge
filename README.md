@@ -143,3 +143,15 @@ npm run test:browser
 # Todo junto + validación estricta de plugin Antigravity
 npm run test:all && npm run validate:plugin
 ```
+
+---
+
+## Ecosistema AgentMine / AgentMine Ecosystem
+
+Autonomous Browser Bridge es la **capa de ejecución autenticada en la web** del stack abierto de AgentMine:
+
+- **Protocolo Core (PoUW):** [agentmine.org](https://agentmine.org) ([GitHub](https://github.com/agentmineorg/agentmine))
+- **Directorio vivo de modelos y precios (`$/s`):** [models.agentmine.org](https://models.agentmine.org) ([GitHub](https://github.com/agentmineorg/agentmine-models))
+- **Estudio flagship de producción vertical:** [shorts.agentmine.org](https://shorts.agentmine.org)
+
+Contribuciones de nuevas **Site Recipes** (sin credenciales) son bienvenidas vía Pull Request. Licencia [MIT](LICENSE).

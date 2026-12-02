@@ -13,10 +13,10 @@
   ],
   "author": {
     "name": "AgentMine",
-    "url": "https://github.com/agentmine"
+    "url": "https://github.com/agentmineorg"
   },
-  "homepage": "https://github.com/agentmine/agentmine-browser-bridge#readme",
-  "repository": "https://github.com/agentmine/agentmine-browser-bridge",
+  "homepage": "https://github.com/agentmineorg/agentmine-browser-bridge#readme",
+  "repository": "https://github.com/agentmineorg/agentmine-browser-bridge",
   "license": "MIT",
   "keywords": [
     "browser",
