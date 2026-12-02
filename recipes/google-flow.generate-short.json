@@ -1,0 +1,78 @@
+{
+  "id": "google-flow.generate-short",
+  "version": "0.1.0",
+  "name": "Google Flow — Generate Vertical Short",
+  "description": "Generates a short video clip inside Google Flow using the user's authenticated browser session and downloads the rendered MP4 to the requested ShortForge media path.",
+  "origin": "https://labs.google",
+  "provider": "google_flow_browser",
+  "risk": "autonomous",
+  "shortforgeAdapter": {
+    "providerId": "google_flow_browser",
+    "costPerVideoUsd": 0,
+    "capabilities": ["text_to_video", "vertical_9_16"],
+    "inputMapping": {
+      "prompt": "prompt",
+      "aspectRatio": "aspectRatio",
+      "outputPath": "outputPath"
+    },
+    "outputMapping": {
+      "filePath": "videoPath",
+      "durationSec": "durationSec",
+      "provider": "provider"
+    }
+  },
+  "defaults": {
+    "aspectRatio": "9:16",
+    "flowUrl": "https://labs.google/fx/tools/flow"
+  },
+  "inputs": [
+    "prompt",
+    "aspectRatio",
+    "outputPath"
+  ],
+  "steps": [
+    {
+      "action": "ensure_tab",
+      "url": "{{flowUrl}}"
+    },
+    {
+      "action": "snapshot"
+    },
+    {
+      "action": "select_role",
+      "role": "combobox",
+      "nameHint": "aspect ratio",
+      "value": "{{aspectRatio}}",
+      "optional": true
+    },
+    {
+      "action": "fill_role",
+      "role": "textbox",
+      "nameHint": "prompt",
+      "value": "{{prompt}}"
+    },
+    {
+      "action": "click_role",
+      "role": "button",
+      "nameHint": "Generate"
+    },
+    {
+      "action": "wait_media_ready",
+      "readyHint": "Download",
+      "timeoutSec": 180,
+      "pollIntervalMs": 2000
+    },
+    {
+      "action": "download_media",
+      "triggerRole": "button",
+      "triggerNameHint": "Download",
+      "to": "{{outputPath}}",
+      "timeoutSec": 120
+    }
+  ],
+  "outputs": [
+    "filePath",
+    "durationSec",
+    "provider"
+  ]
+}

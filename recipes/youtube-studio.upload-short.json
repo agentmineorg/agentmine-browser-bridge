@@ -1,0 +1,79 @@
+{
+  "id": "youtube-studio.upload-short",
+  "version": "0.1.0",
+  "name": "YouTube Studio — Upload & Schedule Short",
+  "description": "Opens YouTube Studio on the user's own authenticated channel, assists with uploading a Short, fills title/description/visibility, and requires explicit 1-click confirmation before publishing or scheduling.",
+  "origin": "https://studio.youtube.com",
+  "risk": "confirm",
+  "defaults": {
+    "studioUrl": "https://studio.youtube.com",
+    "visibility": "Private",
+    "publishButtonHint": "Save"
+  },
+  "inputs": [
+    "videoPath",
+    "title",
+    "description",
+    "visibility"
+  ],
+  "steps": [
+    {
+      "action": "ensure_tab",
+      "url": "{{studioUrl}}"
+    },
+    {
+      "action": "snapshot"
+    },
+    {
+      "action": "click_role",
+      "role": "button",
+      "nameHint": "Create",
+      "requiresConfirm": false
+    },
+    {
+      "action": "click_role",
+      "role": "menuitem",
+      "nameHint": "Upload videos",
+      "optional": true,
+      "requiresConfirm": false
+    },
+    {
+      "action": "request_human_step",
+      "reason": "select_local_video_file",
+      "instructions": "Selecciona el archivo local {{videoPath}} en el diálogo de YouTube Studio y pulsa 'Reanudar agente' cuando inicie la subida.",
+      "timeoutSec": 300
+    },
+    {
+      "action": "fill_role",
+      "role": "textbox",
+      "nameHint": "Title",
+      "value": "{{title}}"
+    },
+    {
+      "action": "fill_role",
+      "role": "textbox",
+      "nameHint": "Description",
+      "value": "{{description}}",
+      "optional": true
+    },
+    {
+      "action": "click_role",
+      "role": "radio",
+      "nameHint": "{{visibility}}",
+      "optional": true
+    },
+    {
+      "action": "confirm_step",
+      "message": "Confirmar publicación/guardado del Short \"{{title}}\" con visibilidad {{visibility}} en tu canal de YouTube Studio."
+    },
+    {
+      "action": "click_role",
+      "role": "button",
+      "nameHint": "{{publishButtonHint}}",
+      "requiresConfirm": true
+    }
+  ],
+  "outputs": [
+    "status"
+  ]
+}

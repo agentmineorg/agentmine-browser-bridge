@@ -1,0 +1,71 @@
+{
+  "id": "provider-api-key.provision",
+  "version": "0.1.0",
+  "name": "Provider API Key Provisioning (Zero-Exposure -> Secret Vault)",
+  "description": "Creates a new API key on a video/AI provider console (default WaveSpeed; compatible with fal.ai or any allowlisted provider console) and captures it directly into Secret Vault with 1-click user approval and zero LLM exposure.",
+  "origin": "https://wavespeed.ai",
+  "risk": "confirm",
+  "defaults": {
+    "consoleUrl": "https://wavespeed.ai/accesskey",
+    "keyLabel": "agentmine-shortforge",
+    "createButtonHint": "Create",
+    "nameInputHint": "name",
+    "confirmButtonHint": "Confirm",
+    "secretName": "WAVESPEED_API_KEY",
+    "secretDescription": "API key provisioned via Autonomous Browser Bridge (zero-exposure)",
+    "secretSelector": "[data-secret], code, input[readonly]"
+  },
+  "inputs": [
+    "secretName",
+    "consoleUrl",
+    "keyLabel"
+  ],
+  "steps": [
+    {
+      "action": "ensure_tab",
+      "url": "{{consoleUrl}}"
+    },
+    {
+      "action": "snapshot"
+    },
+    {
+      "action": "confirm_step",
+      "message": "Crear una nueva API key ({{keyLabel}}) para guardarla como {{secretName}} en Secret Vault."
+    },
+    {
+      "action": "click_role",
+      "role": "button",
+      "nameHint": "{{createButtonHint}}",
+      "requiresConfirm": false
+    },
+    {
+      "action": "fill_role",
+      "role": "textbox",
+      "nameHint": "{{nameInputHint}}",
+      "value": "{{keyLabel}}",
+      "optional": true
+    },
+    {
+      "action": "click_role",
+      "role": "button",
+      "nameHint": "{{confirmButtonHint}}",
+      "optional": true
+    },
+    {
+      "action": "wait_for",
+      "selector": "{{secretSelector}}",
+      "timeoutSec": 30
+    },
+    {
+      "action": "capture_secret",
+      "secretName": "{{secretName}}",
+      "cssSelector": "{{secretSelector}}",
+      "description": "{{secretDescription}}"
+    }
+  ],
+  "outputs": [
+    "saved",
+    "secretName",
+    "masked"
+  ]
+}
