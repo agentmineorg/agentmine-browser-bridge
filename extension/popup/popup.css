@@ -96,6 +96,11 @@ h2 {
   background: var(--red);
 }
 
+.dot-muted {
+  background: var(--muted);
+  opacity: 0.6;
+}
+
 .icon-btn {
   border: none;
   background: transparent;

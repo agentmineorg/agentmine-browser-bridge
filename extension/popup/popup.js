@@ -30,8 +30,16 @@ function render(state) {
 
   const dot = el('native-dot');
   const label = el('native-label');
-  dot.className = `dot ${state.nativeConnected ? 'dot-on' : 'dot-off'}`;
-  label.textContent = state.nativeConnected ? 'Host activo' : 'Sin host';
+  if (state.nativeConnected) {
+    dot.className = 'dot dot-on';
+    label.textContent = 'Host activo';
+  } else if (state.cloudConnected) {
+    dot.className = 'dot dot-muted';
+    label.textContent = 'Local opc.';
+  } else {
+    dot.className = 'dot dot-off';
+    label.textContent = 'Sin host';
+  }
   label.title = state.nativeLastError || state.hostName;
 
   // Cloud Workspace card
@@ -279,9 +287,26 @@ async function refresh() {
   }
 }
 
-el('open-sidepanel-btn')?.addEventListener('click', async () => {
-  await sendBg({ type: 'abb_open_sidepanel' });
-  window.close();
+el('open-sidepanel-btn')?.addEventListener('click', () => {
+  const windowId = latestState?.currentTab?.windowId;
+  const openFallbackTab = () =>
+    chrome.tabs
+      .create({ url: chrome.runtime.getURL('sidepanel/sidepanel.html') })
+      .catch(() => {});
+
+  // Must invoke chrome.sidePanel.open() synchronously inside the user-click gesture
+  // (calling it asynchronously from the Service Worker loses the user gesture in Chrome MV3).
+  if (chrome.sidePanel?.open && Number.isInteger(windowId)) {
+    chrome.sidePanel
+      .open({ windowId })
+      .then(() => window.close())
+      .catch(() => {
+        openFallbackTab().finally(() => window.close());
+      });
+    return;
+  }
+
+  openFallbackTab().finally(() => window.close());
 });
 
 el('cloud-create-btn')?.addEventListener('click', async (ev) => {

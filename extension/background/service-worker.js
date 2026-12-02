@@ -1087,6 +1087,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             currentTab: activeTab
               ? {
                   tabId: activeTab.id,
+                  windowId: activeTab.windowId,
                   url: activeTab.url || '',
                   title: activeTab.title || '',
                   policy: currentPolicy,
@@ -1302,12 +1303,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'abb_open_sidepanel': {
         const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (chrome.sidePanel?.open && activeTab?.windowId) {
-          await chrome.sidePanel.open({ windowId: activeTab.windowId });
-          sendResponse({ ok: true });
-        } else {
-          await chrome.tabs.create({ url: chrome.runtime.getURL('sidepanel/sidepanel.html') });
-          sendResponse({ ok: true, fallbackTab: true });
+          try {
+            await chrome.sidePanel.open({ windowId: activeTab.windowId });
+            sendResponse({ ok: true });
+            return;
+          } catch {
+            // Fall through to tab fallback when user gesture is not preserved or unsupported
+          }
         }
+        await chrome.tabs.create({ url: chrome.runtime.getURL('sidepanel/sidepanel.html') });
+        sendResponse({ ok: true, fallbackTab: true });
         return;
       }
 
