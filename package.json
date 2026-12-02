@@ -1,0 +1,32 @@
+{
+  "name": "agentmine-browser-bridge",
+  "version": "0.1.0",
+  "description": "Autonomous Browser Bridge: Chrome MV3 extension + Native Messaging Host + local MCP server + zero-exposure Secret Vault integration + declarative Site Recipes",
+  "license": "MIT",
+  "author": "AgentMine",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "agentmine-browser-mcp": "./bridge/bin/agentmine-browser-mcp",
+    "agentmine-native-host": "./bridge/bin/agentmine-native-host"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "icons": "node scripts/generate-icons.mjs",
+    "install:host": "node bridge/install-native-host.mjs",
+    "test": "node --test test/protocol.test.mjs test/policy.test.mjs test/vault-writer.test.mjs test/recipe-engine.test.mjs test/mcp-e2e.test.mjs",
+    "test:browser": "node --test test/extension-playwright.test.mjs",
+    "test:all": "npm test && npm run test:browser",
+    "validate:plugin": "agy plugin validate . --strict"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.26.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "playwright-core": "^1.50.0"
+  }
+}

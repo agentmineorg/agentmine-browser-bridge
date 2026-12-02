@@ -1,0 +1,32 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "browser-bridge",
+  "displayName": "Autonomous Browser Bridge",
+  "version": "0.1.0",
+  "description": "Turn authenticated browser web apps into local MCP tools via Chrome MV3 + Native Messaging, with explicit domain allowlists, 3-level risk permissions, Site Recipes, and zero-exposure Secret Vault capture.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "List my allowlisted browser tabs via Autonomous Browser Bridge",
+    "Take a semantic ARIA snapshot of the active allowlisted tab",
+    "Run the google-flow.generate-short recipe to render a vertical short",
+    "Provision a provider API key and capture it zero-exposure into Secret Vault"
+  ],
+  "author": {
+    "name": "AgentMine",
+    "url": "https://github.com/agentmine"
+  },
+  "homepage": "https://github.com/agentmine/agentmine-browser-bridge#readme",
+  "repository": "https://github.com/agentmine/agentmine-browser-bridge",
+  "license": "MIT",
+  "keywords": [
+    "browser",
+    "chrome-extension",
+    "native-messaging",
+    "mcp",
+    "aria",
+    "site-recipes",
+    "secret-vault",
+    "zero-exposure",
+    "automation"
+  ]
+}

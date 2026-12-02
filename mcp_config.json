@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "browser-bridge": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/dist/mcp-server.mjs",
+        "--data-dir",
+        "${PLUGIN_DATA}",
+        "--recipes-dir",
+        "${PLUGIN_ROOT}/recipes"
+      ]
+    }
+  }
+}

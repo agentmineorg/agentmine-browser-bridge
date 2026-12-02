@@ -1,0 +1,435 @@
+#!/usr/bin/env node
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { BridgeIpcClient } from './ipc-client.mjs';
+import { executeRecipe, loadRecipesFromDir } from './recipe-engine.mjs';
+import { ALLOWED_ACT_TYPES, isActionBlocked } from './policy.mjs';
+import { normalizeSecretName, validateSecretName } from './vault-writer.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function parseCliArgs(argv) {
+  const opts = {
+    dataDir: process.env.AGENTMINE_BRIDGE_DATA_DIR || '',
+    socketPath: process.env.AGENTMINE_BRIDGE_SOCKET || '',
+    recipesDir: process.env.AGENTMINE_RECIPES_DIR || path.resolve(__dirname, '../recipes'),
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--data-dir' && argv[i + 1]) opts.dataDir = argv[++i];
+    else if (a.startsWith('--data-dir=')) opts.dataDir = a.slice('--data-dir='.length);
+    else if (a === '--socket' && argv[i + 1]) opts.socketPath = argv[++i];
+    else if (a.startsWith('--socket=')) opts.socketPath = a.slice('--socket='.length);
+    else if (a === '--recipes-dir' && argv[i + 1]) opts.recipesDir = argv[++i];
+    else if (a.startsWith('--recipes-dir=')) opts.recipesDir = a.slice('--recipes-dir='.length);
+  }
+  return opts;
+}
+
+export function createBrowserBridgeMcpServer(options = {}) {
+  const client = options.client || new BridgeIpcClient({
+    socketPath: options.socketPath,
+    dataDir: options.dataDir,
+  });
+  const recipesDir = options.recipesDir || path.resolve(__dirname, '../recipes');
+
+  const server = new McpServer({
+    name: 'autonomous-browser-bridge',
+    version: '0.1.0',
+  });
+
+  function okResult(summary, structuredContent) {
+    return {
+      content: [{ type: 'text', text: summary }],
+      structuredContent,
+    };
+  }
+
+  function errResult(err, extra = {}) {
+    const message = err?.message || String(err);
+    const code = err?.code || 'ERROR';
+    return {
+      isError: true,
+      content: [{ type: 'text', text: `[${code}] ${message}` }],
+      structuredContent: { ok: false, code, error: message, ...extra },
+    };
+  }
+
+  // 1. browser_list_tabs
+  server.registerTool(
+    'browser_list_tabs',
+    {
+      title: 'List allowlisted browser tabs',
+      description:
+        'Lists currently open tabs in the user\'s real Chrome/Brave browser restricted exclusively to domains enabled in the Autonomous Browser Bridge allowlist.',
+      inputSchema: {
+        domainFilter: z
+          .string()
+          .optional()
+          .describe('Optional hostname substring filter (e.g. "labs.google" or "youtube.com").'),
+      },
+    },
+    async (args = {}) => {
+      try {
+        const res = await client.call('browser_list_tabs', {
+          domainFilter: args.domainFilter || undefined,
+        });
+        const tabs = Array.isArray(res?.tabs) ? res.tabs : [];
+        const lines =
+          tabs.length === 0
+            ? 'No allowlisted tabs currently open. Enable the target domain in the Autonomous Browser Bridge popup first.'
+            : tabs
+                .map(
+                  (t) =>
+                    `- [tab ${t.tabId}] (${t.policyLevel}) ${t.title || '(untitled)'} — ${t.url}`
+                )
+                .join('\n');
+        return okResult(lines, { tabs, count: tabs.length, paused: Boolean(res?.paused) });
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  // 2. browser_snapshot_a11y
+  server.registerTool(
+    'browser_snapshot_a11y',
+    {
+      title: 'Capture semantic ARIA snapshot',
+      description:
+        'Extracts a compact semantic accessibility/ARIA tree (roles, labels, buttons, inputs, refIds) from an allowlisted tab instead of raw HTML. Output is explicitly tagged as untrusted web content.',
+      inputSchema: {
+        tabId: z.number().int().positive().describe('Target tabId from browser_list_tabs.'),
+        maxNodes: z
+          .number()
+          .int()
+          .min(10)
+          .max(500)
+          .optional()
+          .describe('Maximum number of interactive/semantic ARIA nodes to include (default 180).'),
+      },
+    },
+    async ({ tabId, maxNodes }) => {
+      try {
+        const snap = await client.call('browser_snapshot_a11y', {
+          tabId,
+          maxNodes: maxNodes || 180,
+        });
+        const nodes = snap?.data?.nodes || [];
+        const challenge = snap?.data?.humanChallenge;
+        const header = [
+          `[UNTRUSTED WEB CONTENT] ARIA snapshot for tab ${tabId} (${snap?.source?.url || 'unknown'}) — ${nodes.length} nodes`,
+          challenge?.detected
+            ? `HUMAN CHALLENGE DETECTED (${challenge.type}): ${challenge.message} — call browser_request_human_step.`
+            : null,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        const preview = nodes
+          .slice(0, 40)
+          .map((n) => `  ${n.refId} [${n.role}] ${n.name || n.placeholder || n.text || ''}`)
+          .join('\n');
+        return okResult(preview ? `${header}\n${preview}` : header, snap);
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  // 3. browser_act
+  server.registerTool(
+    'browser_act',
+    {
+      title: 'Execute structured browser action',
+      description:
+        'Executes a structured action (click, fill, select, wait_for, scroll, press_key) against a refId from the latest ARIA snapshot on an allowlisted tab. Respects the 3-level domain risk policy and permanently blocks payment/checkout/account-deletion targets.',
+      inputSchema: {
+        tabId: z.number().int().positive().describe('Target tabId from browser_list_tabs.'),
+        action: z
+          .enum(['click', 'fill', 'select', 'wait_for', 'scroll', 'press_key'])
+          .describe('Structured action to perform.'),
+        refId: z
+          .string()
+          .optional()
+          .describe('Element refId from browser_snapshot_a11y (required for click, fill, select).'),
+        value: z
+          .string()
+          .optional()
+          .describe('Text to type (fill), option value/label (select), text/selector to wait for (wait_for), direction (scroll: up/down/top/bottom), or key (press_key).'),
+        timeoutMs: z
+          .number()
+          .int()
+          .min(500)
+          .max(120000)
+          .optional()
+          .describe('Timeout in milliseconds (mainly for wait_for).'),
+        requiresConfirm: z
+          .boolean()
+          .optional()
+          .describe('Force 1-click user approval in the extension UI before executing.'),
+      },
+    },
+    async ({ tabId, action, refId, value, timeoutMs, requiresConfirm }) => {
+      try {
+        if (!ALLOWED_ACT_TYPES.has(action)) {
+          throw new Error(`Unsupported action "${action}".`);
+        }
+        const blocked = isActionBlocked({ action, value });
+        if (blocked.blocked) {
+          const e = new Error(blocked.reason);
+          e.code = 'ACTION_BLOCKED';
+          throw e;
+        }
+        const res = await client.call('browser_act', {
+          tabId,
+          action,
+          refId,
+          value,
+          timeoutMs: timeoutMs || 15000,
+          requiresConfirm: Boolean(requiresConfirm),
+        });
+        return okResult(
+          `Executed "${action}"${refId ? ` on ${refId}` : ''} in tab ${tabId}: ${res?.status || 'ok'}`,
+          res
+        );
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  // 4. browser_run_recipe
+  server.registerTool(
+    'browser_run_recipe',
+    {
+      title: 'Run a declarative Site Recipe',
+      description:
+        'Executes a versioned, credential-free Site Recipe from recipes/ (e.g. "google-flow.generate-short", "provider-api-key.provision", "youtube-studio.upload-short"). Falls back cleanly with an ARIA snapshot if the site UI drifted, or pauses cleanly via browser_request_human_step on 2FA/CAPTCHA/login.',
+      inputSchema: {
+        recipeId: z
+          .string()
+          .describe('Recipe ID (e.g. "google-flow.generate-short", "provider-api-key.provision", "youtube-studio.upload-short") or "list" to list available recipes.'),
+        inputs: z
+          .record(z.string(), z.any())
+          .optional()
+          .describe('Key-value inputs required by the recipe (never pass raw secrets here).'),
+        tabId: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Optional existing allowlisted tabId to reuse.'),
+      },
+    },
+    async ({ recipeId, inputs = {}, tabId }) => {
+      try {
+        const recipes = loadRecipesFromDir(recipesDir);
+        if (recipeId === 'list') {
+          const catalog = [...recipes.values()].map((r) => ({
+            id: r.id,
+            name: r.name || r.id,
+            origin: r.origin,
+            risk: r.risk,
+            provider: r.provider || null,
+            inputs: r.inputs,
+            outputs: r.outputs,
+          }));
+          const text = catalog
+            .map((r) => `- ${r.id} (${r.risk}) — ${r.origin} [inputs: ${r.inputs.join(', ')}]`)
+            .join('\n');
+          return okResult(text || 'No recipes found.', { recipes: catalog });
+        }
+
+        const recipe = recipes.get(recipeId);
+        if (!recipe) {
+          const available = [...recipes.keys()].join(', ') || '(none)';
+          const e = new Error(`Recipe "${recipeId}" not found. Available recipes: ${available}`);
+          e.code = 'RECIPE_NOT_FOUND';
+          throw e;
+        }
+
+        const result = await executeRecipe({
+          recipe,
+          inputs,
+          tabId: tabId || null,
+          bridgeCall: (method, params) => client.call(method, params),
+        });
+
+        const summary = result.ok
+          ? `Recipe "${recipeId}" completed successfully. Outputs: ${JSON.stringify(result.outputs)}`
+          : `Recipe "${recipeId}" stopped with status "${result.status}": ${result.message || 'see structuredContent'}`;
+
+        return okResult(summary, result);
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  // 5. browser_download_to
+  server.registerTool(
+    'browser_download_to',
+    {
+      title: 'Intercept browser download into allowed directory',
+      description:
+        'Intercepts a completed download generated by an allowlisted tab and saves it inside an allowed local directory (path-traversal protected).',
+      inputSchema: {
+        tabId: z.number().int().positive().describe('Target tabId generating the download.'),
+        destinationDir: z
+          .string()
+          .describe('Allowed destination directory path on the local machine.'),
+        filename: z
+          .string()
+          .optional()
+          .describe('Optional target filename (basename only, no path separators).'),
+        timeoutSec: z
+          .number()
+          .int()
+          .min(5)
+          .max(600)
+          .optional()
+          .describe('Seconds to wait for download completion (default 120).'),
+      },
+    },
+    async ({ tabId, destinationDir, filename, timeoutSec }) => {
+      try {
+        const res = await client.call('browser_download_to', {
+          tabId,
+          destinationDir,
+          filename,
+          timeoutSec: timeoutSec || 120,
+        });
+        return okResult(
+          `Download saved to ${res.filePath}${res.bytes ? ` (${res.bytes} bytes)` : ''}.`,
+          res
+        );
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  // 6. browser_capture_secret_to_vault
+  server.registerTool(
+    'browser_capture_secret_to_vault',
+    {
+      title: 'Capture secret from DOM directly to Secret Vault (zero-exposure)',
+      description:
+        'Prompts the user for 1-click approval in the extension UI, reads a sensitive value (API key / client secret) from the allowlisted tab DOM, writes it atomically (0600) directly into Secret Vault inside the Native Host, and returns ONLY { saved: true, name, masked } without ever exposing the raw value to the model.',
+      inputSchema: {
+        tabId: z.number().int().positive().describe('Allowlisted tabId displaying the secret.'),
+        secretName: z
+          .string()
+          .describe('Target Secret Vault key name in UPPER_SNAKE_CASE (e.g. WAVESPEED_API_KEY).'),
+        refId: z
+          .string()
+          .optional()
+          .describe('Optional refId from browser_snapshot_a11y pointing to the element holding the secret.'),
+        cssSelector: z
+          .string()
+          .optional()
+          .describe('Optional CSS selector pointing to the element holding the secret (fallback if refId omitted).'),
+        description: z
+          .string()
+          .optional()
+          .describe('Human-friendly description stored alongside the secret in Secret Vault.'),
+      },
+    },
+    async ({ tabId, secretName, refId, cssSelector, description }) => {
+      try {
+        const cleanName = validateSecretName(normalizeSecretName(secretName));
+        if (!refId && !cssSelector) {
+          throw new Error('Provide either refId or cssSelector pointing to the secret element.');
+        }
+        const res = await client.call('browser_capture_secret_to_vault', {
+          tabId,
+          secretName: cleanName,
+          refId,
+          cssSelector,
+          description: description || '',
+        });
+
+        // Defense-in-depth: strictly whitelist returned keys so a raw value can never slip through
+        const safeResult = {
+          saved: Boolean(res?.saved),
+          name: res?.name || cleanName,
+          masked: res?.masked || null,
+          description: res?.description || '',
+          updatedAt: res?.updatedAt || null,
+          reason: res?.reason || undefined,
+        };
+
+        const summary = safeResult.saved
+          ? `Saved secret ${safeResult.name} (${safeResult.masked}) atomically to Secret Vault with zero LLM exposure.`
+          : `Secret ${safeResult.name} was not saved: ${safeResult.reason || 'approval denied'}.`;
+
+        return okResult(summary, safeResult);
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  // 7. browser_request_human_step
+  server.registerTool(
+    'browser_request_human_step',
+    {
+      title: 'Pause and request human intervention',
+      description:
+        'Focuses the target tab, notifies the user, and pauses cleanly whenever 2FA, login, CAPTCHA, or payment appears. Never attempts to bypass anti-bot or authentication checks.',
+      inputSchema: {
+        tabId: z.number().int().positive().describe('Tab requiring human attention.'),
+        reason: z
+          .string()
+          .describe('Short reason code (e.g. "2fa", "login", "captcha", "payment", "manual_review").'),
+        instructions: z
+          .string()
+          .optional()
+          .describe('Clear instructions displayed to the user in the browser notification and overlay.'),
+        timeoutSec: z
+          .number()
+          .int()
+          .min(10)
+          .max(1800)
+          .optional()
+          .describe('Maximum seconds to wait for the user to click Resume (default 300).'),
+      },
+    },
+    async ({ tabId, reason, instructions, timeoutSec }) => {
+      try {
+        const res = await client.call('browser_request_human_step', {
+          tabId,
+          reason,
+          instructions:
+            instructions ||
+            `Human step required (${reason}). Complete it in the browser tab and click "Reanudar agente".`,
+          timeoutSec: timeoutSec || 300,
+        });
+        return okResult(
+          `Human step (${reason}) on tab ${tabId}: ${res?.status || 'waiting'}`,
+          res
+        );
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  return server;
+}
+
+// Run as stdio MCP server when executed directly
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isMain) {
+  const cli = parseCliArgs(process.argv.slice(2));
+  const server = createBrowserBridgeMcpServer(cli);
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
