@@ -666,6 +666,116 @@ async function handleRpc(method, params = {}) {
       });
     }
 
+    case 'browser_upload_tab_media': {
+      requireNotPaused(params.tabId);
+      const { tab, policy } = await getAllowlistedTab(params.tabId);
+      const domAuth = authorizePrincipalAction({ principal, method, params, hostname: policy.hostname });
+      if (!domAuth.allowed) {
+        const err = new Error(domAuth.reason);
+        err.code = domAuth.code;
+        throw err;
+      }
+
+      const uploadUrl = String(params.uploadUrl || '').trim();
+      if (!/^https?:\/\//i.test(uploadUrl)) {
+        const err = new Error('uploadUrl debe ser una URL http:// o https:// válida.');
+        err.code = 'INVALID_UPLOAD_URL';
+        throw err;
+      }
+      const uploadHardBlock = isOriginBlocked(uploadUrl);
+      if (uploadHardBlock.blocked) {
+        const err = new Error(`Destino uploadUrl bloqueado: ${uploadHardBlock.reason}`);
+        err.code = 'ORIGIN_BLOCKED';
+        throw err;
+      }
+
+      const maxBytes = Math.min(120 * 1024 * 1024, Math.max(1024 * 1024, Number(params.maxBytes || 80 * 1024 * 1024)));
+      setTabActive(tab.id, 'Capturando y subiendo video MP4', principal);
+
+      const cap = await sendToTabContent(tab.id, {
+        type: 'abb_capture_tab_media',
+        mediaSelector: params.mediaSelector || '',
+        maxBytes,
+      });
+      if (!cap?.ok) {
+        const err = new Error(cap?.error || 'No se pudo capturar el video desde la pestaña.');
+        err.code = 'MEDIA_NOT_FOUND';
+        throw err;
+      }
+
+      let binaryBytes;
+      let contentType = cap.contentType || 'video/mp4';
+
+      if (cap.mode === 'inline_base64' && cap.base64) {
+        const rawStr = atob(cap.base64);
+        binaryBytes = new Uint8Array(rawStr.length);
+        for (let i = 0; i < rawStr.length; i++) binaryBytes[i] = rawStr.charCodeAt(i);
+      } else if (cap.mediaUrl && /^https?:\/\//i.test(cap.mediaUrl)) {
+        const mediaResp = await fetch(cap.mediaUrl, { credentials: 'include' });
+        if (!mediaResp.ok) {
+          const err = new Error(`Error descargando el video origen (HTTP ${mediaResp.status}).`);
+          err.code = 'MEDIA_FETCH_FAILED';
+          throw err;
+        }
+        const buf = await mediaResp.arrayBuffer();
+        if (buf.byteLength === 0) {
+          const err = new Error('El video descargado está vacío (0 bytes).');
+          err.code = 'MEDIA_EMPTY';
+          throw err;
+        }
+        if (buf.byteLength > maxBytes) {
+          const err = new Error(`El video (${Math.round(buf.byteLength / 1048576)} MB) excede el límite.`);
+          err.code = 'MEDIA_TOO_LARGE';
+          throw err;
+        }
+        binaryBytes = new Uint8Array(buf);
+        contentType = mediaResp.headers.get('content-type') || contentType;
+      } else {
+        const err = new Error('Origen de video no soportado para subida remota.');
+        err.code = 'MEDIA_UNSUPPORTED';
+        throw err;
+      }
+
+      const headers = {
+        'Content-Type': contentType,
+        'X-Filename': String(params.filename || 'short.mp4').slice(0, 120),
+      };
+      if (params.uploadToken) {
+        headers.Authorization = `Bearer ${String(params.uploadToken).trim()}`;
+      }
+      if (cap.durationSec) {
+        headers['X-Media-Duration-Sec'] = String(cap.durationSec);
+      }
+
+      const upResp = await fetch(uploadUrl, {
+        method: 'POST',
+        headers,
+        body: binaryBytes,
+      });
+      const upJson = await upResp.json().catch(() => ({}));
+      if (!upResp.ok) {
+        const err = new Error(upJson?.error || `Error subiendo MP4 al servidor (HTTP ${upResp.status}).`);
+        err.code = 'UPLOAD_FAILED';
+        throw err;
+      }
+
+      recordLocalAudit({
+        principal,
+        method,
+        tabId: tab.id,
+        domain: policy.hostname,
+        status: 'ok',
+        detail: `uploaded ${binaryBytes.byteLength} bytes`,
+      });
+      return {
+        ok: true,
+        bytes: binaryBytes.byteLength,
+        contentType,
+        durationSec: cap.durationSec ?? null,
+        uploadResponse: upJson,
+      };
+    }
+
     case 'browser_capture_secret_to_vault': {
       requireNotPaused(params.tabId);
       const { tab, policy } = await getAllowlistedTab(params.tabId);

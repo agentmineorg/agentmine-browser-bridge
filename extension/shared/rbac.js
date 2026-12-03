@@ -131,6 +131,7 @@ export function requiredCapabilityForRpc(method, params = {}, targetLabel = '') 
     case 'browser_analyze_post_nuance':
       return CAPABILITIES.ANALYZE_NUANCE;
     case 'browser_download_to':
+    case 'browser_upload_tab_media':
       return CAPABILITIES.DOWNLOAD;
     case 'browser_capture_secret_to_vault':
       return CAPABILITIES.CAPTURE_SECRET;

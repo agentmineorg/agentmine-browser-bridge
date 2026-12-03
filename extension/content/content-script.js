@@ -559,6 +559,84 @@
     }
   }
 
+  function bytesToBase64(bytes) {
+    const chunkSize = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  async function captureTabMedia({ mediaSelector = '', maxBytes = 64 * 1024 * 1024 } = {}) {
+    let mediaUrl = '';
+    let durationSec = null;
+
+    if (mediaSelector) {
+      const el = document.querySelector(mediaSelector);
+      if (el) {
+        mediaUrl = el.currentSrc || el.src || el.href || el.querySelector?.('source')?.src || '';
+        if (el.tagName?.toLowerCase() === 'video' && Number.isFinite(el.duration) && el.duration > 0) {
+          durationSec = Math.round(el.duration * 10) / 10;
+        }
+      }
+    }
+
+    if (!mediaUrl) {
+      const videos = [...document.querySelectorAll('video')].filter(isElementVisible).reverse();
+      const readyVideo = videos.find((v) => Boolean(v.currentSrc || v.src || v.querySelector('source')?.src));
+      if (readyVideo) {
+        mediaUrl = readyVideo.currentSrc || readyVideo.src || readyVideo.querySelector('source')?.src || '';
+        if (Number.isFinite(readyVideo.duration) && readyVideo.duration > 0) {
+          durationSec = Math.round(readyVideo.duration * 10) / 10;
+        }
+      }
+    }
+
+    if (!mediaUrl) {
+      const links = [...document.querySelectorAll('a[download][href], a[href*=".mp4"], a[href^="blob:"]')].filter(isElementVisible).reverse();
+      if (links[0]?.href) {
+        mediaUrl = links[0].href;
+      }
+    }
+
+    if (!mediaUrl) {
+      return { ok: false, error: 'No se encontró ningún video (<video> o enlace de descarga) listo en esta pestaña.' };
+    }
+
+    // For blob: URLs (which only the page origin can read), or same-origin URLs, try reading bytes here
+    if (mediaUrl.startsWith('blob:') || mediaUrl.startsWith('data:')) {
+      const resp = await fetch(mediaUrl);
+      if (!resp.ok) {
+        return { ok: false, error: `No se pudo leer el video blob (HTTP ${resp.status}).` };
+      }
+      const buf = await resp.arrayBuffer();
+      if (buf.byteLength === 0) {
+        return { ok: false, error: 'El video capturado está vacío (0 bytes).' };
+      }
+      if (buf.byteLength > maxBytes) {
+        return { ok: false, error: `El video (${Math.round(buf.byteLength / 1048576)} MB) excede el límite permitido.` };
+      }
+      return {
+        ok: true,
+        mode: 'inline_base64',
+        base64: bytesToBase64(new Uint8Array(buf)),
+        bytes: buf.byteLength,
+        contentType: resp.headers.get('content-type') || 'video/mp4',
+        durationSec,
+        mediaUrl,
+      };
+    }
+
+    // For http/https media URLs, let the MV3 service worker fetch with host_permissions (avoids CORS limits)
+    return {
+      ok: true,
+      mode: 'url_for_background',
+      mediaUrl,
+      durationSec,
+    };
+  }
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     (async () => {
       switch (msg?.type) {
@@ -602,6 +680,14 @@
             found: Boolean(el && val),
             rawValue: val,
           });
+          return;
+        }
+        case 'abb_capture_tab_media': {
+          const cap = await captureTabMedia({
+            mediaSelector: msg.mediaSelector || '',
+            maxBytes: Number(msg.maxBytes || 64 * 1024 * 1024),
+          });
+          sendResponse(cap);
           return;
         }
         case 'abb_overlay_update': {

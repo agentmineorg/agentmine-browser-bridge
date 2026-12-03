@@ -107,8 +107,10 @@ test('RBAC engine enforces granular capabilities per role and Spanish/X publish 
   assert.equal(authorizePrincipalAction({ principal: operator, method: 'browser_act', params: { action: 'click' }, hostname: 'x.com', targetLabel: 'Postear' }).code, 'RBAC_CAPABILITY_DENIED');
   assert.equal(authorizePrincipalAction({ principal: operator, method: 'browser_act', params: { action: 'click' }, hostname: 'x.com', targetLabel: 'Post' }).code, 'RBAC_CAPABILITY_DENIED');
 
-  // Publisher: allowed to request Postear click, still denied secret capture
+  // Publisher: allowed to request Postear click, allowed browser_upload_tab_media, still denied secret capture
   assert.equal(authorizePrincipalAction({ principal: publisher, method: 'browser_act', params: { action: 'click' }, hostname: 'x.com', targetLabel: 'Postear' }).allowed, true);
+  assert.equal(authorizePrincipalAction({ principal: publisher, method: 'browser_upload_tab_media', hostname: 'labs.google' }).allowed, true);
+  assert.equal(authorizePrincipalAction({ principal: analyst, method: 'browser_upload_tab_media', hostname: 'labs.google' }).code, 'RBAC_CAPABILITY_DENIED');
   assert.equal(authorizePrincipalAction({ principal: publisher, method: 'browser_capture_secret_to_vault', hostname: 'x.com' }).code, 'RBAC_CAPABILITY_DENIED');
 
   // Domain-scoped agent
@@ -428,6 +430,8 @@ test('Multi-Admin Cloud Relay + Remote MCP + Live Policy Sync + Token Revocation
     );
     const toolsAfterUpgrade = await toolsAfterUpgradeRes.json();
     assert.ok(toolsAfterUpgrade.result.tools.some((t) => t.name === 'browser_request_human_step'));
+    assert.ok(toolsAfterUpgrade.result.tools.some((t) => t.name === 'browser_ensure_tab'));
+    assert.ok(toolsAfterUpgrade.result.tools.some((t) => t.name === 'browser_upload_tab_media'));
 
     // 6d. Delete x.com policy via DELETE /policies/:domain -> broadcasts empty policies live!
     const delPolRes = await worker.fetch(

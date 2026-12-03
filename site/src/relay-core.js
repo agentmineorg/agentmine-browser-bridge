@@ -172,6 +172,39 @@ export const REMOTE_MCP_TOOLS = [
     },
   },
   {
+    name: 'browser_ensure_tab',
+    description: 'Finds an existing allowlisted tab for a target URL/origin or opens one automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        browserId: { type: 'string', description: 'Optional target browserId.' },
+        url: { type: 'string', description: 'Target URL to reuse or open (must be allowlisted).' },
+        origin: { type: 'string', description: 'Optional origin fallback.' },
+        tabId: { type: 'integer', description: 'Optional preferred tabId to reuse.' },
+      },
+      required: ['url'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'browser_upload_tab_media',
+    description: 'Captures the rendered video (<video> blob or authenticated URL) from an allowlisted tab and uploads the MP4 directly to a signed server uploadUrl.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        browserId: { type: 'string', description: 'Optional target browserId.' },
+        tabId: { type: 'integer', description: 'Target allowlisted tabId.' },
+        uploadUrl: { type: 'string', description: 'Destination HTTP/HTTPS upload endpoint URL.' },
+        uploadToken: { type: 'string', description: 'Optional single-use Bearer upload token.' },
+        mediaSelector: { type: 'string', description: 'Optional CSS selector for the target <video> element.' },
+        filename: { type: 'string', description: 'Optional filename hint (e.g. short.mp4).' },
+        maxBytes: { type: 'integer', minimum: 1048576, maximum: 125829120 },
+      },
+      required: ['tabId', 'uploadUrl'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'browser_release_tab_lock',
     description: 'Explicitly releases this agent\'s concurrency lock on a tab so another agent can immediately act on it.',
     inputSchema: {
@@ -248,7 +281,9 @@ export async function handleMcpJsonRpc(payload, { principal, workspaceId, dispat
     const filtered = REMOTE_MCP_TOOLS.filter((tool) => {
       if (tool.name === 'browser_list_browsers' || tool.name === 'browser_release_tab_lock') return true;
       if (tool.name === 'browser_list_tabs') return caps.has(CAPABILITIES.LIST_TABS);
+      if (tool.name === 'browser_ensure_tab') return caps.has(CAPABILITIES.READ_SNAPSHOT);
       if (tool.name === 'browser_snapshot_a11y') return caps.has(CAPABILITIES.READ_SNAPSHOT);
+      if (tool.name === 'browser_upload_tab_media') return caps.has(CAPABILITIES.DOWNLOAD);
       if (tool.name === 'browser_analyze_post_nuance') return caps.has(CAPABILITIES.ANALYZE_NUANCE);
       if (tool.name === 'browser_request_human_step') return caps.has(CAPABILITIES.REQUEST_HUMAN_STEP);
       if (tool.name === 'browser_act') {
