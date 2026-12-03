@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { maskSecret, saveSecretZeroExposure } from '../bridge/vault-writer.mjs';
+import {
+  decryptSecretValue,
+  loadOrCreateMasterKey,
+  maskSecret,
+  saveSecretZeroExposure,
+} from '../bridge/vault-writer.mjs';
 
 test('saveSecretZeroExposure writes atomically with 0700 dir + 0600 file and returns only masked metadata', () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'abb-vault-test-'));
@@ -33,14 +38,25 @@ test('saveSecretZeroExposure writes atomically with 0700 dir + 0600 file and ret
     assert.equal(dirMode, 0o700);
     assert.equal(fileMode, 0o600);
 
-    // 3. Verify antigravity-secret-vault JSON format compatibility (only on our isolated temp file)
-    const parsed = JSON.parse(fs.readFileSync(vaultFile, 'utf8'));
-    assert.equal(parsed.version, 1);
-    assert.equal(parsed.secrets.WAVESPEED_API_KEY.value, rawSecret);
+    // 3. Verify antigravity-secret-vault v2 AES-256-GCM encrypted format (never plaintext on disk)
+    const rawDisk = fs.readFileSync(vaultFile, 'utf8');
+    assert.equal(rawDisk.includes(rawSecret), false);
+    const parsed = JSON.parse(rawDisk);
+    assert.equal(parsed.version, 2);
+    assert.equal(parsed.cipher, 'aes-256-gcm');
+    assert.equal(parsed.secrets.WAVESPEED_API_KEY.value, undefined);
+    assert.ok(parsed.secrets.WAVESPEED_API_KEY.encrypted.startsWith('v2:aes-256-gcm:'));
+    assert.equal(parsed.secrets.WAVESPEED_API_KEY.masked, 'ws_l••••ONLY');
     assert.equal(parsed.secrets.WAVESPEED_API_KEY.description, 'WaveSpeed API key from test');
     assert.ok(parsed.secrets.WAVESPEED_API_KEY.updatedAt);
 
-    // 4. Adding a second secret preserves existing secrets
+    const keyBuf = loadOrCreateMasterKey(vaultFile, { createIfMissing: false });
+    assert.equal(
+      decryptSecretValue(parsed.secrets.WAVESPEED_API_KEY.encrypted, 'WAVESPEED_API_KEY', keyBuf),
+      rawSecret
+    );
+
+    // 4. Adding a second secret preserves existing secrets encrypted
     saveSecretZeroExposure({
       name: 'FAL_API_KEY',
       rawValue: 'fal_test_1122334455',
@@ -48,8 +64,14 @@ test('saveSecretZeroExposure writes atomically with 0700 dir + 0600 file and ret
       vaultDataDir,
     });
     const parsed2 = JSON.parse(fs.readFileSync(vaultFile, 'utf8'));
-    assert.equal(parsed2.secrets.WAVESPEED_API_KEY.value, rawSecret);
-    assert.equal(parsed2.secrets.FAL_API_KEY.value, 'fal_test_1122334455');
+    assert.equal(
+      decryptSecretValue(parsed2.secrets.WAVESPEED_API_KEY.encrypted, 'WAVESPEED_API_KEY', keyBuf),
+      rawSecret
+    );
+    assert.equal(
+      decryptSecretValue(parsed2.secrets.FAL_API_KEY.encrypted, 'FAL_API_KEY', keyBuf),
+      'fal_test_1122334455'
+    );
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

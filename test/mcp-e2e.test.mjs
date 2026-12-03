@@ -249,11 +249,17 @@ test('Full E2E: Mock Chrome Extension <-> Real Native Host <-> Unix Socket <-> R
     const entireMcpReply = JSON.stringify(capRes);
     assert.equal(entireMcpReply.includes(RAW_SECRET), false);
 
-    // Verify atomic 0600 write in isolated temp vault
+    // Verify atomic 0600 AES-256-GCM encrypted write in isolated temp vault
     const vaultFile = path.join(vaultDataDir, 'vault.json');
     assert.equal(fs.statSync(vaultFile).mode & 0o777, 0o600);
-    const stored = JSON.parse(fs.readFileSync(vaultFile, 'utf8'));
-    assert.equal(stored.secrets.WAVESPEED_API_KEY.value, RAW_SECRET);
+    const rawVaultDisk = fs.readFileSync(vaultFile, 'utf8');
+    assert.equal(rawVaultDisk.includes(RAW_SECRET), false);
+    const stored = JSON.parse(rawVaultDisk);
+    assert.equal(stored.version, 2);
+    assert.equal(stored.cipher, 'aes-256-gcm');
+    assert.equal(stored.secrets.WAVESPEED_API_KEY.value, undefined);
+    assert.ok(stored.secrets.WAVESPEED_API_KEY.encrypted.startsWith('v2:aes-256-gcm:'));
+    assert.equal(stored.secrets.WAVESPEED_API_KEY.masked, 'ws_l••••8899');
 
     // Tool 7: browser_request_human_step
     const humanRes = await mcpClient.callTool({
