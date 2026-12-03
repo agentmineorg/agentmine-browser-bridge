@@ -1451,6 +1451,86 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      case 'abb_approve_app_pairing': {
+        const relayOrigin = String(msg.relayOrigin || state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+        if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(relayOrigin)) {
+          sendResponse({ ok: false, error: 'relayOrigin inválido (debe ser https://).' });
+          return;
+        }
+        const browserToken = String(msg.browserToken || '').trim();
+        if (!browserToken.startsWith('abb_ext_')) {
+          sendResponse({ ok: false, error: 'Token de navegador inválido (abb_ext_...).' });
+          return;
+        }
+        const rawDomains = Array.isArray(msg.allowDomains) ? msg.allowDomains : [];
+        const allowedDomains = [];
+        for (const rawDom of rawDomains) {
+          const host = normalizeDomainKey(rawDom);
+          if (!host) continue;
+          const hard = isOriginBlocked(`https://${host}`);
+          if (hard.blocked) {
+            sendResponse({ ok: false, error: `Dominio bloqueado permanentemente: ${host}` });
+            return;
+          }
+          state.allowlist[host] = {
+            enabled: true,
+            level: RISK_LEVELS.AUTONOMOUS,
+            updatedAt: Date.now(),
+          };
+          allowedDomains.push(host);
+        }
+        if (allowedDomains.length === 0) {
+          sendResponse({ ok: false, error: 'Debes autorizar al menos un dominio válido.' });
+          return;
+        }
+
+        const wsMatch = /^abb_ext_(ws_[a-f0-9]+)_/i.exec(browserToken);
+        state.cloudRelay = {
+          ...state.cloudRelay,
+          enabled: true,
+          relayOrigin,
+          workspaceId: wsMatch ? wsMatch[1].toLowerCase() : state.cloudRelay.workspaceId,
+          browserToken,
+          browserName: String(msg.browserName || state.cloudRelay.browserName || 'Browser').slice(0, 80),
+        };
+        await saveState();
+        disconnectCloudRelay();
+        connectCloudRelay();
+
+        let openedTabId = null;
+        const openUrl = String(msg.openUrl || '').trim();
+        if (openUrl && /^https?:\/\//i.test(openUrl)) {
+          const openHost = normalizeDomainKey(openUrl);
+          if (openHost && allowedDomains.includes(openHost)) {
+            const existingTabs = await chrome.tabs.query({});
+            const match = existingTabs.find(
+              (t) => t.url && normalizeDomainKey(t.url) === openHost
+            );
+            if (match) {
+              openedTabId = match.id;
+              if (msg.openActive) {
+                await chrome.tabs.update(match.id, { active: true }).catch(() => {});
+              }
+            } else {
+              const created = await chrome.tabs.create({ url: openUrl, active: Boolean(msg.openActive) });
+              openedTabId = created?.id ?? null;
+            }
+          }
+        }
+
+        recordLocalAudit({
+          principal: { agentId: 'user-consent', name: msg.requesterOrigin || 'App', role: 'owner', source: 'one_click_pair' },
+          method: 'app_pairing_approved',
+          tabId: openedTabId,
+          domain: allowedDomains.join(','),
+          status: 'ok',
+          detail: `Connected to ${relayOrigin}`,
+        });
+        broadcastPopupUpdate();
+        sendResponse({ ok: true, allowedDomains, openedTabId });
+        return;
+      }
+
       case 'abb_open_sidepanel': {
         const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (chrome.sidePanel?.open && activeTab?.windowId) {
