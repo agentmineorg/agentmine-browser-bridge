@@ -11,7 +11,10 @@
       <div class="brand">
         <img src="../icons/icon48.png" alt="Logo" class="logo" />
         <div>
-          <h1>Browser Bridge</h1>
+          <h1 style="display:flex;align-items:center;gap:6px;">
+            Browser Bridge
+            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v—</span>
+          </h1>
           <p class="subtitle">Multi-Agente · RBAC · MCP</p>
         </div>
       </div>
@@ -50,7 +53,10 @@
     <section class="card" id="current-tab-card">
       <div class="section-head">
         <h2>Pestaña actual</h2>
-        <span id="current-policy-badge" class="badge badge-off">Inactiva</span>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <span id="current-tab-version" class="badge badge-neutral hidden" style="text-transform:none;"></span>
+          <span id="current-policy-badge" class="badge badge-off">Inactiva</span>
+        </div>
       </div>
       <div id="current-host" class="host-name">—</div>
       <p id="current-reason" class="muted small"></p>

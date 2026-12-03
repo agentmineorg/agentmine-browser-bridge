@@ -6,6 +6,9 @@ import {
 
 const el = (id) => document.getElementById(id);
 const sendBg = (msg) => chrome.runtime.sendMessage(msg);
+const EXT_VERSION = chrome.runtime.getManifest?.()?.version || 'dev';
+const spVerBadge = el('sp-version-badge');
+if (spVerBadge) spVerBadge.textContent = `v${EXT_VERSION}`;
 
 let aiConfig = {
   provider: 'gemini',

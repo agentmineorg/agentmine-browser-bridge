@@ -3,6 +3,13 @@
   window.__ABB_CONTENT_SCRIPT_LOADED__ = true;
 
   const OVERLAY_HOST_ID = 'agentmine-browser-bridge-overlay-host';
+  const EXT_VERSION = (() => {
+    try {
+      return chrome.runtime.getManifest()?.version || 'dev';
+    } catch {
+      return 'dev';
+    }
+  })();
   const BLOCKED_TEXT_RE =
     /\b(pay\s*now|place\s*order|confirm\s*payment|complete\s*purchase|submit\s*payment|wire\s*transfer|send\s*money|transfer\s*funds|delete\s*(my\s*)?account|permanently\s*delete\s*account|close\s*(my\s*)?account|deactivate\s*account|checkout\s*now)\b/i;
 
@@ -404,6 +411,12 @@
         }
         .abb-pill.paused .abb-dot { background: #94A3B8; box-shadow: none; }
         .abb-title { font-weight: 600; letter-spacing: 0.01em; }
+        .abb-ver {
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 10px; font-weight: 700; color: #38BDF8;
+          background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35);
+          border-radius: 999px; padding: 2px 6px;
+        }
         .abb-sub { color: #94A3B8; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .abb-btn {
           border: 1px solid rgba(148,163,184,0.3); background: #1E293B; color: #F8FAFC;
@@ -443,6 +456,7 @@
         <div class="abb-pill" id="abb-pill">
           <span class="abb-dot"></span>
           <span class="abb-title" id="abb-pill-title">Agente activo</span>
+          <span class="abb-ver" id="abb-pill-ver">v${EXT_VERSION}</span>
           <span class="abb-sub" id="abb-pill-sub"></span>
           <button class="abb-btn" id="abb-pause-btn">Pausar</button>
           <button class="abb-btn stop" id="abb-stop-btn">Detener</button>
@@ -548,6 +562,10 @@
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     (async () => {
       switch (msg?.type) {
+        case 'abb_get_version': {
+          sendResponse({ version: EXT_VERSION });
+          return;
+        }
         case 'abb_snapshot_a11y': {
           const snap = buildA11ySnapshot(msg.maxNodes || 180);
           sendResponse(snap);

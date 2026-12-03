@@ -1079,9 +1079,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const currentPolicy = activeTab?.url
           ? evaluateDomainPolicy(activeTab.url, state.allowlist)
           : null;
+        const extensionVersion = chrome.runtime.getManifest()?.version || 'dev';
+        let tabScriptVersion = null;
+        if (activeTab?.id && activeTab?.url && /^https?:\/\//i.test(activeTab.url)) {
+          try {
+            const vRes = await chrome.tabs.sendMessage(activeTab.id, { type: 'abb_get_version' });
+            tabScriptVersion = vRes?.version || null;
+          } catch {
+            tabScriptVersion = null;
+          }
+        }
         sendResponse({
           ok: true,
           state: {
+            extensionVersion,
             allowlist: state.allowlist,
             globalPaused: state.globalPaused,
             activeTabs: state.activeTabs,
@@ -1111,6 +1122,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                   windowId: activeTab.windowId,
                   url: activeTab.url || '',
                   title: activeTab.title || '',
+                  scriptVersion: tabScriptVersion,
                   policy: currentPolicy,
                 }
               : null,

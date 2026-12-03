@@ -19,6 +19,36 @@ function el(id) {
 function render(state) {
   latestState = state;
 
+  // Extension version badge in header + footer + per-tab script version
+  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || 'dev';
+  const verBadge = el('ext-version-badge');
+  if (verBadge) verBadge.textContent = `v${extVer}`;
+  const footerHint = el('footer-hint');
+  if (footerHint) footerHint.textContent = `Browser Bridge v${extVer} · RBAC + Tab Locks activos.`;
+
+  const tabVerBadge = el('current-tab-version');
+  if (tabVerBadge) {
+    const sv = state.currentTab?.scriptVersion;
+    if (state.currentTab?.policy?.hostname) {
+      tabVerBadge.classList.remove('hidden');
+      if (sv === extVer) {
+        tabVerBadge.textContent = `Tab v${sv}`;
+        tabVerBadge.className = 'badge badge-info';
+        tabVerBadge.title = 'Esta pestaña ejecuta la última versión de la extensión.';
+      } else if (sv) {
+        tabVerBadge.textContent = `Tab v${sv} ⚠`;
+        tabVerBadge.className = 'badge badge-warn';
+        tabVerBadge.title = `Pestaña en v${sv} (extensión en v${extVer}). Recarga la pestaña (F5).`;
+      } else {
+        tabVerBadge.textContent = 'Sin script (F5)';
+        tabVerBadge.className = 'badge badge-neutral';
+        tabVerBadge.title = 'Pestaña abierta antes de recargar la extensión. Se inyectará al usarla o al pulsar F5.';
+      }
+    } else {
+      tabVerBadge.classList.add('hidden');
+    }
+  }
+
   // Cloud Relay & Native Host status
   const cloudDot = el('cloud-dot');
   const cloudLabel = el('cloud-label');
