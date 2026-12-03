@@ -447,6 +447,9 @@ async function handleRpc(method, params = {}) {
         try {
           const existing = await chrome.tabs.get(params.tabId);
           if (existing && evaluateDomainPolicy(existing.url || '', state.allowlist).hostname === policy.hostname) {
+            if (params.activate !== false) {
+              await chrome.tabs.update(existing.id, { active: true }).catch(() => {});
+            }
             return { tabId: existing.id, url: existing.url, reused: true };
           }
         } catch {
@@ -459,6 +462,9 @@ async function handleRpc(method, params = {}) {
         (t) => t.url && evaluateDomainPolicy(t.url, state.allowlist).hostname === policy.hostname
       );
       if (match) {
+        if (params.activate !== false) {
+          await chrome.tabs.update(match.id, { active: true }).catch(() => {});
+        }
         return { tabId: match.id, url: match.url, reused: true };
       }
 
