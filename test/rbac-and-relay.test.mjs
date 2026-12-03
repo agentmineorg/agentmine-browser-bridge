@@ -364,7 +364,7 @@ test('Multi-Admin Cloud Relay + Remote MCP + Live Policy Sync + Token Revocation
     );
     assert.equal(afterRevoke.status, 401);
 
-    // 6b. Pair a second browser and revoke it cleanly
+    // 6b. Pair a second browser, rename, rotate, revoke, reactivate, and delete permanently
     const pairRes = await worker.fetch(
       new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/browsers/pairing`, {
         method: 'POST',
@@ -377,6 +377,19 @@ test('Multi-Admin Cloud Relay + Remote MCP + Live Policy Sync + Token Revocation
     const pairedBrowser = (await pairRes.json()).browser;
     assert.ok(pairedBrowser.token.startsWith('abb_ext_'));
 
+    const renameBrowserRes = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/browsers/${pairedBrowser.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${coAdminToken}` },
+        body: JSON.stringify({ name: 'Studio Brave', rotateToken: true }),
+      }),
+      env
+    );
+    assert.equal(renameBrowserRes.status, 200);
+    const rotatedBrowser = (await renameBrowserRes.json()).browser;
+    assert.equal(rotatedBrowser.name, 'Studio Brave');
+    assert.notEqual(rotatedBrowser.token, pairedBrowser.token);
+
     const revBrowserRes = await worker.fetch(
       new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/browsers/${pairedBrowser.id}`, {
         method: 'DELETE',
@@ -385,6 +398,71 @@ test('Multi-Admin Cloud Relay + Remote MCP + Live Policy Sync + Token Revocation
       env
     );
     assert.equal(revBrowserRes.status, 200);
+
+    const delBrowserPermRes = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/browsers/${pairedBrowser.id}?permanent=1`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${coAdminToken}` },
+      }),
+      env
+    );
+    assert.equal(delBrowserPermRes.status, 200);
+
+    // 6c. Upgrade existing analyst agent token role to publisher WITHOUT rotating token -> permissions update live!
+    const patchAgentRes = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/agents/${created.defaultAgent.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ name: 'Upgraded Publisher', role: 'publisher', allowedDomains: ['x.com'] }),
+      }),
+      env
+    );
+    assert.equal(patchAgentRes.status, 200);
+    const toolsAfterUpgradeRes = await worker.fetch(
+      new Request('https://bridge.agentmine.org/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${analystToken}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/list', params: {} }),
+      }),
+      env
+    );
+    const toolsAfterUpgrade = await toolsAfterUpgradeRes.json();
+    assert.ok(toolsAfterUpgrade.result.tools.some((t) => t.name === 'browser_request_human_step'));
+
+    // 6d. Delete x.com policy via DELETE /policies/:domain -> broadcasts empty policies live!
+    const delPolRes = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/policies/x.com`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      env
+    );
+    assert.equal(delPolRes.status, 200);
+    const delPolJson = await delPolRes.json();
+    assert.equal(delPolJson.policies['x.com'], undefined);
+    assert.ok(receivedByExtension.some((m) => m.type === 'policy_sync' && !m.policies['x.com']));
+
+    // 6e. Rename workspace & guard last active owner demotion
+    const renameWsRes = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ name: 'AgentMine HQ v2' }),
+      }),
+      env
+    );
+    assert.equal(renameWsRes.status, 200);
+    assert.equal((await renameWsRes.json()).workspace.name, 'AgentMine HQ v2');
+
+    const demoteLastOwner = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/members/${created.owner.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ role: 'viewer' }),
+      }),
+      env
+    );
+    assert.equal(demoteLastOwner.status, 400);
 
     // 7. Verify Audit Log captured workspace creation, co-admin, policy sync, RPC, RBAC denial, and revocation
     const auditRes = await worker.fetch(

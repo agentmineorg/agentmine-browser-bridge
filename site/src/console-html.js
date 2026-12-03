@@ -13,30 +13,35 @@ export function renderConsoleHtml(baseUrl) {
     a { color:var(--cyan); text-decoration:none; }
     code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
     .top { border-bottom:1px solid var(--border); background:rgba(15,19,32,0.92); backdrop-filter:blur(10px); padding:12px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; position:sticky; top:0; z-index:30; }
-    .wrap { max-width:1120px; margin:0 auto; padding:22px 16px 64px; display:flex; flex-direction:column; gap:18px; }
+    .wrap { max-width:1180px; margin:0 auto; padding:22px 16px 64px; display:flex; flex-direction:column; gap:18px; }
     .card { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:18px; }
     .grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
     h1 { margin:0; font-size:20px; }
     h2 { margin:0 0 10px; font-size:15px; color:var(--cyan); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
     .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    .actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; align-items:center; }
     input, select { background:#090d18; color:var(--text); border:1px solid var(--border); border-radius:10px; padding:8px 10px; font-size:13px; min-width:0; }
     input:disabled, select:disabled { opacity:0.5; cursor:not-allowed; }
+    select.inline-sel { padding:4px 8px; font-size:12px; border-radius:8px; }
     button { cursor:pointer; border-radius:10px; padding:8px 13px; font-weight:700; font-size:13px; border:1px solid var(--border); background:var(--surface-2); color:var(--text); transition:opacity 0.15s, border-color 0.15s; }
     button:hover:not(:disabled) { border-color:rgba(255,255,255,0.28); }
     button:disabled { opacity:0.48; cursor:not-allowed; }
     button.primary { background:linear-gradient(135deg,var(--cyan),#38bdf8); color:#070910; border-color:transparent; }
     button.danger { background:rgba(254,44,85,0.14); border-color:rgba(254,44,85,0.45); color:#fda4af; }
+    button.ok-btn { background:rgba(16,185,129,0.16); border-color:rgba(16,185,129,0.45); color:#6ee7b7; }
     button.warn-btn { background:rgba(245,158,11,0.18); border-color:rgba(245,158,11,0.5); color:#fde68a; }
-    button.sm { padding:5px 9px; font-size:11.5px; }
+    button.sm { padding:5px 9px; font-size:11.5px; border-radius:8px; }
     .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; background:var(--surface-2); color:var(--muted); }
     .badge.ok { background:rgba(16,185,129,0.16); color:#6ee7b7; }
     .badge.warn { background:rgba(245,158,11,0.16); color:#fcd34d; }
     .badge.err { background:rgba(254,44,85,0.16); color:#fda4af; }
+    .badge.info { background:rgba(37,244,238,0.12); color:var(--cyan); }
     table { width:100%; border-collapse:collapse; font-size:12.5px; margin-top:8px; }
-    th, td { text-align:left; padding:8px; border-bottom:1px solid var(--border); vertical-align:middle; }
+    th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--border); vertical-align:middle; }
     th { color:var(--muted); font-size:11px; text-transform:uppercase; }
     pre { background:#090d18; border:1px solid var(--border); border-radius:12px; padding:12px; font-size:12px; overflow-x:auto; margin:8px 0 0; }
     .muted { color:var(--muted); font-size:12.5px; margin:0; }
+    .small { font-size:11.5px; }
     .hidden { display:none !important; }
     .status-banner { position:sticky; top:66px; z-index:25; border-radius:12px; padding:12px 14px; font-size:13px; display:flex; align-items:flex-start; justify-content:space-between; gap:12px; box-shadow:0 8px 24px rgba(0,0,0,0.45); }
     .status-banner.err { background:#2a1019; border:1px solid rgba(254,44,85,0.6); color:#fecdd3; }
@@ -50,7 +55,12 @@ export function renderConsoleHtml(baseUrl) {
     .form-msg.ok { color:#6ee7b7; }
     .token-box { background:#090d18; border:1px solid rgba(16,185,129,0.4); border-radius:12px; padding:10px 12px; margin-top:8px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
     .token-val { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:#6ee7b7; word-break:break-all; flex:1; }
-    @media (max-width:860px) { .grid-2 { grid-template-columns:1fr; } }
+    .edit-row td { background:rgba(22,28,46,0.92); padding:12px; border-bottom:1px solid rgba(37,244,238,0.3); }
+    .edit-panel { display:flex; flex-direction:column; gap:10px; }
+    .caps-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(165px,1fr)); gap:6px; margin-top:6px; }
+    .cap-chk { display:flex; align-items:center; gap:6px; font-size:11.5px; color:#cbd5e1; background:#090d18; border:1px solid var(--border); border-radius:8px; padding:5px 8px; cursor:pointer; }
+    .cap-chk input { margin:0; padding:0; }
+    @media (max-width:960px) { .grid-2 { grid-template-columns:1fr; } }
   </style>
 </head>
 <body>
@@ -91,7 +101,7 @@ export function renderConsoleHtml(baseUrl) {
             <input id="login-token" type="password" placeholder="abb_usr_ws_..." required style="flex:1;" autocomplete="off" />
           </div>
           <p class="muted" style="margin-bottom:10px;font-size:11.5px;">
-            Para crear tokens, miembros, navegadores o políticas usa tu <strong>Token Owner/Admin (<code>abb_usr_...</code>)</strong> o entra desde el botón <strong>«🛡️ Consola Admin»</strong> de la extensión.
+            Para crear, editar o eliminar tokens, miembros, navegadores o políticas usa tu <strong>Token Owner/Admin (<code>abb_usr_...</code>)</strong> o entra desde el botón <strong>«🛡️ Consola Admin»</strong> de la extensión.
           </p>
           <button type="submit" id="login-btn" class="primary">Entrar</button>
         </form>
@@ -126,8 +136,16 @@ export function renderConsoleHtml(baseUrl) {
             <h2 id="ws-title" style="margin-bottom:4px;">Workspace</h2>
             <p class="muted" id="ws-meta"></p>
           </div>
-          <button type="button" id="refresh-btn">↻ Actualizar</button>
+          <div class="row">
+            <button type="button" id="ws-rename-toggle-btn" class="sm hidden">✏️ Renombrar</button>
+            <button type="button" id="refresh-btn">↻ Actualizar</button>
+          </div>
         </div>
+        <form id="ws-rename-form" class="row hidden" style="margin-top:10px;">
+          <input id="ws-rename-input" placeholder="Nuevo nombre del workspace" required style="flex:1;max-width:360px;" />
+          <button type="submit" id="ws-rename-save-btn" class="primary sm">💾 Guardar</button>
+          <button type="button" id="ws-rename-cancel-btn" class="sm">Cancelar</button>
+        </form>
       </section>
 
       <div class="grid-2">
@@ -150,7 +168,7 @@ export function renderConsoleHtml(baseUrl) {
             <button type="submit" id="create-agent-btn" class="primary">+ Token</button>
           </form>
           <p id="agent-form-msg" class="form-msg hidden"></p>
-          <table><thead><tr><th>Agente</th><th>Rol</th><th>Dominios</th><th></th></tr></thead><tbody id="agents-tbody"></tbody></table>
+          <table><thead><tr><th>Agente</th><th>Rol / Permisos</th><th>Dominios</th><th style="text-align:right;">Acciones</th></tr></thead><tbody id="agents-tbody"></tbody></table>
         </section>
 
         <section class="card">
@@ -170,7 +188,7 @@ export function renderConsoleHtml(baseUrl) {
             <button type="submit" id="create-member-btn" class="primary">+ Miembro</button>
           </form>
           <p id="member-form-msg" class="form-msg hidden"></p>
-          <table><thead><tr><th>Miembro</th><th>Rol</th><th>Token</th><th></th></tr></thead><tbody id="members-tbody"></tbody></table>
+          <table><thead><tr><th>Miembro</th><th>Rol</th><th>Token</th><th style="text-align:right;">Acciones</th></tr></thead><tbody id="members-tbody"></tbody></table>
         </section>
       </div>
 
@@ -186,7 +204,7 @@ export function renderConsoleHtml(baseUrl) {
             <button type="submit" id="pair-browser-btn" class="primary">+ Vincular Navegador</button>
           </form>
           <p id="browser-form-msg" class="form-msg hidden"></p>
-          <table><thead><tr><th>Navegador</th><th>Estado</th><th>Última vez</th><th></th></tr></thead><tbody id="browsers-tbody"></tbody></table>
+          <table><thead><tr><th>Navegador</th><th>Estado</th><th>Última vez</th><th style="text-align:right;">Acciones</th></tr></thead><tbody id="browsers-tbody"></tbody></table>
         </section>
 
         <section class="card">
@@ -205,14 +223,14 @@ export function renderConsoleHtml(baseUrl) {
             <button type="submit" id="policy-submit-btn" class="primary">Guardar</button>
           </form>
           <p id="policy-form-msg" class="form-msg hidden"></p>
-          <table><thead><tr><th>Dominio</th><th>Nivel</th><th>Actualizado</th></tr></thead><tbody id="policies-tbody"></tbody></table>
+          <table><thead><tr><th>Dominio</th><th>Nivel</th><th>Actualizado</th><th style="text-align:right;">Acciones</th></tr></thead><tbody id="policies-tbody"></tbody></table>
         </section>
       </div>
 
       <section class="card">
         <h2>🧰 Qué puede hacer cada Rol (Herramientas MCP)</h2>
         <p class="muted" style="margin-bottom:8px;">
-          Cada herramienta MCP se filtra automáticamente según el rol asignado al agente y la política del dominio en la extensión.
+          Cada herramienta MCP se filtra automáticamente según el rol (o capacidades personalizadas) del agente y la política del dominio en la extensión. Los cambios de permisos aplican al instante sin cambiar el token.
         </p>
         <table>
           <thead>
@@ -247,9 +265,26 @@ export function renderConsoleHtml(baseUrl) {
   <script>
     const $ = (id) => document.getElementById(id);
     const STORAGE_KEY = 'abb_console_token_v1';
+    const ALL_CAPS = [
+      { id: 'list_tabs', label: 'Listar pestañas' },
+      { id: 'read_snapshot', label: 'Leer ARIA / DOM' },
+      { id: 'analyze_nuance', label: 'Analizar matiz' },
+      { id: 'scroll_nav', label: 'Scroll / Esperar' },
+      { id: 'fill_draft', label: 'Escribir borradores' },
+      { id: 'act_click', label: 'Clics normales' },
+      { id: 'publish', label: 'Publicar (1-clic)' },
+      { id: 'download', label: 'Descargas' },
+      { id: 'request_human_step', label: 'Paso humano (2FA)' },
+      { id: 'capture_secret', label: 'Capturar secreto Vault' },
+    ];
+    const AGENT_ROLE_OPTIONS = ['analyst', 'drafter', 'operator', 'publisher', 'admin'];
+    const MEMBER_ROLE_OPTIONS = ['owner', 'admin', 'operator', 'viewer'];
+
     let sessionToken = '';
     let workspaceId = '';
+    let latestData = null;
     let currentPerms = { isAdmin: false, canPairBrowser: false };
+    let editingState = { agentId: null, memberId: null, browserId: null };
     let bannerTimer = null;
 
     function esc(v) {
@@ -396,6 +431,8 @@ export function renderConsoleHtml(baseUrl) {
       const canPairBrowser = Boolean(data.permissions ? data.permissions.canPairBrowser : (isAdmin || role === 'operator'));
       currentPerms = { isAdmin, canPairBrowser };
 
+      $('ws-rename-toggle-btn').classList.toggle('hidden', !isAdmin);
+
       const adminNote = kind === 'agt'
         ? '🔒 Entraste con un token de agente (' + role + ', abb_agt_...). Para esta acción necesitas tu Token Owner/Admin (abb_usr_...).'
         : '🔒 Tu rol actual (' + role + ') no tiene permisos de administrador (se requiere owner o admin).';
@@ -409,7 +446,7 @@ export function renderConsoleHtml(baseUrl) {
           ? '⚠️ Entraste con un Token de Agente (' + role + ') — Modo solo lectura'
           : '⚠️ Sesión con permisos limitados (rol: ' + role + ')';
         $('role-warning-desc').textContent = kind === 'agt'
-          ? 'Los tokens de agente (abb_agt_...) son para conectar clientes MCP/IA y no pueden crear tokens, miembros, navegadores ni cambiar políticas. Abre la consola desde el botón "🛡️ Consola Admin" de la extensión o inicia sesión con tu Token Owner/Admin (abb_usr_...).'
+          ? 'Los tokens de agente (abb_agt_...) son para conectar clientes MCP/IA y no pueden crear ni editar tokens, miembros, navegadores ni políticas. Abre la consola desde el botón "🛡️ Consola Admin" de la extensión o inicia sesión con tu Token Owner/Admin (abb_usr_...).'
           : 'Tu usuario tiene rol "' + role + '". Para administrar agentes, usuarios y políticas inicia sesión con un token Owner o Admin (abb_usr_...).';
         $('role-warning-banner').classList.remove('hidden');
       } else {
@@ -438,6 +475,8 @@ export function renderConsoleHtml(baseUrl) {
     function doLogout(focusLogin = false) {
       sessionToken = '';
       workspaceId = '';
+      latestData = null;
+      editingState = { agentId: null, memberId: null, browserId: null };
       currentPerms = { isAdmin: false, canPairBrowser: false };
       saveSession('');
       $('dash').classList.add('hidden');
@@ -445,6 +484,7 @@ export function renderConsoleHtml(baseUrl) {
       $('auth-card').classList.remove('hidden');
       $('new-token-banner').classList.add('hidden');
       $('role-warning-banner').classList.add('hidden');
+      $('ws-rename-form').classList.add('hidden');
       hideBanner();
       if (focusLogin) {
         $('login-token').value = '';
@@ -452,50 +492,179 @@ export function renderConsoleHtml(baseUrl) {
       }
     }
 
-    async function loadDashboard() {
-      const data = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/overview');
-      const kind = data.viewerKind || (parseTokenInfo(sessionToken)?.kind || 'usr');
-      const kindLabel = kind === 'agt' ? 'token de agente' : 'miembro';
-
-      $('auth-card').classList.add('hidden');
-      $('dash').classList.remove('hidden');
-      $('logout-btn').classList.remove('hidden');
-      $('ws-title').textContent = (data.workspace?.name || 'Workspace') + ' (' + (data.workspace?.id || workspaceId) + ')';
-      $('ws-meta').textContent = 'Conectado como: ' + (data.viewer?.name || 'Usuario') + ' [' + (data.viewer?.role || '?') + ' · ' + kindLabel + ']';
-
-      applyPermissionsUI(data);
-
+    function renderAgentsTable(data) {
       const isAdmin = currentPerms.isAdmin;
-      const myId = data.viewer?.agentId || '';
+      const agents = data.agents || [];
+      if (agents.length === 0) {
+        $('agents-tbody').innerHTML = '<tr><td colspan="4" class="muted">Sin agentes todavía.</td></tr>';
+        return;
+      }
 
-      $('agents-tbody').innerHTML = (data.agents || []).map((a) =>
-        '<tr><td>' + esc(a.name) + (a.revokedAt ? ' <span class="badge err">revocado</span>' : '') + '</td>' +
-        '<td><span class="badge ok">' + esc(a.role) + '</span></td>' +
-        '<td>' + esc(a.allowedDomains && a.allowedDomains.length ? a.allowedDomains.join(', ') : '*') + '</td>' +
-        '<td>' + (a.revokedAt || !isAdmin ? '' : '<button type="button" class="danger sm" data-revoke-agent="' + esc(a.id) + '">Revocar</button>') + '</td></tr>'
-      ).join('') || '<tr><td colspan="4" class="muted">Sin agentes todavía.</td></tr>';
+      const rows = [];
+      for (const a of agents) {
+        const isEditing = isAdmin && editingState.agentId === a.id;
+        const capInfo = a.capabilities && a.capabilities.length
+          ? ' <span class="badge info">' + a.capabilities.length + ' permisos custom</span>'
+          : '';
+        rows.push(
+          '<tr>' +
+          '<td><div>' + esc(a.name) + (a.revokedAt ? ' <span class="badge err">revocado</span>' : '') + '</div>' +
+          '<div class="muted small"><code>' + esc(a.tokenPrefix || '') + '</code></div></td>' +
+          '<td><span class="badge ok">' + esc(a.role) + '</span>' + capInfo + '</td>' +
+          '<td>' + esc(a.allowedDomains && a.allowedDomains.length ? a.allowedDomains.join(', ') : '*') + '</td>' +
+          '<td><div class="actions">' +
+          (!isAdmin ? '' : (
+            '<button type="button" class="sm" data-edit-agent="' + esc(a.id) + '">' + (isEditing ? 'Cerrar' : '✏️ Editar') + '</button>' +
+            (a.revokedAt
+              ? '<button type="button" class="ok-btn sm" data-reactivate-agent="' + esc(a.id) + '">Reactivar</button>' +
+                '<button type="button" class="danger sm" data-delete-agent="' + esc(a.id) + '">Eliminar</button>'
+              : '<button type="button" class="danger sm" data-revoke-agent="' + esc(a.id) + '">Revocar</button>')
+          )) +
+          '</div></td></tr>'
+        );
 
-      $('members-tbody').innerHTML = (data.members || []).map((m) =>
-        '<tr><td>' + esc(m.name) + (m.id === myId ? ' <span class="badge ok">tú</span>' : '') + (m.revoked_at ? ' <span class="badge err">revocado</span>' : '') + '</td>' +
-        '<td><span class="badge warn">' + esc(m.role) + '</span></td>' +
-        '<td><code>' + esc(m.token_prefix) + '</code></td>' +
-        '<td>' + (m.revoked_at || !isAdmin || m.id === myId ? '' : '<button type="button" class="danger sm" data-revoke-member="' + esc(m.id) + '">Revocar</button>') + '</td></tr>'
-      ).join('') || '<tr><td colspan="4" class="muted">Sin miembros.</td></tr>';
+        if (isEditing) {
+          const customEnabled = Boolean(a.capabilities && a.capabilities.length > 0);
+          const capSet = new Set(a.capabilities || []);
+          const roleOpts = AGENT_ROLE_OPTIONS.map((r) =>
+            '<option value="' + r + '"' + (a.role === r ? ' selected' : '') + '>' + r + '</option>'
+          ).join('');
+          const capBoxes = ALL_CAPS.map((c) =>
+            '<label class="cap-chk"><input type="checkbox" data-edit-agent-cap="' + c.id + '"' + (capSet.has(c.id) ? ' checked' : '') + ' />' + esc(c.label) + '</label>'
+          ).join('');
 
-      $('browsers-tbody').innerHTML = (data.browsers || []).map((b) =>
-        '<tr><td>' + esc(b.name) + (b.revoked_at ? ' <span class="badge err">revocado</span>' : '') + '</td>' +
-        '<td><span class="badge ' + (b.online ? 'ok' : '') + '">' + (b.online ? 'ONLINE' : 'offline') + '</span></td>' +
-        '<td>' + esc(b.last_seen_at ? b.last_seen_at.replace('T', ' ').slice(0, 19) : '—') + '</td>' +
-        '<td>' + (b.revoked_at || !isAdmin ? '' : '<button type="button" class="danger sm" data-revoke-browser="' + esc(b.id) + '">Revocar</button>') + '</td></tr>'
-      ).join('') || '<tr><td colspan="4" class="muted">Sin navegadores vinculados.</td></tr>';
+          rows.push(
+            '<tr class="edit-row"><td colspan="4"><div class="edit-panel">' +
+            '<div class="row">' +
+            '<input id="edit-agent-name-' + esc(a.id) + '" value="' + esc(a.name) + '" placeholder="Nombre del agente" style="flex:1;min-width:140px;" />' +
+            '<select id="edit-agent-role-' + esc(a.id) + '">' + roleOpts + '</select>' +
+            '<input id="edit-agent-domains-' + esc(a.id) + '" value="' + esc((a.allowedDomains || []).join(', ')) + '" placeholder="Dominios (vacío = todos *)" style="flex:1;min-width:150px;" />' +
+            '</div>' +
+            '<div>' +
+            '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;cursor:pointer;">' +
+            '<input type="checkbox" id="edit-agent-custom-caps-' + esc(a.id) + '"' + (customEnabled ? ' checked' : '') + ' />' +
+            'Personalizar permisos granulares (si lo dejas desmarcado usa los permisos estándar del rol)</label>' +
+            '<div id="edit-agent-caps-box-' + esc(a.id) + '" class="caps-grid' + (customEnabled ? '' : ' hidden') + '">' + capBoxes + '</div>' +
+            '</div>' +
+            '<div class="row" style="justify-content:space-between;">' +
+            '<div class="row">' +
+            '<button type="button" class="primary sm" data-save-agent="' + esc(a.id) + '">💾 Guardar permisos</button>' +
+            '<button type="button" class="warn-btn sm" data-rotate-agent="' + esc(a.id) + '">🔄 Rotar token</button>' +
+            '<button type="button" class="sm" data-cancel-agent="' + esc(a.id) + '">Cancelar</button>' +
+            '</div>' +
+            '<button type="button" class="danger sm" data-delete-agent="' + esc(a.id) + '">🗑️ Eliminar definitivamente</button>' +
+            '</div>' +
+            '</div></td></tr>'
+          );
+        }
+      }
 
-      $('policies-tbody').innerHTML = Object.entries(data.policies || {}).map(([dom, p]) =>
-        '<tr><td><code>' + esc(dom) + '</code></td><td><span class="badge ' + (p.level === 'autonomous' ? 'ok' : p.level === 'blocked' ? 'err' : 'warn') + '">' + esc(p.level) + '</span></td><td>' + esc(p.updatedAt ? p.updatedAt.replace('T', ' ').slice(0, 19) : '') + '</td></tr>'
-      ).join('') || '<tr><td colspan="3" class="muted">Sin políticas globales aún.</td></tr>';
+      $('agents-tbody').innerHTML = rows.join('');
 
-      $('audit-tbody').innerHTML = (data.audit || []).map((ev) =>
-        '<tr><td>' + esc(String(ev.ts || '').slice(11, 19)) + '</td><td>' + esc(ev.actor_name) + '</td><td>' + esc(ev.actor_role) + '</td><td><code>' + esc(ev.method) + '</code></td><td>' + esc(ev.domain || '—') + '</td><td><span class="badge ' + (ev.status === 'ok' ? 'ok' : 'err') + '">' + esc(ev.status) + '</span></td><td>' + esc(ev.detail || '') + '</td></tr>'
-      ).join('') || '<tr><td colspan="7" class="muted">Sin eventos registrados todavía.</td></tr>';
+      document.querySelectorAll('[data-edit-agent]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.editAgent;
+          editingState.agentId = editingState.agentId === id ? null : id;
+          renderAgentsTable(latestData);
+        });
+      });
+
+      document.querySelectorAll('[data-cancel-agent]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          editingState.agentId = null;
+          renderAgentsTable(latestData);
+        });
+      });
+
+      if (editingState.agentId) {
+        const aid = editingState.agentId;
+        const customToggle = $('edit-agent-custom-caps-' + aid);
+        const capsBox = $('edit-agent-caps-box-' + aid);
+        if (customToggle && capsBox) {
+          customToggle.addEventListener('change', () => {
+            capsBox.classList.toggle('hidden', !customToggle.checked);
+          });
+        }
+      }
+
+      document.querySelectorAll('[data-save-agent]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.saveAgent;
+          const name = ($('edit-agent-name-' + id)?.value || '').trim();
+          const role = $('edit-agent-role-' + id)?.value || 'analyst';
+          const rawDomains = ($('edit-agent-domains-' + id)?.value || '');
+          const allowedDomains = rawDomains.split(',').map((s) => s.trim()).filter((s) => s && s !== '*');
+          const useCustom = Boolean($('edit-agent-custom-caps-' + id)?.checked);
+          let capabilities = null;
+          if (useCustom) {
+            capabilities = [...document.querySelectorAll('#edit-agent-caps-box-' + id + ' input[type="checkbox"]:checked')]
+              .map((el) => el.dataset.editAgentCap);
+            if (capabilities.length === 0) {
+              setFormMsg('agent-form-msg', 'err', '⛔ Selecciona al menos un permiso personalizado o desmarca la opción.');
+              return;
+            }
+          }
+          btn.disabled = true;
+          btn.textContent = 'Guardando…';
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents/' + encodeURIComponent(id), {
+              method: 'PATCH',
+              body: JSON.stringify({ name, role, allowedDomains, capabilities }),
+            });
+            editingState.agentId = null;
+            setFormMsg('agent-form-msg', 'ok', '✓ Permisos de "' + name + '" actualizados (rol: ' + role + '). El token existente ya usa los nuevos permisos.');
+            showBanner('ok', 'Agente "' + name + '" actualizado (rol: ' + role + ').', 5000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = '💾 Guardar permisos';
+            setFormMsg('agent-form-msg', 'err', '⛔ ' + err.message);
+            showBanner('err', 'Error al actualizar agente: ' + err.message);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-rotate-agent]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.rotateAgent;
+          btn.disabled = true;
+          btn.textContent = 'Rotando…';
+          try {
+            const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents/' + encodeURIComponent(id), {
+              method: 'PATCH',
+              body: JSON.stringify({ rotateToken: true }),
+            });
+            editingState.agentId = null;
+            showTokenBanner('🔄 Nuevo Token de Agente (' + res.agent.name + ' · ' + res.agent.role + ')', res);
+            showBanner('ok', 'Token de agente rotado. El token anterior dejó de funcionar.', 5000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = '🔄 Rotar token';
+            showBanner('err', 'Error al rotar token: ' + err.message);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-reactivate-agent]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.reactivateAgent;
+          btn.disabled = true;
+          btn.textContent = 'Reactivando…';
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents/' + encodeURIComponent(id), {
+              method: 'PATCH',
+              body: JSON.stringify({ reactivate: true }),
+            });
+            showBanner('ok', 'Agente reactivado correctamente.', 4000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = 'Reactivar';
+            showBanner('err', 'Error al reactivar agente: ' + err.message);
+          }
+        });
+      });
 
       document.querySelectorAll('[data-revoke-agent]').forEach((btn) => {
         btn.addEventListener('click', async () => {
@@ -503,6 +672,7 @@ export function renderConsoleHtml(baseUrl) {
           btn.textContent = 'Revocando…';
           try {
             await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents/' + encodeURIComponent(btn.dataset.revokeAgent), { method: 'DELETE' });
+            editingState.agentId = null;
             showBanner('ok', 'Agente revocado correctamente.', 4000);
             await loadDashboard();
           } catch (err) {
@@ -513,12 +683,171 @@ export function renderConsoleHtml(baseUrl) {
         });
       });
 
+      document.querySelectorAll('[data-delete-agent]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          btn.textContent = 'Eliminando…';
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents/' + encodeURIComponent(btn.dataset.deleteAgent) + '?permanent=1', { method: 'DELETE' });
+            editingState.agentId = null;
+            showBanner('ok', 'Agente eliminado definitivamente.', 4000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = 'Eliminar';
+            showBanner('err', 'Error al eliminar agente: ' + err.message);
+          }
+        });
+      });
+    }
+
+    function renderMembersTable(data) {
+      const isAdmin = currentPerms.isAdmin;
+      const myId = data.viewer?.agentId || '';
+      const members = data.members || [];
+      if (members.length === 0) {
+        $('members-tbody').innerHTML = '<tr><td colspan="4" class="muted">Sin miembros.</td></tr>';
+        return;
+      }
+
+      const rows = [];
+      for (const m of members) {
+        const isSelf = m.id === myId;
+        const isEditing = isAdmin && editingState.memberId === m.id;
+        rows.push(
+          '<tr>' +
+          '<td>' + esc(m.name) + (isSelf ? ' <span class="badge ok">tú</span>' : '') + (m.revoked_at ? ' <span class="badge err">revocado</span>' : '') + '</td>' +
+          '<td><span class="badge warn">' + esc(m.role) + '</span></td>' +
+          '<td><code>' + esc(m.token_prefix) + '</code></td>' +
+          '<td><div class="actions">' +
+          (!isAdmin ? '' : (
+            '<button type="button" class="sm" data-edit-member="' + esc(m.id) + '">' + (isEditing ? 'Cerrar' : '✏️ Editar') + '</button>' +
+            (isSelf ? '' : (m.revoked_at
+              ? '<button type="button" class="ok-btn sm" data-reactivate-member="' + esc(m.id) + '">Reactivar</button>' +
+                '<button type="button" class="danger sm" data-delete-member="' + esc(m.id) + '">Eliminar</button>'
+              : '<button type="button" class="danger sm" data-revoke-member="' + esc(m.id) + '">Revocar</button>'))
+          )) +
+          '</div></td></tr>'
+        );
+
+        if (isEditing) {
+          const roleOpts = MEMBER_ROLE_OPTIONS.map((r) =>
+            '<option value="' + r + '"' + (m.role === r ? ' selected' : '') + '>' + r + '</option>'
+          ).join('');
+          rows.push(
+            '<tr class="edit-row"><td colspan="4"><div class="edit-panel">' +
+            '<div class="row">' +
+            '<input id="edit-member-name-' + esc(m.id) + '" value="' + esc(m.name) + '" placeholder="Nombre" style="flex:1;" />' +
+            '<select id="edit-member-role-' + esc(m.id) + '">' + roleOpts + '</select>' +
+            '</div>' +
+            '<div class="row" style="justify-content:space-between;">' +
+            '<div class="row">' +
+            '<button type="button" class="primary sm" data-save-member="' + esc(m.id) + '">💾 Guardar</button>' +
+            '<button type="button" class="warn-btn sm" data-rotate-member="' + esc(m.id) + '">🔄 Rotar token</button>' +
+            '<button type="button" class="sm" data-cancel-member="' + esc(m.id) + '">Cancelar</button>' +
+            '</div>' +
+            (isSelf ? '' : '<button type="button" class="danger sm" data-delete-member="' + esc(m.id) + '">🗑️ Eliminar definitivamente</button>') +
+            '</div>' +
+            '</div></td></tr>'
+          );
+        }
+      }
+
+      $('members-tbody').innerHTML = rows.join('');
+
+      document.querySelectorAll('[data-edit-member]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.editMember;
+          editingState.memberId = editingState.memberId === id ? null : id;
+          renderMembersTable(latestData);
+        });
+      });
+
+      document.querySelectorAll('[data-cancel-member]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          editingState.memberId = null;
+          renderMembersTable(latestData);
+        });
+      });
+
+      document.querySelectorAll('[data-save-member]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.saveMember;
+          const name = ($('edit-member-name-' + id)?.value || '').trim();
+          const role = $('edit-member-role-' + id)?.value || 'admin';
+          btn.disabled = true;
+          btn.textContent = 'Guardando…';
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members/' + encodeURIComponent(id), {
+              method: 'PATCH',
+              body: JSON.stringify({ name, role }),
+            });
+            editingState.memberId = null;
+            setFormMsg('member-form-msg', 'ok', '✓ Miembro "' + name + '" actualizado (rol: ' + role + ').');
+            showBanner('ok', 'Miembro "' + name + '" actualizado (rol: ' + role + ').', 5000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = '💾 Guardar';
+            setFormMsg('member-form-msg', 'err', '⛔ ' + err.message);
+            showBanner('err', 'Error al actualizar miembro: ' + err.message);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-rotate-member]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.rotateMember;
+          btn.disabled = true;
+          btn.textContent = 'Rotando…';
+          try {
+            const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members/' + encodeURIComponent(id), {
+              method: 'PATCH',
+              body: JSON.stringify({ rotateToken: true }),
+            });
+            if (id === myId && res.member && res.member.token) {
+              sessionToken = res.member.token;
+              saveSession(sessionToken);
+            }
+            editingState.memberId = null;
+            showTokenBanner('🔄 Nuevo Token de Miembro (' + res.member.name + ' · ' + res.member.role + ')', res);
+            showBanner('ok', 'Token de miembro rotado correctamente.', 5000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = '🔄 Rotar token';
+            showBanner('err', 'Error al rotar token de miembro: ' + err.message);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-reactivate-member]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.reactivateMember;
+          btn.disabled = true;
+          btn.textContent = 'Reactivando…';
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members/' + encodeURIComponent(id), {
+              method: 'PATCH',
+              body: JSON.stringify({ reactivate: true }),
+            });
+            showBanner('ok', 'Miembro reactivado correctamente.', 4000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = 'Reactivar';
+            showBanner('err', 'Error al reactivar miembro: ' + err.message);
+          }
+        });
+      });
+
       document.querySelectorAll('[data-revoke-member]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           btn.disabled = true;
           btn.textContent = 'Revocando…';
           try {
             await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members/' + encodeURIComponent(btn.dataset.revokeMember), { method: 'DELETE' });
+            editingState.memberId = null;
             showBanner('ok', 'Miembro revocado correctamente.', 4000);
             await loadDashboard();
           } catch (err) {
@@ -529,12 +858,161 @@ export function renderConsoleHtml(baseUrl) {
         });
       });
 
+      document.querySelectorAll('[data-delete-member]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          btn.textContent = 'Eliminando…';
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members/' + encodeURIComponent(btn.dataset.deleteMember) + '?permanent=1', { method: 'DELETE' });
+            editingState.memberId = null;
+            showBanner('ok', 'Miembro eliminado definitivamente.', 4000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = 'Eliminar';
+            showBanner('err', 'Error al eliminar miembro: ' + err.message);
+          }
+        });
+      });
+    }
+
+    function renderBrowsersTable(data) {
+      const isAdmin = currentPerms.isAdmin;
+      const browsers = data.browsers || [];
+      if (browsers.length === 0) {
+        $('browsers-tbody').innerHTML = '<tr><td colspan="4" class="muted">Sin navegadores vinculados.</td></tr>';
+        return;
+      }
+
+      const rows = [];
+      for (const b of browsers) {
+        const isEditing = isAdmin && editingState.browserId === b.id;
+        rows.push(
+          '<tr>' +
+          '<td><div>' + esc(b.name) + (b.revoked_at ? ' <span class="badge err">revocado</span>' : '') + '</div>' +
+          '<div class="muted small"><code>' + esc(b.token_prefix || '') + '</code></div></td>' +
+          '<td><span class="badge ' + (b.online ? 'ok' : '') + '">' + (b.online ? 'ONLINE' : 'offline') + '</span></td>' +
+          '<td>' + esc(b.last_seen_at ? b.last_seen_at.replace('T', ' ').slice(0, 19) : '—') + '</td>' +
+          '<td><div class="actions">' +
+          (!isAdmin ? '' : (
+            '<button type="button" class="sm" data-edit-browser="' + esc(b.id) + '">' + (isEditing ? 'Cerrar' : '✏️ Editar') + '</button>' +
+            (b.revoked_at
+              ? '<button type="button" class="ok-btn sm" data-reactivate-browser="' + esc(b.id) + '">Reactivar</button>' +
+                '<button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">Eliminar</button>'
+              : '<button type="button" class="danger sm" data-revoke-browser="' + esc(b.id) + '">Revocar</button>')
+          )) +
+          '</div></td></tr>'
+        );
+
+        if (isEditing) {
+          rows.push(
+            '<tr class="edit-row"><td colspan="4"><div class="edit-panel">' +
+            '<div class="row">' +
+            '<input id="edit-browser-name-' + esc(b.id) + '" value="' + esc(b.name) + '" placeholder="Nombre del navegador" style="flex:1;" />' +
+            '</div>' +
+            '<div class="row" style="justify-content:space-between;">' +
+            '<div class="row">' +
+            '<button type="button" class="primary sm" data-save-browser="' + esc(b.id) + '">💾 Guardar</button>' +
+            '<button type="button" class="warn-btn sm" data-rotate-browser="' + esc(b.id) + '">🔄 Rotar token</button>' +
+            '<button type="button" class="sm" data-cancel-browser="' + esc(b.id) + '">Cancelar</button>' +
+            '</div>' +
+            '<button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">🗑️ Eliminar definitivamente</button>' +
+            '</div>' +
+            '</div></td></tr>'
+          );
+        }
+      }
+
+      $('browsers-tbody').innerHTML = rows.join('');
+
+      document.querySelectorAll('[data-edit-browser]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.editBrowser;
+          editingState.browserId = editingState.browserId === id ? null : id;
+          renderBrowsersTable(latestData);
+        });
+      });
+
+      document.querySelectorAll('[data-cancel-browser]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          editingState.browserId = null;
+          renderBrowsersTable(latestData);
+        });
+      });
+
+      document.querySelectorAll('[data-save-browser]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.saveBrowser;
+          const name = ($('edit-browser-name-' + id)?.value || '').trim();
+          btn.disabled = true;
+          btn.textContent = 'Guardando…';
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(id), {
+              method: 'PATCH',
+              body: JSON.stringify({ name }),
+            });
+            editingState.browserId = null;
+            setFormMsg('browser-form-msg', 'ok', '✓ Navegador renombrado a "' + name + '".');
+            showBanner('ok', 'Navegador actualizado a "' + name + '".', 4000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = '💾 Guardar';
+            setFormMsg('browser-form-msg', 'err', '⛔ ' + err.message);
+            showBanner('err', 'Error al actualizar navegador: ' + err.message);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-rotate-browser]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.rotateBrowser;
+          btn.disabled = true;
+          btn.textContent = 'Rotando…';
+          try {
+            const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(id), {
+              method: 'PATCH',
+              body: JSON.stringify({ rotateToken: true }),
+            });
+            editingState.browserId = null;
+            showTokenBanner('🔄 Nuevo Token de Navegador (' + res.browser.name + ')', res);
+            showBanner('ok', 'Token de navegador rotado. Pega el nuevo token en la extensión.', 5000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = '🔄 Rotar token';
+            showBanner('err', 'Error al rotar token de navegador: ' + err.message);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-reactivate-browser]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.reactivateBrowser;
+          btn.disabled = true;
+          btn.textContent = 'Reactivando…';
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(id), {
+              method: 'PATCH',
+              body: JSON.stringify({ reactivate: true }),
+            });
+            showBanner('ok', 'Navegador reactivado correctamente.', 4000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = 'Reactivar';
+            showBanner('err', 'Error al reactivar navegador: ' + err.message);
+          }
+        });
+      });
+
       document.querySelectorAll('[data-revoke-browser]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           btn.disabled = true;
           btn.textContent = 'Revocando…';
           try {
             await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(btn.dataset.revokeBrowser), { method: 'DELETE' });
+            editingState.browserId = null;
             showBanner('ok', 'Navegador revocado y desconectado.', 4000);
             await loadDashboard();
           } catch (err) {
@@ -544,12 +1022,156 @@ export function renderConsoleHtml(baseUrl) {
           }
         });
       });
+
+      document.querySelectorAll('[data-delete-browser]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          btn.textContent = 'Eliminando…';
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(btn.dataset.deleteBrowser) + '?permanent=1', { method: 'DELETE' });
+            editingState.browserId = null;
+            showBanner('ok', 'Navegador eliminado definitivamente.', 4000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = 'Eliminar';
+            showBanner('err', 'Error al eliminar navegador: ' + err.message);
+          }
+        });
+      });
+    }
+
+    function renderPoliciesTable(data) {
+      const isAdmin = currentPerms.isAdmin;
+      const entries = Object.entries(data.policies || {});
+      if (entries.length === 0) {
+        $('policies-tbody').innerHTML = '<tr><td colspan="4" class="muted">Sin políticas globales aún.</td></tr>';
+        return;
+      }
+
+      $('policies-tbody').innerHTML = entries.map(([dom, p]) => {
+        const levelCell = isAdmin
+          ? '<select class="inline-sel" data-update-policy-level="' + esc(dom) + '">' +
+            '<option value="confirm"' + (p.level === 'confirm' ? ' selected' : '') + '>1-clic (amarillo)</option>' +
+            '<option value="autonomous"' + (p.level === 'autonomous' ? ' selected' : '') + '>Autónomo (verde)</option>' +
+            '<option value="blocked"' + (p.level === 'blocked' ? ' selected' : '') + '>Bloqueado (rojo)</option>' +
+            '</select>'
+          : '<span class="badge ' + (p.level === 'autonomous' ? 'ok' : p.level === 'blocked' ? 'err' : 'warn') + '">' + esc(p.level) + '</span>';
+
+        return '<tr>' +
+          '<td><code>' + esc(dom) + '</code></td>' +
+          '<td>' + levelCell + '</td>' +
+          '<td>' + esc(p.updatedAt ? p.updatedAt.replace('T', ' ').slice(0, 19) : '') + '</td>' +
+          '<td><div class="actions">' +
+          (!isAdmin ? '' : '<button type="button" class="danger sm" data-delete-policy="' + esc(dom) + '">Eliminar</button>') +
+          '</div></td></tr>';
+      }).join('');
+
+      document.querySelectorAll('[data-update-policy-level]').forEach((sel) => {
+        sel.addEventListener('change', async () => {
+          const dom = sel.dataset.updatePolicyLevel;
+          const level = sel.value;
+          sel.disabled = true;
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/policies', {
+              method: 'PUT',
+              body: JSON.stringify({ policies: { [dom]: { enabled: level !== 'blocked', level } } }),
+            });
+            setFormMsg('policy-form-msg', 'ok', '✓ Nivel de "' + dom + '" cambiado a ' + level + ' y sincronizado.');
+            showBanner('ok', 'Política de "' + dom + '" actualizada a ' + level + '.', 4000);
+            await loadDashboard();
+          } catch (err) {
+            sel.disabled = false;
+            setFormMsg('policy-form-msg', 'err', '⛔ ' + err.message);
+            showBanner('err', 'Error al actualizar política: ' + err.message);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-delete-policy]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const dom = btn.dataset.deletePolicy;
+          btn.disabled = true;
+          btn.textContent = 'Eliminando…';
+          try {
+            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/policies/' + encodeURIComponent(dom), { method: 'DELETE' });
+            setFormMsg('policy-form-msg', 'ok', '✓ Política de "' + dom + '" eliminada.');
+            showBanner('ok', 'Política de "' + dom + '" eliminada y sincronizada.', 4000);
+            await loadDashboard();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = 'Eliminar';
+            setFormMsg('policy-form-msg', 'err', '⛔ ' + err.message);
+            showBanner('err', 'Error al eliminar política: ' + err.message);
+          }
+        });
+      });
+    }
+
+    async function loadDashboard() {
+      const data = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/overview');
+      latestData = data;
+      const kind = data.viewerKind || (parseTokenInfo(sessionToken)?.kind || 'usr');
+      const kindLabel = kind === 'agt' ? 'token de agente' : 'miembro';
+
+      $('auth-card').classList.add('hidden');
+      $('dash').classList.remove('hidden');
+      $('logout-btn').classList.remove('hidden');
+      $('ws-title').textContent = (data.workspace?.name || 'Workspace') + ' (' + (data.workspace?.id || workspaceId) + ')';
+      $('ws-meta').textContent = 'Conectado como: ' + (data.viewer?.name || 'Usuario') + ' [' + (data.viewer?.role || '?') + ' · ' + kindLabel + ']';
+
+      applyPermissionsUI(data);
+      renderAgentsTable(data);
+      renderMembersTable(data);
+      renderBrowsersTable(data);
+      renderPoliciesTable(data);
+
+      $('audit-tbody').innerHTML = (data.audit || []).map((ev) =>
+        '<tr><td>' + esc(String(ev.ts || '').slice(11, 19)) + '</td><td>' + esc(ev.actor_name) + '</td><td>' + esc(ev.actor_role) + '</td><td><code>' + esc(ev.method) + '</code></td><td>' + esc(ev.domain || '—') + '</td><td><span class="badge ' + (ev.status === 'ok' ? 'ok' : 'err') + '">' + esc(ev.status) + '</span></td><td>' + esc(ev.detail || '') + '</td></tr>'
+      ).join('') || '<tr><td colspan="7" class="muted">Sin eventos registrados todavía.</td></tr>';
     }
 
     $('status-banner-close').addEventListener('click', hideBanner);
     $('close-token-banner-btn').addEventListener('click', () => $('new-token-banner').classList.add('hidden'));
     $('logout-btn').addEventListener('click', () => doLogout(false));
     $('switch-admin-btn').addEventListener('click', () => doLogout(true));
+
+    $('ws-rename-toggle-btn').addEventListener('click', () => {
+      const form = $('ws-rename-form');
+      const willShow = form.classList.contains('hidden');
+      form.classList.toggle('hidden', !willShow);
+      if (willShow) {
+        $('ws-rename-input').value = latestData?.workspace?.name || '';
+        $('ws-rename-input').focus();
+      }
+    });
+
+    $('ws-rename-cancel-btn').addEventListener('click', () => {
+      $('ws-rename-form').classList.add('hidden');
+    });
+
+    $('ws-rename-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = $('ws-rename-input').value.trim();
+      if (!name) return;
+      const btn = $('ws-rename-save-btn');
+      btn.disabled = true;
+      btn.textContent = 'Guardando…';
+      try {
+        await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId), {
+          method: 'PATCH',
+          body: JSON.stringify({ name }),
+        });
+        $('ws-rename-form').classList.add('hidden');
+        showBanner('ok', 'Workspace renombrado a "' + name + '".', 4000);
+        await loadDashboard();
+      } catch (err) {
+        showBanner('err', 'No se pudo renombrar el workspace: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '💾 Guardar';
+      }
+    });
 
     $('create-ws-form').addEventListener('submit', async (e) => {
       e.preventDefault();

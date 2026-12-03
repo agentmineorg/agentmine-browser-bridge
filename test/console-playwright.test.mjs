@@ -101,7 +101,13 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     // Role warning must be hidden for owner
     assert.equal(await page.isVisible('#role-warning-banner'), false);
 
-    // 2. Add new agent token
+    // 1b. Rename workspace inline
+    await page.click('#ws-rename-toggle-btn');
+    await page.fill('#ws-rename-input', 'E2E Team Renamed');
+    await page.click('#ws-rename-save-btn');
+    await page.waitForFunction(() => document.querySelector('#ws-title')?.textContent.includes('E2E Team Renamed'));
+
+    // 2. Add new agent token, edit its role/domains/custom capabilities, rotate token, revoke, reactivate, and delete
     await page.fill('#agent-name', 'X Publisher Bot');
     await page.selectOption('#agent-role', 'publisher');
     await page.fill('#agent-domains', 'x.com');
@@ -109,25 +115,59 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.waitForFunction(() => document.querySelector('#agents-tbody')?.textContent.includes('X Publisher Bot'));
     assert.match(await page.textContent('#agent-form-msg'), /creado/i);
 
-    // 3. Add new member
+    const newAgentId = await page.getAttribute('[data-edit-agent]', 'data-edit-agent');
+    await page.click(`[data-edit-agent="${newAgentId}"]`);
+    await page.fill(`#edit-agent-name-${newAgentId}`, 'X Operator Pro');
+    await page.selectOption(`#edit-agent-role-${newAgentId}`, 'operator');
+    await page.fill(`#edit-agent-domains-${newAgentId}`, 'x.com, labs.google');
+    await page.check(`#edit-agent-custom-caps-${newAgentId}`);
+    await page.check(`#edit-agent-caps-box-${newAgentId} input[data-edit-agent-cap="list_tabs"]`);
+    await page.check(`#edit-agent-caps-box-${newAgentId} input[data-edit-agent-cap="act_click"]`);
+    await page.click(`[data-save-agent="${newAgentId}"]`);
+    await page.waitForFunction(() => document.querySelector('#agents-tbody')?.textContent.includes('X Operator Pro'));
+    assert.match(await page.textContent('#agents-tbody'), /operator/);
+    assert.match(await page.textContent('#agents-tbody'), /2 permisos custom/);
+
+    // 3. Add new member and edit their role
     await page.fill('#member-name', 'Co-Admin Dos');
     await page.selectOption('#member-role', 'admin');
     await page.click('#create-member-btn');
     await page.waitForFunction(() => document.querySelector('#members-tbody')?.textContent.includes('Co-Admin Dos'));
     assert.match(await page.textContent('#member-form-msg'), /agregado/i);
 
-    // 4. Pair new browser
+    const memberIds = await page.$$eval('[data-edit-member]', (els) => els.map((e) => e.getAttribute('data-edit-member')));
+    const coAdminId = memberIds[memberIds.length - 1];
+    await page.click(`[data-edit-member="${coAdminId}"]`);
+    await page.fill(`#edit-member-name-${coAdminId}`, 'Operador Dos');
+    await page.selectOption(`#edit-member-role-${coAdminId}`, 'operator');
+    await page.click(`[data-save-member="${coAdminId}"]`);
+    await page.waitForFunction(() => document.querySelector('#members-tbody')?.textContent.includes('Operador Dos'));
+
+    // 4. Pair new browser and rename it
     await page.fill('#browser-name', 'Chrome Oficina');
     await page.click('#pair-browser-btn');
     await page.waitForFunction(() => document.querySelector('#browsers-tbody')?.textContent.includes('Chrome Oficina'));
     assert.match(await page.textContent('#browser-form-msg'), /creado/i);
 
-    // 5. Add valid policy
+    const browserId = await page.getAttribute('[data-edit-browser]', 'data-edit-browser');
+    await page.click(`[data-edit-browser="${browserId}"]`);
+    await page.fill(`#edit-browser-name-${browserId}`, 'Brave Oficina');
+    await page.click(`[data-save-browser="${browserId}"]`);
+    await page.waitForFunction(() => document.querySelector('#browsers-tbody')?.textContent.includes('Brave Oficina'));
+
+    // 5. Add valid policy, change its level inline, and delete it!
     await page.fill('#policy-domain', 'x.com');
     await page.selectOption('#policy-level', 'confirm');
     await page.click('#policy-submit-btn');
     await page.waitForFunction(() => document.querySelector('#policies-tbody')?.textContent.includes('x.com'));
     assert.match(await page.textContent('#policy-form-msg'), /guardada/i);
+
+    await page.selectOption('[data-update-policy-level="x.com"]', 'autonomous');
+    await page.waitForFunction(() => document.querySelector('#policy-form-msg')?.textContent.includes('autonomous'));
+
+    await page.click('[data-delete-policy="x.com"]');
+    await page.waitForFunction(() => !document.querySelector('#policies-tbody')?.textContent.includes('x.com'));
+    assert.match(await page.textContent('#policy-form-msg'), /eliminada/i);
 
     // 6. Attempt hard-blocked policy (paypal.com) -> must show visible error on screen (never silent!)
     await page.fill('#policy-domain', 'paypal.com');
@@ -136,18 +176,30 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     assert.equal(await page.isVisible('#status-banner'), true);
     assert.match(await page.textContent('#status-banner-text'), /No se pudo guardar/i);
 
-    // 7. Revoke agent, member, and browser
-    await page.click('[data-revoke-agent]');
+    // 7. Revoke, reactivate, and permanently delete agent, member, and browser
+    await page.click(`[data-revoke-agent="${newAgentId}"]`);
     await page.waitForFunction(() => document.querySelector('#agents-tbody')?.textContent.includes('revocado'));
-    await page.click('[data-revoke-member]');
-    await page.waitForFunction(() => document.querySelector('#members-tbody')?.textContent.includes('revocado'));
-    await page.click('[data-revoke-browser]');
-    await page.waitForFunction(() => document.querySelector('#browsers-tbody')?.textContent.includes('revocado'));
+    await page.click(`[data-reactivate-agent="${newAgentId}"]`);
+    await page.waitForFunction(() => !document.querySelector('#agents-tbody')?.textContent.includes('revocado'));
+    await page.click(`[data-revoke-agent="${newAgentId}"]`);
+    await page.waitForSelector(`[data-delete-agent="${newAgentId}"]`);
+    await page.click(`[data-delete-agent="${newAgentId}"]`);
+    await page.waitForFunction(() => !document.querySelector('#agents-tbody')?.textContent.includes('X Operator Pro'));
+
+    await page.click(`[data-revoke-member="${coAdminId}"]`);
+    await page.waitForSelector(`[data-delete-member="${coAdminId}"]`);
+    await page.click(`[data-delete-member="${coAdminId}"]`);
+    await page.waitForFunction(() => !document.querySelector('#members-tbody')?.textContent.includes('Operador Dos'));
+
+    await page.click(`[data-revoke-browser="${browserId}"]`);
+    await page.waitForSelector(`[data-delete-browser="${browserId}"]`);
+    await page.click(`[data-delete-browser="${browserId}"]`);
+    await page.waitForFunction(() => !document.querySelector('#browsers-tbody')?.textContent.includes('Brave Oficina'));
 
     // 8. Reload page -> session persists via sessionStorage
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForSelector('#dash:not(.hidden)');
-    assert.match(await page.textContent('#ws-title'), /E2E Team/);
+    assert.match(await page.textContent('#ws-title'), /E2E Team Renamed/);
 
     // 9. Logout and attempt login with browser token (abb_ext_...) -> clear Spanish error
     await page.click('#logout-btn');

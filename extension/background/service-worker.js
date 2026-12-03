@@ -841,11 +841,13 @@ function buildRelayWsUrl() {
 async function applySyncedAdminPolicies(policies = {}) {
   if (!policies || typeof policies !== 'object') return;
   let changed = false;
+  const incomingHosts = new Set();
   for (const [rawDomain, cfg] of Object.entries(policies)) {
     const host = normalizeDomainKey(rawDomain);
     if (!host) continue;
     const hard = isOriginBlocked(`https://${host}`);
     if (hard.blocked) continue;
+    incomingHosts.add(host);
     state.allowlist[host] = {
       enabled: Boolean(cfg.enabled),
       level: Object.values(RISK_LEVELS).includes(cfg.level) ? cfg.level : RISK_LEVELS.CONFIRM,
@@ -853,6 +855,12 @@ async function applySyncedAdminPolicies(policies = {}) {
       updatedAt: Date.now(),
     };
     changed = true;
+  }
+  for (const [host, existing] of Object.entries(state.allowlist)) {
+    if (existing?.syncedFromAdmin && !incomingHosts.has(host)) {
+      delete state.allowlist[host];
+      changed = true;
+    }
   }
   if (changed) {
     await saveState();

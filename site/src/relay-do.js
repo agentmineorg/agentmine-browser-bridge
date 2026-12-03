@@ -21,7 +21,7 @@ import {
 
 const RELAY_CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
+  'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Bridge-Token,X-Workspace-Id,Mcp-Session-Id',
 };
 
@@ -790,6 +790,24 @@ export class WorkspaceRelayDO {
         });
       }
 
+      // Rename / update workspace metadata
+      if (/^\/api\/v1\/workspaces\/[^/]+$/.test(pathname) && request.method === 'PATCH') {
+        this._requireAdmin(auth);
+        const body = await request.json().catch(() => ({}));
+        const name = String(body.name || '').trim().slice(0, 80);
+        if (!name) throw makeError('El nombre del workspace no puede estar vacío.', 'INVALID_INPUT', 400);
+        const now = new Date().toISOString();
+        this.ctx.storage.sql.exec('UPDATE workspace_meta SET name = ?, updated_at = ?', name, now);
+        this._recordAudit({
+          actor: auth.principal,
+          source: 'control_plane',
+          method: 'workspace_updated',
+          status: 'ok',
+          detail: `name="${name}"`,
+        });
+        return jsonRes({ ok: true, workspace: this._getMeta() });
+      }
+
       // Add member / co-admin
       if (/^\/api\/v1\/workspaces\/[^/]+\/members$/.test(pathname) && request.method === 'POST') {
         this._requireAdmin(auth);
@@ -824,16 +842,81 @@ export class WorkspaceRelayDO {
         return jsonRes({ ok: true, member: { id, name, email, role, token, createdAt: now } }, 201);
       }
 
-      // Revoke member
-      const delMember = /^\/api\/v1\/workspaces\/[^/]+\/members\/([^/]+)$/.exec(pathname);
-      if (delMember && request.method === 'DELETE') {
+      // Update / rotate / reactivate / revoke / delete member
+      const memberMatch = /^\/api\/v1\/workspaces\/[^/]+\/members\/([^/]+)$/.exec(pathname);
+      if (memberMatch && request.method === 'PATCH') {
         this._requireAdmin(auth);
-        const memberId = delMember[1];
+        const memberId = memberMatch[1];
+        const existing = this._sqlOne('SELECT * FROM members WHERE id = ?', memberId);
+        if (!existing) throw makeError('Miembro no encontrado.', 'NOT_FOUND', 404);
+        const body = await request.json().catch(() => ({}));
+        const nextName = body.name !== undefined ? String(body.name).trim().slice(0, 80) : existing.name;
+        if (!nextName) throw makeError('El nombre del miembro no puede estar vacío.', 'INVALID_INPUT', 400);
+        const nextRole = body.role !== undefined ? String(body.role).toLowerCase() : existing.role;
+        if (!Object.values(MEMBER_ROLES).includes(nextRole)) {
+          throw makeError(`Rol de miembro inválido: ${nextRole}`, 'INVALID_ROLE', 400);
+        }
+        if (existing.role === MEMBER_ROLES.OWNER && nextRole !== MEMBER_ROLES.OWNER && !existing.revoked_at) {
+          const otherOwners = this._sqlAll(
+            'SELECT id FROM members WHERE role = ? AND revoked_at IS NULL AND id != ?',
+            MEMBER_ROLES.OWNER,
+            memberId
+          );
+          if (otherOwners.length === 0) {
+            throw makeError('Debe quedar al menos un Owner activo en el workspace.', 'LAST_OWNER', 400);
+          }
+        }
+        const nextRevokedAt = body.reactivate === true || body.rotateToken === true ? null : existing.revoked_at;
+        let newToken = null;
+        let nextHash = existing.token_hash;
+        let nextPrefix = existing.token_prefix;
+        if (body.rotateToken === true) {
+          newToken = generateScopedToken(TOKEN_KINDS.USER, auth.workspaceId);
+          nextHash = await sha256Hex(newToken);
+          nextPrefix = parseScopedToken(newToken).prefix;
+        }
+        this.ctx.storage.sql.exec(
+          'UPDATE members SET name = ?, role = ?, token_hash = ?, token_prefix = ?, revoked_at = ? WHERE id = ?',
+          nextName,
+          nextRole,
+          nextHash,
+          nextPrefix,
+          nextRevokedAt,
+          memberId
+        );
+        const detail = `${nextName} (${nextRole})${body.rotateToken ? ' [token rotado]' : body.reactivate ? ' [reactivado]' : ''}`;
+        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'member_updated', status: 'ok', detail });
+        const out = { id: memberId, name: nextName, role: nextRole, tokenPrefix: nextPrefix, revokedAt: nextRevokedAt };
+        if (newToken) out.token = newToken;
+        return jsonRes({ ok: true, member: out });
+      }
+
+      if (memberMatch && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const memberId = memberMatch[1];
         if (memberId === auth.principal.agentId) {
-          throw makeError('No puedes revocar tu propio token activo.', 'CANNOT_SELF_REVOKE', 400);
+          throw makeError('No puedes revocar ni eliminar tu propio token activo.', 'CANNOT_SELF_REVOKE', 400);
+        }
+        const existing = this._sqlOne('SELECT * FROM members WHERE id = ?', memberId);
+        if (!existing) throw makeError('Miembro no encontrado.', 'NOT_FOUND', 404);
+        if (existing.role === MEMBER_ROLES.OWNER && !existing.revoked_at) {
+          const otherOwners = this._sqlAll(
+            'SELECT id FROM members WHERE role = ? AND revoked_at IS NULL AND id != ?',
+            MEMBER_ROLES.OWNER,
+            memberId
+          );
+          if (otherOwners.length === 0) {
+            throw makeError('Debe quedar al menos un Owner activo en el workspace.', 'LAST_OWNER', 400);
+          }
+        }
+        const permanent = url.searchParams.get('permanent') === '1' || url.searchParams.get('permanent') === 'true';
+        if (permanent) {
+          this.ctx.storage.sql.exec('DELETE FROM members WHERE id = ?', memberId);
+          this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'member_deleted', status: 'ok', detail: existing.name });
+          return jsonRes({ ok: true, deletedId: memberId });
         }
         this.ctx.storage.sql.exec('UPDATE members SET revoked_at = ? WHERE id = ?', new Date().toISOString(), memberId);
-        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'member_revoked', status: 'ok', detail: memberId });
+        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'member_revoked', status: 'ok', detail: existing.name });
         return jsonRes({ ok: true, revokedId: memberId });
       }
 
@@ -890,13 +973,93 @@ export class WorkspaceRelayDO {
         );
       }
 
-      // Revoke agent
-      const delAgent = /^\/api\/v1\/workspaces\/[^/]+\/agents\/([^/]+)$/.exec(pathname);
-      if (delAgent && request.method === 'DELETE') {
+      // Update / rotate / reactivate / revoke / delete agent
+      const agentMatch = /^\/api\/v1\/workspaces\/[^/]+\/agents\/([^/]+)$/.exec(pathname);
+      if (agentMatch && request.method === 'PATCH') {
         this._requireAdmin(auth);
-        const agentId = delAgent[1];
+        const agentId = agentMatch[1];
+        const existing = this._sqlOne('SELECT * FROM agents WHERE id = ?', agentId);
+        if (!existing) throw makeError('Agente no encontrado.', 'NOT_FOUND', 404);
+        const body = await request.json().catch(() => ({}));
+        const nextName = body.name !== undefined ? String(body.name).trim().slice(0, 80) : existing.name;
+        if (!nextName) throw makeError('El nombre del agente no puede estar vacío.', 'INVALID_INPUT', 400);
+        const nextRole = body.role !== undefined ? String(body.role).toLowerCase() : existing.role;
+        if (!Object.values(AGENT_ROLES).includes(nextRole)) {
+          throw makeError(`Rol de agente inválido: ${nextRole}`, 'INVALID_ROLE', 400);
+        }
+        let nextCapsJson = existing.capabilities_json;
+        if (body.capabilities !== undefined) {
+          const caps = Array.isArray(body.capabilities)
+            ? body.capabilities.filter((c) => Object.values(CAPABILITIES).includes(c))
+            : null;
+          nextCapsJson = caps && caps.length > 0 ? JSON.stringify(caps) : null;
+        }
+        let nextDomainsJson = existing.allowed_domains_json;
+        if (body.allowedDomains !== undefined) {
+          const doms = Array.isArray(body.allowedDomains)
+            ? body.allowedDomains.map((d) => String(d).trim().toLowerCase()).filter((d) => d && d !== '*')
+            : null;
+          nextDomainsJson = doms && doms.length > 0 ? JSON.stringify(doms) : null;
+        }
+        const nextRevokedAt = body.reactivate === true || body.rotateToken === true ? null : existing.revoked_at;
+        let newToken = null;
+        let nextHash = existing.token_hash;
+        let nextPrefix = existing.token_prefix;
+        if (body.rotateToken === true) {
+          newToken = generateScopedToken(TOKEN_KINDS.AGENT, auth.workspaceId);
+          nextHash = await sha256Hex(newToken);
+          nextPrefix = parseScopedToken(newToken).prefix;
+        }
+        this.ctx.storage.sql.exec(
+          `UPDATE agents
+           SET name = ?, role = ?, capabilities_json = ?, allowed_domains_json = ?, token_hash = ?, token_prefix = ?, revoked_at = ?
+           WHERE id = ?`,
+          nextName,
+          nextRole,
+          nextCapsJson,
+          nextDomainsJson,
+          nextHash,
+          nextPrefix,
+          nextRevokedAt,
+          agentId
+        );
+        const domsOut = nextDomainsJson ? JSON.parse(nextDomainsJson) : null;
+        const capsOut = nextCapsJson ? JSON.parse(nextCapsJson) : null;
+        const detail = `${nextName} (${nextRole}, ${domsOut ? domsOut.join(',') : '*'})${body.rotateToken ? ' [token rotado]' : body.reactivate ? ' [reactivado]' : ''}`;
+        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'agent_updated', status: 'ok', detail });
+        const agentOut = {
+          id: agentId,
+          name: nextName,
+          role: nextRole,
+          capabilities: capsOut,
+          allowedDomains: domsOut,
+          tokenPrefix: nextPrefix,
+          revokedAt: nextRevokedAt,
+        };
+        const resPayload = { ok: true, agent: agentOut };
+        if (newToken) {
+          agentOut.token = newToken;
+          resPayload.mcpConfig = {
+            url: `${url.protocol}//${url.host}/mcp`,
+            headers: { Authorization: `Bearer ${newToken}` },
+          };
+        }
+        return jsonRes(resPayload);
+      }
+
+      if (agentMatch && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const agentId = agentMatch[1];
+        const existing = this._sqlOne('SELECT * FROM agents WHERE id = ?', agentId);
+        if (!existing) throw makeError('Agente no encontrado.', 'NOT_FOUND', 404);
+        const permanent = url.searchParams.get('permanent') === '1' || url.searchParams.get('permanent') === 'true';
+        if (permanent) {
+          this.ctx.storage.sql.exec('DELETE FROM agents WHERE id = ?', agentId);
+          this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'agent_deleted', status: 'ok', detail: existing.name });
+          return jsonRes({ ok: true, deletedId: agentId });
+        }
         this.ctx.storage.sql.exec('UPDATE agents SET revoked_at = ? WHERE id = ?', new Date().toISOString(), agentId);
-        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'agent_revoked', status: 'ok', detail: agentId });
+        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'agent_revoked', status: 'ok', detail: existing.name });
         return jsonRes({ ok: true, revokedId: agentId });
       }
 
@@ -947,12 +1110,58 @@ export class WorkspaceRelayDO {
         );
       }
 
-      // Revoke browser pairing token
-      const delBrowser = /^\/api\/v1\/workspaces\/[^/]+\/browsers\/([^/]+)$/.exec(pathname);
-      if (delBrowser && request.method === 'DELETE') {
+      // Update / rotate / reactivate / revoke / delete browser
+      const browserMatch = /^\/api\/v1\/workspaces\/[^/]+\/browsers\/([^/]+)$/.exec(pathname);
+      if (browserMatch && request.method === 'PATCH') {
         this._requireAdmin(auth);
-        const browserId = delBrowser[1];
-        this.ctx.storage.sql.exec('UPDATE browsers SET revoked_at = ? WHERE id = ?', new Date().toISOString(), browserId);
+        const browserId = browserMatch[1];
+        const existing = this._sqlOne('SELECT * FROM browsers WHERE id = ?', browserId);
+        if (!existing) throw makeError('Navegador no encontrado.', 'NOT_FOUND', 404);
+        const body = await request.json().catch(() => ({}));
+        const nextName = body.name !== undefined ? String(body.name).trim().slice(0, 80) : existing.name;
+        if (!nextName) throw makeError('El nombre del navegador no puede estar vacío.', 'INVALID_INPUT', 400);
+        const nextRevokedAt = body.reactivate === true || body.rotateToken === true ? null : existing.revoked_at;
+        let newToken = null;
+        let nextHash = existing.token_hash;
+        let nextPrefix = existing.token_prefix;
+        if (body.rotateToken === true) {
+          newToken = generateScopedToken(TOKEN_KINDS.EXTENSION, auth.workspaceId);
+          nextHash = await sha256Hex(newToken);
+          nextPrefix = parseScopedToken(newToken).prefix;
+          if (typeof this.ctx?.getWebSockets === 'function') {
+            for (const ws of this.ctx.getWebSockets(`browser:${browserId}`)) {
+              try {
+                ws.close(1008, 'browser_token_rotated');
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+        this.ctx.storage.sql.exec(
+          'UPDATE browsers SET name = ?, token_hash = ?, token_prefix = ?, revoked_at = ? WHERE id = ?',
+          nextName,
+          nextHash,
+          nextPrefix,
+          nextRevokedAt,
+          browserId
+        );
+        const detail = `${nextName}${body.rotateToken ? ' [token rotado]' : body.reactivate ? ' [reactivado]' : ''}`;
+        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'browser_updated', browserId, status: 'ok', detail });
+        const browserOut = { id: browserId, name: nextName, tokenPrefix: nextPrefix, revokedAt: nextRevokedAt };
+        if (newToken) {
+          const wsProto = url.protocol === 'https:' ? 'wss:' : 'ws:';
+          browserOut.token = newToken;
+          browserOut.wsUrl = `${wsProto}//${url.host}/ws/extension?token=${encodeURIComponent(newToken)}`;
+        }
+        return jsonRes({ ok: true, browser: browserOut });
+      }
+
+      if (browserMatch && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const browserId = browserMatch[1];
+        const existing = this._sqlOne('SELECT * FROM browsers WHERE id = ?', browserId);
+        if (!existing) throw makeError('Navegador no encontrado.', 'NOT_FOUND', 404);
         if (typeof this.ctx?.getWebSockets === 'function') {
           for (const ws of this.ctx.getWebSockets(`browser:${browserId}`)) {
             try {
@@ -962,7 +1171,14 @@ export class WorkspaceRelayDO {
             }
           }
         }
-        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'browser_revoked', browserId, status: 'ok', detail: browserId });
+        const permanent = url.searchParams.get('permanent') === '1' || url.searchParams.get('permanent') === 'true';
+        if (permanent) {
+          this.ctx.storage.sql.exec('DELETE FROM browsers WHERE id = ?', browserId);
+          this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'browser_deleted', browserId, status: 'ok', detail: existing.name });
+          return jsonRes({ ok: true, deletedId: browserId });
+        }
+        this.ctx.storage.sql.exec('UPDATE browsers SET revoked_at = ? WHERE id = ?', new Date().toISOString(), browserId);
+        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'browser_revoked', browserId, status: 'ok', detail: existing.name });
         return jsonRes({ ok: true, revokedId: browserId });
       }
 
@@ -1007,6 +1223,26 @@ export class WorkspaceRelayDO {
         });
         this._broadcastPoliciesToBrowsers();
         return jsonRes({ ok: true, policies: this._getPoliciesMap() });
+      }
+
+      // Delete a single workspace domain policy (broadcasted live to connected extensions)
+      const delPolicy = /^\/api\/v1\/workspaces\/[^/]+\/policies\/([^/]+)$/.exec(pathname);
+      if (delPolicy && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const rawDomain = decodeURIComponent(delPolicy[1]);
+        const host = normalizeDomainKey(rawDomain);
+        if (!host) throw makeError(`Dominio inválido: ${rawDomain}`, 'INVALID_DOMAIN', 400);
+        this.ctx.storage.sql.exec('DELETE FROM policies WHERE domain = ?', host);
+        this._recordAudit({
+          actor: auth.principal,
+          source: 'control_plane',
+          method: 'policies_updated',
+          domain: host,
+          status: 'ok',
+          detail: `${host}:removed`,
+        });
+        this._broadcastPoliciesToBrowsers();
+        return jsonRes({ ok: true, removedDomain: host, policies: this._getPoliciesMap() });
       }
 
       // Audit log query
