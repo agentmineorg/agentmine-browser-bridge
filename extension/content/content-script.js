@@ -162,17 +162,135 @@
     return { detected: false, type: null, message: null };
   }
 
+  function listPageMediaCandidates() {
+    const out = [];
+    const seen = new Set();
+    const videos = [...document.querySelectorAll('video')];
+    for (const v of videos) {
+      if (v.id === OVERLAY_HOST_ID || v.closest(`#${OVERLAY_HOST_ID}`)) continue;
+      // Note: Google Flow mounts finished <video> elements with opacity: 0 behind the poster thumbnail
+      // until hovered/played, so we check for a real media src rather than rejecting opacity: 0!
+      const url = String(v.currentSrc || v.src || v.querySelector('source')?.src || '').trim();
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      const durationSec =
+        Number.isFinite(v.duration) && v.duration > 0 ? Math.round(v.duration * 10) / 10 : null;
+      out.push({
+        url,
+        kind: 'video',
+        ready: v.readyState >= 1 || Boolean(url),
+        durationSec,
+      });
+    }
+    const links = [...document.querySelectorAll('a[download][href], a[href*=".mp4"], a[href^="blob:"]')];
+    for (const a of links) {
+      if (a.closest(`#${OVERLAY_HOST_ID}`)) continue;
+      const url = String(a.href || '').trim();
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      out.push({ url, kind: 'link', ready: true, durationSec: null });
+    }
+    return out;
+  }
+
   function detectMediaInfo() {
-    const videos = [...document.querySelectorAll('video')].filter(isElementVisible);
-    const readyVideo = videos.find((v) => v.readyState >= 2 || Boolean(v.currentSrc || v.src));
+    const candidates = listPageMediaCandidates();
+    const first = candidates[0] || null;
     return {
-      videoCount: videos.length,
-      ready: Boolean(readyVideo),
-      durationSec:
-        readyVideo && Number.isFinite(readyVideo.duration) && readyVideo.duration > 0
-          ? Math.round(readyVideo.duration * 10) / 10
-          : null,
+      videoCount: candidates.length,
+      ready: Boolean(first),
+      durationSec: first?.durationSec ?? null,
+      mediaUrls: candidates.map((c) => c.url).slice(0, 30),
     };
+  }
+
+  /**
+   * Event-driven DOM media watcher (zero network polling!):
+   * Uses MutationObserver + capture-phase <video> loadeddata/canplay/loadedmetadata listeners
+   * to resolve the exact millisecond Google Flow injects or finishes a new video.
+   */
+  function waitForNewMedia({ excludeUrls = [], timeoutMs = 180_000 } = {}) {
+    const excluded = new Set((excludeUrls || []).map((u) => String(u || '').trim()).filter(Boolean));
+    const maxWait = Math.min(280_000, Math.max(2000, Number(timeoutMs) || 180_000));
+
+    const findNewCandidate = () => {
+      const candidates = listPageMediaCandidates();
+      return candidates.find((c) => c.url && !excluded.has(c.url)) || null;
+    };
+
+    const immediate = findNewCandidate();
+    if (immediate) {
+      return Promise.resolve({
+        ok: true,
+        eventDriven: true,
+        mediaUrl: immediate.url,
+        durationSec: immediate.durationSec,
+        videoCount: listPageMediaCandidates().length,
+      });
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let observer = null;
+      let timer = null;
+
+      const cleanup = () => {
+        if (observer) {
+          observer.disconnect();
+          observer = null;
+        }
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        document.removeEventListener('loadedmetadata', onMediaEvent, true);
+        document.removeEventListener('loadeddata', onMediaEvent, true);
+        document.removeEventListener('canplay', onMediaEvent, true);
+      };
+
+      const finish = (payload) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(payload);
+      };
+
+      const checkNow = () => {
+        const challenge = detectHumanChallenge();
+        if (challenge?.detected) {
+          finish({ ok: false, status: 'needs_human_step', humanChallenge: challenge });
+          return;
+        }
+        const hit = findNewCandidate();
+        if (hit) {
+          finish({
+            ok: true,
+            eventDriven: true,
+            mediaUrl: hit.url,
+            durationSec: hit.durationSec,
+            videoCount: listPageMediaCandidates().length,
+          });
+        }
+      };
+
+      const onMediaEvent = () => checkNow();
+
+      document.addEventListener('loadedmetadata', onMediaEvent, true);
+      document.addEventListener('loadeddata', onMediaEvent, true);
+      document.addEventListener('canplay', onMediaEvent, true);
+
+      observer = new MutationObserver(() => checkNow());
+      observer.observe(document.documentElement || document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['src', 'href'],
+      });
+
+      timer = setTimeout(() => {
+        finish({ ok: false, status: 'timeout', error: `No apareció ningún video nuevo en ${Math.round(maxWait / 1000)}s.` });
+      }, maxWait);
+    });
   }
 
   function buildA11ySnapshot(maxNodes = 180) {
@@ -568,11 +686,12 @@
     return btoa(binary);
   }
 
-  async function captureTabMedia({ mediaSelector = '', maxBytes = 64 * 1024 * 1024 } = {}) {
-    let mediaUrl = '';
+  async function captureTabMedia({ mediaSelector = '', targetMediaUrl = '', excludeUrls = [], maxBytes = 64 * 1024 * 1024 } = {}) {
+    let mediaUrl = String(targetMediaUrl || '').trim();
     let durationSec = null;
+    const excluded = new Set((excludeUrls || []).map((u) => String(u || '').trim()).filter(Boolean));
 
-    if (mediaSelector) {
+    if (!mediaUrl && mediaSelector) {
       const el = document.querySelector(mediaSelector);
       if (el) {
         mediaUrl = el.currentSrc || el.src || el.href || el.querySelector?.('source')?.src || '';
@@ -583,20 +702,11 @@
     }
 
     if (!mediaUrl) {
-      const videos = [...document.querySelectorAll('video')].filter(isElementVisible).reverse();
-      const readyVideo = videos.find((v) => Boolean(v.currentSrc || v.src || v.querySelector('source')?.src));
-      if (readyVideo) {
-        mediaUrl = readyVideo.currentSrc || readyVideo.src || readyVideo.querySelector('source')?.src || '';
-        if (Number.isFinite(readyVideo.duration) && readyVideo.duration > 0) {
-          durationSec = Math.round(readyVideo.duration * 10) / 10;
-        }
-      }
-    }
-
-    if (!mediaUrl) {
-      const links = [...document.querySelectorAll('a[download][href], a[href*=".mp4"], a[href^="blob:"]')].filter(isElementVisible).reverse();
-      if (links[0]?.href) {
-        mediaUrl = links[0].href;
+      const candidates = listPageMediaCandidates();
+      const fresh = candidates.find((c) => c.url && !excluded.has(c.url)) || candidates[0] || null;
+      if (fresh) {
+        mediaUrl = fresh.url;
+        durationSec = fresh.durationSec;
       }
     }
 
@@ -911,9 +1021,19 @@
           });
           return;
         }
+        case 'abb_wait_for_media': {
+          const waited = await waitForNewMedia({
+            excludeUrls: Array.isArray(msg.excludeUrls) ? msg.excludeUrls : [],
+            timeoutMs: Number(msg.timeoutMs || 180_000),
+          });
+          sendResponse(waited);
+          return;
+        }
         case 'abb_capture_tab_media': {
           const cap = await captureTabMedia({
             mediaSelector: msg.mediaSelector || '',
+            targetMediaUrl: msg.targetMediaUrl || '',
+            excludeUrls: Array.isArray(msg.excludeUrls) ? msg.excludeUrls : [],
             maxBytes: Number(msg.maxBytes || 64 * 1024 * 1024),
           });
           sendResponse(cap);

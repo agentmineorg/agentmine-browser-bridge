@@ -127,6 +127,7 @@ export function requiredCapabilityForRpc(method, params = {}, targetLabel = '') 
       return CAPABILITIES.LIST_TABS;
     case 'browser_ensure_tab':
     case 'browser_snapshot_a11y':
+    case 'browser_wait_for_media':
       return CAPABILITIES.READ_SNAPSHOT;
     case 'browser_analyze_post_nuance':
       return CAPABILITIES.ANALYZE_NUANCE;

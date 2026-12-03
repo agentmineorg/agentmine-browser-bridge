@@ -181,8 +181,24 @@ export const REMOTE_MCP_TOOLS = [
         url: { type: 'string', description: 'Target URL to reuse or open (must be allowlisted).' },
         origin: { type: 'string', description: 'Optional origin fallback.' },
         tabId: { type: 'integer', description: 'Optional preferred tabId to reuse.' },
+        activate: { type: 'boolean', description: 'Whether to bring reused tab to foreground (default true).' },
       },
       required: ['url'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'browser_wait_for_media',
+    description: 'Event-driven DOM MutationObserver watcher that resolves the exact millisecond a new rendered <video> appears in an allowlisted tab (zero network polling).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        browserId: { type: 'string', description: 'Optional target browserId.' },
+        tabId: { type: 'integer', description: 'Target allowlisted tabId.' },
+        excludeUrls: { type: 'array', items: { type: 'string' }, description: 'Already-existing video URLs to ignore.' },
+        timeoutMs: { type: 'integer', minimum: 2000, maximum: 280000 },
+      },
+      required: ['tabId'],
       additionalProperties: false,
     },
   },
@@ -197,6 +213,8 @@ export const REMOTE_MCP_TOOLS = [
         uploadUrl: { type: 'string', description: 'Destination HTTP/HTTPS upload endpoint URL.' },
         uploadToken: { type: 'string', description: 'Optional single-use Bearer upload token.' },
         mediaSelector: { type: 'string', description: 'Optional CSS selector for the target <video> element.' },
+        targetMediaUrl: { type: 'string', description: 'Exact media URL emitted by browser_wait_for_media.' },
+        excludeUrls: { type: 'array', items: { type: 'string' }, description: 'Older media URLs to skip.' },
         filename: { type: 'string', description: 'Optional filename hint (e.g. short.mp4).' },
         maxBytes: { type: 'integer', minimum: 1048576, maximum: 125829120 },
       },
@@ -283,6 +301,7 @@ export async function handleMcpJsonRpc(payload, { principal, workspaceId, dispat
       if (tool.name === 'browser_list_tabs') return caps.has(CAPABILITIES.LIST_TABS);
       if (tool.name === 'browser_ensure_tab') return caps.has(CAPABILITIES.READ_SNAPSHOT);
       if (tool.name === 'browser_snapshot_a11y') return caps.has(CAPABILITIES.READ_SNAPSHOT);
+      if (tool.name === 'browser_wait_for_media') return caps.has(CAPABILITIES.READ_SNAPSHOT);
       if (tool.name === 'browser_upload_tab_media') return caps.has(CAPABILITIES.DOWNLOAD);
       if (tool.name === 'browser_analyze_post_nuance') return caps.has(CAPABILITIES.ANALYZE_NUANCE);
       if (tool.name === 'browser_request_human_step') return caps.has(CAPABILITIES.REQUEST_HUMAN_STEP);

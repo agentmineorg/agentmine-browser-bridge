@@ -434,9 +434,11 @@ export class WorkspaceRelayDO {
         timeoutMs:
           toolName === 'browser_request_human_step'
             ? Math.min(Number(args?.timeoutSec || 300) * 1000, 300_000)
-            : toolName === 'browser_upload_tab_media'
-              ? 180_000
-              : 60_000,
+            : toolName === 'browser_wait_for_media'
+              ? Math.min(Number(args?.timeoutMs || 240_000) + 15_000, 300_000)
+              : toolName === 'browser_upload_tab_media'
+                ? 180_000
+                : 60_000,
       });
       this._recordAudit({
         actor: principal,

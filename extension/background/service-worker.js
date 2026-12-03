@@ -447,7 +447,7 @@ async function handleRpc(method, params = {}) {
         try {
           const existing = await chrome.tabs.get(params.tabId);
           if (existing && evaluateDomainPolicy(existing.url || '', state.allowlist).hostname === policy.hostname) {
-            if (params.activate !== false) {
+            if (params.activate === true) {
               await chrome.tabs.update(existing.id, { active: true }).catch(() => {});
             }
             return { tabId: existing.id, url: existing.url, reused: true };
@@ -462,13 +462,13 @@ async function handleRpc(method, params = {}) {
         (t) => t.url && evaluateDomainPolicy(t.url, state.allowlist).hostname === policy.hostname
       );
       if (match) {
-        if (params.activate !== false) {
+        if (params.activate === true) {
           await chrome.tabs.update(match.id, { active: true }).catch(() => {});
         }
         return { tabId: match.id, url: match.url, reused: true };
       }
 
-      const created = await chrome.tabs.create({ url: targetUrl, active: true });
+      const created = await chrome.tabs.create({ url: targetUrl, active: params.activate === true });
       await new Promise((resolve) => {
         let done = false;
         const finish = () => {
@@ -672,6 +672,36 @@ async function handleRpc(method, params = {}) {
       });
     }
 
+    case 'browser_wait_for_media': {
+      requireNotPaused(params.tabId);
+      const { tab, policy } = await getAllowlistedTab(params.tabId);
+      const domAuth = authorizePrincipalAction({ principal, method, params, hostname: policy.hostname });
+      if (!domAuth.allowed) {
+        const err = new Error(domAuth.reason);
+        err.code = domAuth.code;
+        throw err;
+      }
+      setTabActive(tab.id, 'Esperando evento de video listo', principal);
+      const waited = await sendToTabContent(tab.id, {
+        type: 'abb_wait_for_media',
+        excludeUrls: Array.isArray(params.excludeUrls) ? params.excludeUrls : [],
+        timeoutMs: Math.min(280_000, Math.max(5000, Number(params.timeoutMs || 180_000))),
+      });
+      recordLocalAudit({
+        principal,
+        method,
+        tabId: tab.id,
+        domain: policy.hostname,
+        status: waited?.ok ? 'ok' : waited?.status || 'timeout',
+        detail: waited?.mediaUrl ? 'event-driven media ready' : waited?.error || 'no media',
+      });
+      return {
+        ...waited,
+        tabId: tab.id,
+        hostname: policy.hostname,
+      };
+    }
+
     case 'browser_upload_tab_media': {
       requireNotPaused(params.tabId);
       const { tab, policy } = await getAllowlistedTab(params.tabId);
@@ -701,6 +731,8 @@ async function handleRpc(method, params = {}) {
       const cap = await sendToTabContent(tab.id, {
         type: 'abb_capture_tab_media',
         mediaSelector: params.mediaSelector || '',
+        targetMediaUrl: params.targetMediaUrl || '',
+        excludeUrls: Array.isArray(params.excludeUrls) ? params.excludeUrls : [],
         maxBytes,
       });
       if (!cap?.ok) {
