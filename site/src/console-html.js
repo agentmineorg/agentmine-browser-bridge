@@ -150,6 +150,31 @@ export function renderConsoleHtml(baseUrl) {
       </div>
 
       <section class="card">
+        <h2>🧰 Qué puede hacer cada Rol (Herramientas MCP)</h2>
+        <p class="muted" style="margin-bottom:8px;">
+          Cada herramienta MCP se filtra automáticamente según el rol asignado al agente y la política del dominio en la extensión.
+        </p>
+        <table>
+          <thead>
+            <tr><th>Herramienta MCP</th><th>Qué hace</th><th>analyst</th><th>drafter</th><th>operator</th><th>publisher</th><th>admin</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>browser_list_browsers</code></td><td>Lista los navegadores conectados</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+            <tr><td><code>browser_list_tabs</code></td><td>Lista pestañas solo de dominios permitidos</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+            <tr><td><code>browser_snapshot_a11y</code></td><td>Lee texto y controles ARIA (redacta contraseñas)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+            <tr><td><code>browser_analyze_post_nuance</code></td><td>Analiza un post con matiz (solo lectura, nunca publica)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+            <tr><td><code>browser_act (scroll / wait)</code></td><td>Hacer scroll y esperar contenido</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+            <tr><td><code>browser_act (fill / select)</code></td><td>Escribir borradores y elegir opciones sin enviar</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+            <tr><td><code>browser_act (click normal)</code></td><td>Hacer clic en enlaces, filtros o botones seguros</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td></tr>
+            <tr><td><code>browser_act (publicar/postear)</code></td><td>Publicar, responder o crear API keys (siempre pide 1-clic)</td><td>❌</td><td>❌</td><td>❌</td><td>✅ 1-clic</td><td>✅ 1-clic</td></tr>
+            <tr><td><code>browser_request_human_step</code></td><td>Pausar y avisar al humano ante login, 2FA o CAPTCHA</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+            <tr><td><code>browser_capture_secret_to_vault</code></td><td>Guardar API key en Secret Vault local (1-clic zero-exposure)</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>✅ 1-clic</td></tr>
+            <tr><td><code>Pagos / Banca / Borrar cuenta</code></td><td>Stripe, PayPal, bancos y borrado de cuenta</td><td>🚫</td><td>🚫</td><td>🚫</td><td>🚫</td><td>🚫</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="card">
         <h2>📜 Audit Log (Multi-Agente &amp; Multi-Admin)</h2>
         <table>
           <thead><tr><th>Hora</th><th>Actor</th><th>Rol</th><th>Acción</th><th>Dominio</th><th>Estado</th><th>Detalle</th></tr></thead>

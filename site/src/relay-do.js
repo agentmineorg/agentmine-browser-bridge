@@ -180,14 +180,17 @@ export class WorkspaceRelayDO {
   _listConnectedBrowserSockets() {
     if (typeof this.ctx?.getWebSockets !== 'function') return [];
     const sockets = this.ctx.getWebSockets('browser');
-    const result = [];
+    const byBrowser = new Map();
     for (const ws of sockets) {
       const att = typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : ws.__abbAttachment;
       if (att && att.browserId) {
-        result.push({ ws, ...att });
+        const prev = byBrowser.get(att.browserId);
+        if (!prev || String(att.connectedAt || '') >= String(prev.connectedAt || '')) {
+          byBrowser.set(att.browserId, { ws, ...att });
+        }
       }
     }
-    return result;
+    return [...byBrowser.values()];
   }
 
   _broadcastPoliciesToBrowsers() {
@@ -579,6 +582,17 @@ export class WorkspaceRelayDO {
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
+
+    // Close any stale/previous WebSocket for this same browserId so RPCs never hit a zombie socket
+    if (typeof this.ctx?.getWebSockets === 'function') {
+      for (const oldWs of this.ctx.getWebSockets(`browser:${auth.browser.id}`)) {
+        try {
+          oldWs.close(1000, 'replaced_by_new_connection');
+        } catch {
+          // ignore
+        }
+      }
+    }
 
     const url = new URL(request.url);
     const browserLabel = (url.searchParams.get('browserName') || auth.browser.name || 'Browser').slice(0, 80);
