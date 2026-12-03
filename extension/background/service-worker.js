@@ -48,6 +48,7 @@ let state = {
     ownerToken: '',
     defaultAgentToken: '',
   },
+  connectedApps: [], // [{ id, appName, origin, domains, role, workspaceId, connectedAt }]
   auditLog: [], // Ring buffer of recent actions (max 100)
 };
 
@@ -71,6 +72,9 @@ async function loadState() {
           relayOrigin: saved.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN,
         };
       }
+      if (Array.isArray(saved.connectedApps)) {
+        state.connectedApps = saved.connectedApps.slice(0, 50);
+      }
       if (Array.isArray(saved.auditLog)) {
         state.auditLog = saved.auditLog.slice(0, 100);
       }
@@ -87,6 +91,7 @@ async function saveState() {
         allowlist: state.allowlist,
         globalPaused: state.globalPaused,
         cloudRelay: state.cloudRelay,
+        connectedApps: (state.connectedApps || []).slice(0, 50),
         auditLog: state.auditLog.slice(0, 100),
       },
     });
@@ -1270,6 +1275,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               ownerToken: state.cloudRelay.ownerToken || '',
               defaultAgentToken: state.cloudRelay.defaultAgentToken || '',
             },
+            connectedApps: (state.connectedApps || []).slice(0, 50),
             auditLog: state.auditLog.slice(0, 30),
             hostName: NATIVE_HOST_NAME,
             pendingApprovals: [...pendingApprovals.values()].map((e) => e.item),
@@ -1487,6 +1493,241 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         state.cloudRelay.enabled = false;
         await saveState();
         disconnectCloudRelay();
+        sendResponse({ ok: true });
+        return;
+      }
+
+      case 'abb_grant_app_access': {
+        const relayOrigin = String(msg.relayOrigin || state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+        if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(relayOrigin)) {
+          sendResponse({ ok: false, error: 'relayOrigin inválido (debe ser https://).' });
+          return;
+        }
+        const rawDomains = Array.isArray(msg.allowDomains) ? msg.allowDomains : [];
+        const allowedDomains = [];
+        for (const rawDom of rawDomains) {
+          const host = normalizeDomainKey(rawDom);
+          if (!host) continue;
+          const hard = isOriginBlocked(`https://${host}`);
+          if (hard.blocked) {
+            sendResponse({ ok: false, error: `Dominio bloqueado permanentemente: ${host}` });
+            return;
+          }
+          allowedDomains.push(host);
+        }
+        if (allowedDomains.length === 0) {
+          sendResponse({ ok: false, error: 'La app debe solicitar al menos un dominio válido.' });
+          return;
+        }
+
+        const appName = String(msg.appName || msg.requesterOrigin || 'App externa').slice(0, 60);
+        const requesterOrigin = String(msg.requesterOrigin || '').trim();
+        const reqHost = (() => {
+          try {
+            return new URL(requesterOrigin).hostname;
+          } catch {
+            return requesterOrigin || 'app';
+          }
+        })();
+        const requestedRole = ['analyst', 'drafter', 'operator', 'publisher'].includes(String(msg.role || '').toLowerCase())
+          ? String(msg.role).toLowerCase()
+          : 'operator';
+
+        // 1. Ensure this browser owns a single personal workspace (auto-created silently on first grant; never overwrites an existing owner workspace!)
+        let ownerToken = String(state.cloudRelay.ownerToken || '').trim();
+        let ownerWsMatch = /^abb_usr_(ws_[a-f0-9]+)_/i.exec(ownerToken);
+        let workspaceId = ownerWsMatch ? ownerWsMatch[1].toLowerCase() : '';
+        let browserToken = String(state.cloudRelay.browserToken || '').trim();
+        let browserWsMatch = /^abb_ext_(ws_[a-f0-9]+)_/i.exec(browserToken);
+        const browserName = String(msg.browserName || state.cloudRelay.browserName || 'Mi Navegador').slice(0, 80);
+
+        if (!ownerToken || !workspaceId) {
+          const createRes = await fetch(`${relayOrigin}/api/v1/workspaces`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: 'Mi Navegador (Personal)',
+              ownerName: 'Dueño del navegador',
+              browserName,
+            }),
+          });
+          const created = await createRes.json().catch(() => ({}));
+          if (!createRes.ok || !created?.ok) {
+            sendResponse({ ok: false, error: created?.error || `No se pudo inicializar tu navegador en Cloud Relay (HTTP ${createRes.status}).` });
+            return;
+          }
+          workspaceId = created.workspace.id;
+          ownerToken = created.owner.token;
+          browserToken = created.browser.token;
+          state.cloudRelay = {
+            enabled: true,
+            relayOrigin,
+            workspaceId,
+            workspaceName: created.workspace.name,
+            browserId: created.browser.id,
+            browserName: created.browser.name,
+            browserToken,
+            ownerToken,
+            defaultAgentToken: created.defaultAgent?.token || '',
+          };
+        } else {
+          // Owner workspace already exists! Make sure THIS browser's token belongs to the owner's workspace
+          if (!browserToken || !browserWsMatch || browserWsMatch[1].toLowerCase() !== workspaceId) {
+            const brRes = await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/browsers`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${ownerToken}`,
+              },
+              body: JSON.stringify({ name: browserName }),
+            });
+            const brData = await brRes.json().catch(() => ({}));
+            if (!brRes.ok || !brData?.ok || !brData?.browser?.token) {
+              sendResponse({ ok: false, error: brData?.error || `No se pudo vincular tu navegador al workspace (HTTP ${brRes.status}).` });
+              return;
+            }
+            browserToken = brData.browser.token;
+            state.cloudRelay.browserId = brData.browser.id;
+            state.cloudRelay.browserName = brData.browser.name || browserName;
+            state.cloudRelay.browserToken = browserToken;
+          }
+          state.cloudRelay.enabled = true;
+          state.cloudRelay.relayOrigin = relayOrigin;
+          state.cloudRelay.workspaceId = workspaceId;
+        }
+
+        // 2. Allowlist requested domains locally AND sync domain policies to the user's own workspace
+        for (const host of allowedDomains) {
+          state.allowlist[host] = {
+            enabled: true,
+            level: RISK_LEVELS.AUTONOMOUS,
+            updatedAt: Date.now(),
+          };
+          await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/policies/${encodeURIComponent(host)}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${ownerToken}`,
+            },
+            body: JSON.stringify({ enabled: true, level: 'autonomous' }),
+          }).catch(() => {});
+        }
+
+        // 3. If this exact app origin was already connected earlier, revoke its previous agent to avoid duplicate clutter
+        const existingApp = (state.connectedApps || []).find(
+          (a) => a.origin === requesterOrigin && a.workspaceId === workspaceId
+        );
+        if (existingApp?.id) {
+          await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(existingApp.id)}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${ownerToken}` },
+          }).catch(() => {});
+        }
+
+        // 4. Mint a scoped App Agent inside the user's OWN workspace (visible & revocable in Popup + Admin Console!)
+        const agentRes = await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/agents`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${ownerToken}`,
+          },
+          body: JSON.stringify({
+            name: `${appName} (${reqHost})`.slice(0, 72),
+            role: requestedRole,
+            allowedDomains,
+          }),
+        });
+        const agentData = await agentRes.json().catch(() => ({}));
+        if (!agentRes.ok || !agentData?.ok || !agentData?.agent?.token) {
+          sendResponse({ ok: false, error: agentData?.error || `No se pudo autorizar el agente para ${appName} (HTTP ${agentRes.status}).` });
+          return;
+        }
+
+        const appEntry = {
+          id: agentData.agent.id,
+          appName,
+          origin: requesterOrigin,
+          domains: allowedDomains,
+          role: requestedRole,
+          workspaceId,
+          connectedAt: new Date().toISOString(),
+        };
+        state.connectedApps = [
+          appEntry,
+          ...(state.connectedApps || []).filter((a) => a.origin !== requesterOrigin || a.workspaceId !== workspaceId),
+        ].slice(0, 50);
+
+        await saveState();
+        disconnectCloudRelay();
+        connectCloudRelay();
+
+        let openedTabId = null;
+        const openUrl = String(msg.openUrl || '').trim();
+        if (openUrl && /^https?:\/\//i.test(openUrl)) {
+          const openHost = normalizeDomainKey(openUrl);
+          if (openHost && allowedDomains.includes(openHost)) {
+            const existingTabs = await chrome.tabs.query({});
+            const match = existingTabs.find(
+              (t) => t.url && normalizeDomainKey(t.url) === openHost
+            );
+            if (match) {
+              openedTabId = match.id;
+              if (msg.openActive) {
+                await chrome.tabs.update(match.id, { active: true }).catch(() => {});
+              }
+            } else {
+              const createdTab = await chrome.tabs.create({ url: openUrl, active: Boolean(msg.openActive) });
+              openedTabId = createdTab?.id ?? null;
+            }
+          }
+        }
+
+        recordLocalAudit({
+          principal: { agentId: agentData.agent.id, name: appName, role: requestedRole, source: 'browser_owned_grant' },
+          method: 'app_access_granted',
+          tabId: openedTabId,
+          domain: allowedDomains.join(','),
+          status: 'ok',
+          detail: `App autorizada en workspace personal ${workspaceId}`,
+        });
+        broadcastPopupUpdate();
+        sendResponse({
+          ok: true,
+          agentToken: agentData.agent.token,
+          agentId: agentData.agent.id,
+          workspaceId,
+          relayOrigin,
+          browserId: state.cloudRelay.browserId || '',
+          browserName: state.cloudRelay.browserName || browserName,
+          allowedDomains,
+          openedTabId,
+        });
+        return;
+      }
+
+      case 'abb_revoke_connected_app': {
+        const appId = String(msg.appId || '').trim();
+        const entry = (state.connectedApps || []).find((a) => a.id === appId);
+        const ownerToken = String(state.cloudRelay.ownerToken || '').trim();
+        const wsId = entry?.workspaceId || state.cloudRelay.workspaceId || '';
+        const relayOrigin = String(state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+
+        if (appId && ownerToken && wsId) {
+          await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(wsId)}/agents/${encodeURIComponent(appId)}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${ownerToken}` },
+          }).catch(() => {});
+        }
+        state.connectedApps = (state.connectedApps || []).filter((a) => a.id !== appId);
+        await saveState();
+        recordLocalAudit({
+          principal: { agentId: 'user-popup', name: 'Dueño', role: 'owner', source: 'popup' },
+          method: 'app_access_revoked',
+          domain: entry?.origin || '',
+          status: 'ok',
+          detail: `Revocado acceso de ${entry?.appName || appId}`,
+        });
+        broadcastPopupUpdate();
         sendResponse({ ok: true });
         return;
       }

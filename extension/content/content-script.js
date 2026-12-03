@@ -953,8 +953,9 @@
         : [];
       const openUrl = String(msg.openUrl || '').trim();
       const browserName = String(msg.browserName || '').trim();
+      const isGrantMode = msg.mode === 'grant_app' || !browserToken;
 
-      if (!browserToken.startsWith('abb_ext_') || allowDomains.length === 0) {
+      if (allowDomains.length === 0 || (!isGrantMode && !browserToken.startsWith('abb_ext_'))) {
         window.postMessage(
           { type: 'ABB_PAIR_RESULT', requestId, ok: false, error: 'Solicitud de vinculación inválida.' },
           window.location.origin
@@ -984,22 +985,40 @@
       }
 
       try {
-        const res = await chrome.runtime.sendMessage({
-          type: 'abb_approve_app_pairing',
-          browserToken,
-          relayOrigin,
-          allowDomains,
-          openUrl,
-          openActive: Boolean(msg.openActive),
-          browserName,
-          requesterOrigin: window.location.origin,
-        });
+        const res = isGrantMode
+          ? await chrome.runtime.sendMessage({
+              type: 'abb_grant_app_access',
+              appName,
+              role: msg.role || 'operator',
+              relayOrigin,
+              allowDomains,
+              openUrl,
+              openActive: Boolean(msg.openActive),
+              browserName,
+              requesterOrigin: window.location.origin,
+            })
+          : await chrome.runtime.sendMessage({
+              type: 'abb_approve_app_pairing',
+              browserToken,
+              relayOrigin,
+              allowDomains,
+              openUrl,
+              openActive: Boolean(msg.openActive),
+              browserName,
+              requesterOrigin: window.location.origin,
+            });
         window.postMessage(
           {
             type: 'ABB_PAIR_RESULT',
             requestId,
             ok: Boolean(res?.ok),
             error: res?.error || null,
+            agentToken: res?.agentToken || null,
+            agentId: res?.agentId || null,
+            workspaceId: res?.workspaceId || null,
+            relayOrigin: res?.relayOrigin || relayOrigin,
+            browserId: res?.browserId || null,
+            browserName: res?.browserName || browserName,
             allowedDomains: res?.allowedDomains || allowDomains,
             openedTabId: res?.openedTabId ?? null,
           },

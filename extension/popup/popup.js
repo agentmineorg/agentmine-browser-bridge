@@ -96,6 +96,47 @@ function render(state) {
     }
   }
 
+  // Connected Apps (Browser-Owned Grants: MetaMask / OAuth mental model!)
+  const appsSec = el('connected-apps-section');
+  const appsList = el('connected-apps-list');
+  const apps = Array.isArray(state.connectedApps) ? state.connectedApps : [];
+  if (appsSec && appsList) {
+    appsList.textContent = '';
+    el('connected-apps-count').textContent = String(apps.length);
+    appsSec.classList.toggle('hidden', apps.length === 0);
+    for (const app of apps) {
+      const row = document.createElement('div');
+      row.className = 'approval-item';
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;';
+
+      const info = document.createElement('div');
+      info.style.minWidth = '0';
+      const title = document.createElement('div');
+      title.className = 'approval-title';
+      title.style.fontSize = '12px';
+      title.textContent = `⚡ ${app.appName || app.origin}`;
+      const sub = document.createElement('div');
+      sub.className = 'muted small';
+      sub.style.wordBreak = 'break-all';
+      sub.textContent = `${(app.domains || []).join(', ')} · ${app.role || 'operator'}`;
+      info.append(title, sub);
+
+      const revBtn = document.createElement('button');
+      revBtn.type = 'button';
+      revBtn.className = 'btn btn-danger';
+      revBtn.style.cssText = 'font-size:11px;padding:4px 8px;flex-shrink:0;';
+      revBtn.textContent = 'Revocar';
+      revBtn.addEventListener('click', async () => {
+        revBtn.disabled = true;
+        await sendBg({ type: 'abb_revoke_connected_app', appId: app.id });
+        await refresh();
+      });
+
+      row.append(info, revBtn);
+      appsList.appendChild(row);
+    }
+  }
+
   // Global pause button
   const pauseBtn = el('global-pause-btn');
   pauseBtn.textContent = state.globalPaused ? 'Reanudar agentes' : 'Pausar agentes';
