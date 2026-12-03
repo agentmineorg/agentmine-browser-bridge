@@ -204,14 +204,37 @@
     };
   }
 
+  function findFinishedFlowGroupCard(excludedLabels) {
+    const groups = [...document.querySelectorAll('[role="group"][aria-label]')];
+    for (const grp of groups) {
+      if (grp.id === OVERLAY_HOST_ID || grp.closest(`#${OVERLAY_HOST_ID}`)) continue;
+      if (!isElementVisible(grp)) continue;
+      const label = String(grp.getAttribute('aria-label') || '').trim();
+      if (!label || excludedLabels.has(label.toLowerCase())) continue;
+      const txt = String(grp.textContent || '');
+      // Skip cards still showing render percentage (e.g. "13%", "64%")
+      if (/\b\d{1,3}%\b/.test(txt)) continue;
+      // A finished Google Flow card displays a rendered poster <img> thumbnail before opening /edit/
+      const img = grp.querySelector('img[src]');
+      if (!img) continue;
+      return { el: grp, label };
+    }
+    return null;
+  }
+
   /**
    * Event-driven DOM media watcher (zero network polling!):
    * Uses MutationObserver + capture-phase <video> loadeddata/canplay/loadedmetadata listeners
    * to resolve the exact millisecond Google Flow injects or finishes a new video.
+   * On Google Flow's mobile/desktop project grid, a finished video first appears as a [role="group"]
+   * thumbnail card (no <video> yet); clicking that group card immediately opens /edit/<clipId>
+   * where <video> mounts and triggers the observer!
    */
-  function waitForNewMedia({ excludeUrls = [], timeoutMs = 180_000 } = {}) {
+  function waitForNewMedia({ excludeUrls = [], excludeCardLabels = [], autoOpenCard = true, timeoutMs = 180_000 } = {}) {
     const excluded = new Set((excludeUrls || []).map((u) => String(u || '').trim()).filter(Boolean));
+    const excludedCards = new Set((excludeCardLabels || []).map((l) => String(l || '').trim().toLowerCase()).filter(Boolean));
     const maxWait = Math.min(280_000, Math.max(2000, Number(timeoutMs) || 180_000));
+    const clickedCardAt = new Map();
 
     const findNewCandidate = () => {
       const candidates = listPageMediaCandidates();
@@ -270,6 +293,23 @@
             durationSec: hit.durationSec,
             videoCount: listPageMediaCandidates().length,
           });
+          return;
+        }
+        if (autoOpenCard) {
+          const card = findFinishedFlowGroupCard(excludedCards);
+          if (card) {
+            const key = card.label.toLowerCase();
+            const lastTs = clickedCardAt.get(key) || 0;
+            if (Date.now() - lastTs > 2500) {
+              clickedCardAt.set(key, Date.now());
+              try {
+                card.el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                card.el.click();
+              } catch {
+                // ignore transient click errors
+              }
+            }
+          }
         }
       };
 
@@ -284,8 +324,11 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['src', 'href'],
+        attributeFilter: ['src', 'href', 'aria-label'],
       });
+
+      // Check immediately in case a finished card is already waiting in the grid
+      checkNow();
 
       timer = setTimeout(() => {
         finish({ ok: false, status: 'timeout', error: `No apareció ningún video nuevo en ${Math.round(maxWait / 1000)}s.` });
@@ -1024,6 +1067,8 @@
         case 'abb_wait_for_media': {
           const waited = await waitForNewMedia({
             excludeUrls: Array.isArray(msg.excludeUrls) ? msg.excludeUrls : [],
+            excludeCardLabels: Array.isArray(msg.excludeCardLabels) ? msg.excludeCardLabels : [],
+            autoOpenCard: msg.autoOpenCard !== false,
             timeoutMs: Number(msg.timeoutMs || 180_000),
           });
           sendResponse(waited);

@@ -685,6 +685,8 @@ async function handleRpc(method, params = {}) {
       const waited = await sendToTabContent(tab.id, {
         type: 'abb_wait_for_media',
         excludeUrls: Array.isArray(params.excludeUrls) ? params.excludeUrls : [],
+        excludeCardLabels: Array.isArray(params.excludeCardLabels) ? params.excludeCardLabels : [],
+        autoOpenCard: params.autoOpenCard !== false,
         timeoutMs: Math.min(280_000, Math.max(5000, Number(params.timeoutMs || 180_000))),
       });
       recordLocalAudit({

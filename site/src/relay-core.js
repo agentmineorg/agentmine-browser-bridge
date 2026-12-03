@@ -196,6 +196,8 @@ export const REMOTE_MCP_TOOLS = [
         browserId: { type: 'string', description: 'Optional target browserId.' },
         tabId: { type: 'integer', description: 'Target allowlisted tabId.' },
         excludeUrls: { type: 'array', items: { type: 'string' }, description: 'Already-existing video URLs to ignore.' },
+        excludeCardLabels: { type: 'array', items: { type: 'string' }, description: 'Already-existing Flow card aria-labels to ignore.' },
+        autoOpenCard: { type: 'boolean', description: 'Automatically click a newly finished Flow card to mount <video>.' },
         timeoutMs: { type: 'integer', minimum: 2000, maximum: 280000 },
       },
       required: ['tabId'],

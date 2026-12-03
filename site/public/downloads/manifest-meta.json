@@ -1,17 +1,17 @@
 {
   "name": "Autonomous Browser Bridge",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "crx_extension_id": "dkomnpooflaniplcjilanjlhgicnedmp",
   "updated_at": "2026-12-03",
   "zip": {
     "url": "https://bridge.agentmine.org/downloads/agentmine-browser-bridge.zip",
-    "size_bytes": 55453,
-    "sha256": "ded1ec040b0fba500db3dac2965895d2f1ee92fd4d80a73332dc585482871dd1"
+    "size_bytes": 56111,
+    "sha256": "4cd075f586b8e5198794a4396c7ee749fc63246a588c9a8fd15aa3c5a45072b6"
   },
   "crx": {
     "url": "https://bridge.agentmine.org/downloads/agentmine-browser-bridge.crx",
     "updates_xml": "https://bridge.agentmine.org/updates.xml",
-    "size_bytes": 57235,
-    "sha256": "6eb6a5078c72b0f7f2acc9873a3c0b9eab3707c69e1fa38fba9ed70603f1363f"
+    "size_bytes": 57894,
+    "sha256": "8ccd3411af5bbd7e791493ecd9345c96235abd75dd9603dc4a9d44530ad7c889"
   }
 }
