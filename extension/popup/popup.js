@@ -354,6 +354,17 @@ el('cloud-pair-form')?.addEventListener('submit', async (e) => {
   await refresh();
 });
 
+el('cloud-copy-token-btn')?.addEventListener('click', async (ev) => {
+  const relay = latestState?.cloudRelay || {};
+  const token = relay.defaultAgentToken || relay.ownerToken || '';
+  if (!token) return;
+  try {
+    await navigator.clipboard.writeText(token);
+    ev.currentTarget.textContent = '✓ Token copiado';
+    setTimeout(() => { ev.currentTarget.textContent = '🔑 Copiar Token'; }, 1400);
+  } catch {}
+});
+
 el('cloud-copy-mcp-btn')?.addEventListener('click', async (ev) => {
   const relay = latestState?.cloudRelay || {};
   const origin = (relay.relayOrigin || 'https://bridge.agentmine.org').replace(/\/$/, '');
@@ -373,7 +384,7 @@ el('cloud-copy-mcp-btn')?.addEventListener('click', async (ev) => {
   try {
     await navigator.clipboard.writeText(cfg);
     ev.currentTarget.textContent = '✓ Copiado';
-    setTimeout(() => { ev.currentTarget.textContent = '📋 Copiar MCP Config'; }, 1400);
+    setTimeout(() => { ev.currentTarget.textContent = '📋 MCP JSON'; }, 1400);
   } catch {}
 });
 

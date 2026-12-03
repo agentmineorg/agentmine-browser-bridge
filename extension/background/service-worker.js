@@ -30,6 +30,7 @@ let cloudWs = null;
 let cloudConnected = false;
 let cloudLastError = null;
 let cloudReconnectTimer = null;
+let cloudHeartbeatTimer = null;
 
 // Persisted state mirrors
 let state = {
@@ -860,6 +861,10 @@ async function applySyncedAdminPolicies(policies = {}) {
 }
 
 function disconnectCloudRelay() {
+  if (cloudHeartbeatTimer) {
+    clearInterval(cloudHeartbeatTimer);
+    cloudHeartbeatTimer = null;
+  }
   if (cloudReconnectTimer) {
     clearTimeout(cloudReconnectTimer);
     cloudReconnectTimer = null;
@@ -895,6 +900,18 @@ function connectCloudRelay() {
       cloudLastError = null;
       updateBadge();
       broadcastPopupUpdate();
+      // Chrome MV3 Service Worker idle timer is 30s; sending 'ping' every 20s keeps
+      // both the Service Worker and WebSocket alive while Cloudflare DO auto-responds 'pong' in hibernation.
+      if (cloudHeartbeatTimer) clearInterval(cloudHeartbeatTimer);
+      cloudHeartbeatTimer = setInterval(() => {
+        if (cloudWs && cloudWs.readyState === WebSocket.OPEN) {
+          try {
+            cloudWs.send('ping');
+          } catch {
+            // Close handler will reconnect
+          }
+        }
+      }, 20_000);
       try {
         chrome.alarms?.create(RELAY_ALARM_NAME, { periodInMinutes: 0.5 });
       } catch {
@@ -947,6 +964,10 @@ function connectCloudRelay() {
     });
 
     ws.addEventListener('close', () => {
+      if (cloudHeartbeatTimer) {
+        clearInterval(cloudHeartbeatTimer);
+        cloudHeartbeatTimer = null;
+      }
       cloudWs = null;
       cloudConnected = false;
       updateBadge();
