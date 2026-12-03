@@ -45,6 +45,10 @@ test('bridge.agentmine.org Worker serves bilingual homepage, /privacy, /api/reci
   assert.equal(consoleRes.status, 200);
   const consoleHtml = await consoleRes.text();
   assert.match(consoleHtml, /Multi-Admin/);
+  assert.match(consoleHtml, /id="status-banner"/);
+  assert.match(consoleHtml, /id="role-warning-banner"/);
+  assert.match(consoleHtml, /id="create-ws-form"/);
+  assert.match(consoleHtml, /id="login-form"/);
   const cm = consoleHtml.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(cm, 'Console inline script should exist');
   new Function(cm[1]);

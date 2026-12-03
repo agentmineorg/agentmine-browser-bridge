@@ -283,10 +283,14 @@ export class WorkspaceRelayDO {
 
   _requireAdmin(auth) {
     if (auth.kind !== TOKEN_KINDS.USER && auth.kind !== TOKEN_KINDS.AGENT) {
-      throw makeError('Se requiere cuenta de administrador.', 'FORBIDDEN', 403);
+      throw makeError('Se requiere cuenta de administrador (token abb_usr_...).', 'FORBIDDEN', 403);
     }
     if (![MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, AGENT_ROLES.ADMIN, AGENT_ROLES.OWNER].includes(auth.principal.role)) {
-      throw makeError(`Rol "${auth.principal.role}" no tiene privilegios de administrador.`, 'FORBIDDEN', 403);
+      const hint =
+        auth.kind === TOKEN_KINDS.AGENT
+          ? ' Estás usando un token de agente (abb_agt_...); inicia sesión con tu token Owner/Admin (abb_usr_...).'
+          : ' Inicia sesión con un usuario con rol owner o admin.';
+      throw makeError(`Tu rol actual ("${auth.principal.role}") no tiene privilegios de administrador.${hint}`, 'FORBIDDEN', 403);
     }
   }
 
@@ -732,6 +736,13 @@ export class WorkspaceRelayDO {
 
       // Overview
       if (/^\/api\/v1\/workspaces\/[^/]+\/overview$/.test(pathname) && request.method === 'GET') {
+        if (auth.kind === TOKEN_KINDS.EXTENSION) {
+          throw makeError(
+            'Los tokens de navegador (abb_ext_...) sirven para vincular la extensión, no para entrar a la Consola Admin. Usa tu token de Owner/Admin (abb_usr_...).',
+            'FORBIDDEN',
+            403
+          );
+        }
         const meta = this._getMeta();
         const members = this._sqlAll(
           'SELECT id, name, email, role, token_prefix, created_at, revoked_at FROM members ORDER BY created_at ASC'
@@ -759,10 +770,18 @@ export class WorkspaceRelayDO {
           online: connectedSet.has(b.id) && !b.revoked_at,
         }));
         const audit = this._sqlAll('SELECT * FROM audit_events ORDER BY id DESC LIMIT 50');
+        const isAdmin = [MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, AGENT_ROLES.ADMIN, AGENT_ROLES.OWNER].includes(
+          auth.principal.role
+        );
+        const canPairBrowser = [MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, MEMBER_ROLES.OPERATOR].includes(
+          auth.principal.role
+        );
         return jsonRes({
           ok: true,
           workspace: meta,
           viewer: auth.principal,
+          viewerKind: auth.kind,
+          permissions: { isAdmin, canPairBrowser },
           members,
           agents,
           browsers,
@@ -884,7 +903,11 @@ export class WorkspaceRelayDO {
       // Issue pairing token for another browser
       if (/^\/api\/v1\/workspaces\/[^/]+\/browsers\/pairing$/.test(pathname) && request.method === 'POST') {
         if (![MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, MEMBER_ROLES.OPERATOR].includes(auth.principal.role)) {
-          throw makeError('Se requiere rol owner, admin u operator para vincular un navegador.', 'FORBIDDEN', 403);
+          throw makeError(
+            `Tu rol actual ("${auth.principal.role}") no puede vincular navegadores. Se requiere rol owner, admin u operator (token abb_usr_...).`,
+            'FORBIDDEN',
+            403
+          );
         }
         const body = await request.json().catch(() => ({}));
         const id = `brw_${randomHex(6)}`;
@@ -922,6 +945,25 @@ export class WorkspaceRelayDO {
           },
           201
         );
+      }
+
+      // Revoke browser pairing token
+      const delBrowser = /^\/api\/v1\/workspaces\/[^/]+\/browsers\/([^/]+)$/.exec(pathname);
+      if (delBrowser && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const browserId = delBrowser[1];
+        this.ctx.storage.sql.exec('UPDATE browsers SET revoked_at = ? WHERE id = ?', new Date().toISOString(), browserId);
+        if (typeof this.ctx?.getWebSockets === 'function') {
+          for (const ws of this.ctx.getWebSockets(`browser:${browserId}`)) {
+            try {
+              ws.close(1008, 'browser_revoked');
+            } catch {
+              // ignore
+            }
+          }
+        }
+        this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'browser_revoked', browserId, status: 'ok', detail: browserId });
+        return jsonRes({ ok: true, revokedId: browserId });
       }
 
       // Update workspace-wide policies (broadcasted live to connected extensions!)

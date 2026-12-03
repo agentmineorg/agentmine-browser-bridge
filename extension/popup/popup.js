@@ -86,6 +86,8 @@ function render(state) {
       cloudBadge.textContent = state.cloudConnected ? 'Conectado' : 'Reconectando…';
       cloudBadge.className = `badge ${state.cloudConnected ? 'badge-green' : 'badge-warn'}`;
       el('cloud-ws-id').textContent = relayCfg.workspaceId || 'Conectado';
+      el('cloud-copy-admin-btn')?.classList.toggle('hidden', !relayCfg.ownerToken);
+      el('cloud-copy-token-btn')?.classList.toggle('hidden', !relayCfg.defaultAgentToken);
     } else {
       cloudDisc.classList.remove('hidden');
       cloudConn.classList.add('hidden');
@@ -384,14 +386,25 @@ el('cloud-pair-form')?.addEventListener('submit', async (e) => {
   await refresh();
 });
 
-el('cloud-copy-token-btn')?.addEventListener('click', async (ev) => {
+el('cloud-copy-admin-btn')?.addEventListener('click', async (ev) => {
   const relay = latestState?.cloudRelay || {};
-  const token = relay.defaultAgentToken || relay.ownerToken || '';
+  const token = relay.ownerToken || '';
   if (!token) return;
   try {
     await navigator.clipboard.writeText(token);
-    ev.currentTarget.textContent = '✓ Token copiado';
-    setTimeout(() => { ev.currentTarget.textContent = '🔑 Copiar Token'; }, 1400);
+    ev.currentTarget.textContent = '✓ Admin copiado';
+    setTimeout(() => { ev.currentTarget.textContent = '👑 Token Admin'; }, 1400);
+  } catch {}
+});
+
+el('cloud-copy-token-btn')?.addEventListener('click', async (ev) => {
+  const relay = latestState?.cloudRelay || {};
+  const token = relay.defaultAgentToken || '';
+  if (!token) return;
+  try {
+    await navigator.clipboard.writeText(token);
+    ev.currentTarget.textContent = '✓ Agente copiado';
+    setTimeout(() => { ev.currentTarget.textContent = '🤖 Token Agente'; }, 1400);
   } catch {}
 });
 

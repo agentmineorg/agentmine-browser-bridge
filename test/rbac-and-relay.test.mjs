@@ -153,6 +153,39 @@ test('Multi-Admin Cloud Relay + Remote MCP + Live Policy Sync + Token Revocation
     const browserToken = created.browser.token;
     const analystToken = created.defaultAgent.token;
 
+    // 1b. Overview returns accurate viewerKind & permissions, and rejects extension tokens cleanly
+    const ownerOverviewRes = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/overview`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      env
+    );
+    assert.equal(ownerOverviewRes.status, 200);
+    const ownerOverview = await ownerOverviewRes.json();
+    assert.equal(ownerOverview.viewerKind, 'usr');
+    assert.equal(ownerOverview.permissions.isAdmin, true);
+    assert.equal(ownerOverview.permissions.canPairBrowser, true);
+
+    const analystOverviewRes = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/overview`, {
+        headers: { Authorization: `Bearer ${analystToken}` },
+      }),
+      env
+    );
+    assert.equal(analystOverviewRes.status, 200);
+    const analystOverview = await analystOverviewRes.json();
+    assert.equal(analystOverview.viewerKind, 'agt');
+    assert.equal(analystOverview.permissions.isAdmin, false);
+    assert.equal(analystOverview.permissions.canPairBrowser, false);
+
+    const extOverviewRes = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/overview`, {
+        headers: { Authorization: `Bearer ${browserToken}` },
+      }),
+      env
+    );
+    assert.equal(extOverviewRes.status, 403);
+
     // 2. Owner adds a Co-Admin and a Viewer (multi-admin / multi-user)
     const addAdminRes = await worker.fetch(
       new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/members`, {
@@ -330,6 +363,28 @@ test('Multi-Admin Cloud Relay + Remote MCP + Live Policy Sync + Token Revocation
       env
     );
     assert.equal(afterRevoke.status, 401);
+
+    // 6b. Pair a second browser and revoke it cleanly
+    const pairRes = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/browsers/pairing`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${coAdminToken}` },
+        body: JSON.stringify({ name: 'Office Chrome' }),
+      }),
+      env
+    );
+    assert.equal(pairRes.status, 201);
+    const pairedBrowser = (await pairRes.json()).browser;
+    assert.ok(pairedBrowser.token.startsWith('abb_ext_'));
+
+    const revBrowserRes = await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsId}/browsers/${pairedBrowser.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${coAdminToken}` },
+      }),
+      env
+    );
+    assert.equal(revBrowserRes.status, 200);
 
     // 7. Verify Audit Log captured workspace creation, co-admin, policy sync, RPC, RBAC denial, and revocation
     const auditRes = await worker.fetch(
