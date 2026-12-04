@@ -204,6 +204,90 @@
     };
   }
 
+  function extractPercentFromText(raw) {
+    const str = String(raw || '');
+    if (!str) return null;
+    const match = str.match(/(?:^|[^\d])(\d{1,3})\s*%/);
+    if (!match) return null;
+    const val = Number.parseInt(match[1], 10);
+    if (!Number.isFinite(val) || val < 0 || val > 100) return null;
+    return val;
+  }
+
+  function detectMediaRenderProgress(excludedLabels) {
+    // 1. Primary: Google Flow active generation card ([role="group"]) showing e.g. "13%", "64%", or nested progressbar
+    const groups = [...document.querySelectorAll('[role="group"]')];
+    for (const grp of groups) {
+      if (grp.id === OVERLAY_HOST_ID || grp.closest(`#${OVERLAY_HOST_ID}`)) continue;
+      if (!isElementVisible(grp)) continue;
+      const ariaLabel = String(grp.getAttribute('aria-label') || '').trim();
+      if (ariaLabel && excludedLabels?.has(ariaLabel.toLowerCase())) continue;
+      // Ignore already-finished video cards
+      if (grp.querySelector('video[src], video source[src]')) continue;
+
+      const pb = grp.querySelector('[role="progressbar"]');
+      if (pb && isElementVisible(pb)) {
+        const nowAttr = pb.getAttribute('aria-valuenow');
+        if (nowAttr !== null && nowAttr !== '') {
+          const minV = Number(pb.getAttribute('aria-valuemin') || 0);
+          const maxV = Number(pb.getAttribute('aria-valuemax') || 100);
+          const rawV = Number(nowAttr);
+          if (Number.isFinite(rawV) && maxV > minV) {
+            const pct = Math.max(0, Math.min(100, Math.round(((rawV - minV) / (maxV - minV)) * 100)));
+            return { percent: pct, statusText: ariaLabel || `${pct}%` };
+          }
+        }
+        const pbPct = extractPercentFromText(pb.getAttribute('aria-valuetext') || pb.getAttribute('aria-label') || pb.textContent);
+        if (pbPct !== null) return { percent: pbPct, statusText: ariaLabel || `${pbPct}%` };
+      }
+
+      const txtPct = extractPercentFromText(grp.textContent);
+      if (txtPct !== null) {
+        return { percent: txtPct, statusText: `${txtPct}%` };
+      }
+      const labelPct = extractPercentFromText(ariaLabel);
+      if (labelPct !== null) {
+        return { percent: labelPct, statusText: `${labelPct}%` };
+      }
+    }
+
+    // 2. Secondary: standalone visible [role="progressbar"] anywhere in main document
+    const progressBars = [...document.querySelectorAll('[role="progressbar"]')];
+    for (const pb of progressBars) {
+      if (pb.id === OVERLAY_HOST_ID || pb.closest(`#${OVERLAY_HOST_ID}`)) continue;
+      if (!isElementVisible(pb)) continue;
+      const nowAttr = pb.getAttribute('aria-valuenow');
+      if (nowAttr !== null && nowAttr !== '') {
+        const minV = Number(pb.getAttribute('aria-valuemin') || 0);
+        const maxV = Number(pb.getAttribute('aria-valuemax') || 100);
+        const rawV = Number(nowAttr);
+        if (Number.isFinite(rawV) && maxV > minV) {
+          const pct = Math.max(0, Math.min(100, Math.round(((rawV - minV) / (maxV - minV)) * 100)));
+          return { percent: pct, statusText: `${pct}%` };
+        }
+      }
+      const pbPct = extractPercentFromText(pb.getAttribute('aria-valuetext') || pb.getAttribute('aria-label') || pb.textContent);
+      if (pbPct !== null) return { percent: pbPct, statusText: `${pbPct}%` };
+    }
+
+    // 3. Fallback: standalone leaf percentage label (e.g. <span>42%</span>) outside toolbars/nav/buttons
+    const candidates = document.querySelectorAll('span, div, p');
+    for (const el of candidates) {
+      if (el.children.length > 0) continue;
+      if (el.id === OVERLAY_HOST_ID || el.closest(`#${OVERLAY_HOST_ID}`)) continue;
+      if (el.closest('header, nav, button, select, option, [role="toolbar"], [role="menu"], [role="menuitem"], [role="slider"]')) continue;
+      const raw = String(el.textContent || '').trim();
+      if (!/^\d{1,3}\s*%$/.test(raw)) continue;
+      if (!isElementVisible(el)) continue;
+      const pct = extractPercentFromText(raw);
+      if (pct !== null && pct < 100) {
+        return { percent: pct, statusText: `${pct}%` };
+      }
+    }
+
+    return null;
+  }
+
   function findFinishedFlowGroupCard(excludedLabels) {
     const groups = [...document.querySelectorAll('[role="group"][aria-label]')];
     for (const grp of groups) {
@@ -226,11 +310,13 @@
    * Event-driven DOM media watcher (zero network polling!):
    * Uses MutationObserver + capture-phase <video> loadeddata/canplay/loadedmetadata listeners
    * to resolve the exact millisecond Google Flow injects or finishes a new video.
+   * Also streams live render percentage (0..100%) to the service worker whenever Google Flow
+   * updates the card progress text/progressbar.
    * On Google Flow's mobile/desktop project grid, a finished video first appears as a [role="group"]
    * thumbnail card (no <video> yet); clicking that group card immediately opens /edit/<clipId>
    * where <video> mounts and triggers the observer!
    */
-  function waitForNewMedia({ excludeUrls = [], excludeCardLabels = [], autoOpenCard = true, timeoutMs = 180_000 } = {}) {
+  function waitForNewMedia({ excludeUrls = [], excludeCardLabels = [], autoOpenCard = true, timeoutMs = 180_000, progressId = '' } = {}) {
     const excluded = new Set((excludeUrls || []).map((u) => String(u || '').trim()).filter(Boolean));
     const excludedCards = new Set((excludeCardLabels || []).map((l) => String(l || '').trim().toLowerCase()).filter(Boolean));
     const maxWait = Math.min(280_000, Math.max(2000, Number(timeoutMs) || 180_000));
@@ -241,8 +327,23 @@
       return candidates.find((c) => c.url && !excluded.has(c.url)) || null;
     };
 
+    const sendProgressEvent = (percent, statusText = '') => {
+      if (!progressId || !Number.isFinite(percent)) return;
+      const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+      chrome.runtime
+        .sendMessage({
+          type: 'abb_media_progress',
+          progressId,
+          percent: clamped,
+          statusText: String(statusText || `${clamped}%`).slice(0, 120),
+          url: window.location.href,
+        })
+        .catch(() => {});
+    };
+
     const immediate = findNewCandidate();
     if (immediate) {
+      sendProgressEvent(100, 'Video listo');
       return Promise.resolve({
         ok: true,
         eventDriven: true,
@@ -256,6 +357,45 @@
       let settled = false;
       let observer = null;
       let timer = null;
+      let progressFallbackInterval = null;
+      let progressThrottleTimer = null;
+      let lastSentPct = null;
+      let lastSentStatus = '';
+      let lastSentAt = 0;
+      let pendingProgress = null;
+
+      const flushProgress = (force = false) => {
+        if (!pendingProgress || settled) return;
+        const { percent, statusText } = pendingProgress;
+        if (percent === lastSentPct && statusText === lastSentStatus) {
+          pendingProgress = null;
+          return;
+        }
+        const now = Date.now();
+        if (!force && now - lastSentAt < 350) {
+          if (!progressThrottleTimer) {
+            progressThrottleTimer = setTimeout(() => {
+              progressThrottleTimer = null;
+              flushProgress(true);
+            }, 360 - (now - lastSentAt));
+          }
+          return;
+        }
+        pendingProgress = null;
+        lastSentPct = percent;
+        lastSentStatus = statusText;
+        lastSentAt = now;
+        sendProgressEvent(percent, statusText);
+      };
+
+      const reportProgress = (percent, statusText = '', force = false) => {
+        if (!progressId || !Number.isFinite(percent)) return;
+        const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+        const cleanStatus = String(statusText || `${clamped}%`).slice(0, 120);
+        if (clamped === lastSentPct && cleanStatus === lastSentStatus) return;
+        pendingProgress = { percent: clamped, statusText: cleanStatus };
+        flushProgress(force);
+      };
 
       const cleanup = () => {
         if (observer) {
@@ -265,6 +405,14 @@
         if (timer) {
           clearTimeout(timer);
           timer = null;
+        }
+        if (progressFallbackInterval) {
+          clearInterval(progressFallbackInterval);
+          progressFallbackInterval = null;
+        }
+        if (progressThrottleTimer) {
+          clearTimeout(progressThrottleTimer);
+          progressThrottleTimer = null;
         }
         document.removeEventListener('loadedmetadata', onMediaEvent, true);
         document.removeEventListener('loadeddata', onMediaEvent, true);
@@ -286,6 +434,7 @@
         }
         const hit = findNewCandidate();
         if (hit) {
+          sendProgressEvent(100, 'Video listo');
           finish({
             ok: true,
             eventDriven: true,
@@ -295,6 +444,12 @@
           });
           return;
         }
+        if (progressId) {
+          const prog = detectMediaRenderProgress(excludedCards);
+          if (prog && Number.isFinite(prog.percent)) {
+            reportProgress(prog.percent, prog.statusText);
+          }
+        }
         if (autoOpenCard) {
           const card = findFinishedFlowGroupCard(excludedCards);
           if (card) {
@@ -302,6 +457,7 @@
             const lastTs = clickedCardAt.get(key) || 0;
             if (Date.now() - lastTs > 2500) {
               clickedCardAt.set(key, Date.now());
+              reportProgress(99, 'Abriendo video listo…', true);
               try {
                 card.el.scrollIntoView({ block: 'center', behavior: 'instant' });
                 card.el.click();
@@ -323,11 +479,15 @@
       observer.observe(document.documentElement || document.body, {
         childList: true,
         subtree: true,
+        characterData: true,
         attributes: true,
-        attributeFilter: ['src', 'href', 'aria-label'],
+        attributeFilter: ['src', 'href', 'aria-label', 'aria-valuenow', 'aria-valuetext'],
       });
 
-      // Check immediately in case a finished card is already waiting in the grid
+      // Lightweight local fallback check (zero network unless percentage changes)
+      progressFallbackInterval = setInterval(() => checkNow(), 1500);
+
+      // Check immediately in case a finished card or progress indicator is already visible
       checkNow();
 
       timer = setTimeout(() => {
@@ -1089,6 +1249,7 @@
             excludeCardLabels: Array.isArray(msg.excludeCardLabels) ? msg.excludeCardLabels : [],
             autoOpenCard: msg.autoOpenCard !== false,
             timeoutMs: Number(msg.timeoutMs || 180_000),
+            progressId: String(msg.progressId || '').trim(),
           });
           sendResponse(waited);
           return;

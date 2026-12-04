@@ -199,6 +199,8 @@ export const REMOTE_MCP_TOOLS = [
         excludeCardLabels: { type: 'array', items: { type: 'string' }, description: 'Already-existing Flow card aria-labels to ignore.' },
         autoOpenCard: { type: 'boolean', description: 'Automatically click a newly finished Flow card to mount <video>.' },
         timeoutMs: { type: 'integer', minimum: 2000, maximum: 280000 },
+        progressUrl: { type: 'string', description: 'Optional HTTP/HTTPS webhook URL to receive live render percentage ticks (0-100).' },
+        progressToken: { type: 'string', description: 'Optional Bearer token for authenticating progressUrl POSTs.' },
       },
       required: ['tabId'],
       additionalProperties: false,

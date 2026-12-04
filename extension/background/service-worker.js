@@ -57,6 +57,7 @@ const pendingApprovals = new Map(); // approvalId -> { item, resolve, timer }
 const pendingHumanSteps = new Map(); // stepId -> { item, resolve, timer }
 const pendingDownloads = new Map(); // key -> { tabId, filename, resolve, reject, timer, downloadId }
 const tabLocks = new Map(); // tabId -> { agentId, name, role, acquiredAt, expiresAt }
+const activeMediaProgress = new Map(); // progressId -> { tabId, progressUrl, progressToken, principal, lastPct }
 
 async function loadState() {
   try {
@@ -686,14 +687,37 @@ async function handleRpc(method, params = {}) {
         err.code = domAuth.code;
         throw err;
       }
+
+      let progressId = '';
+      const rawProgressUrl = String(params.progressUrl || '').trim();
+      if (rawProgressUrl && /^https?:\/\//i.test(rawProgressUrl)) {
+        const progressHardBlock = isOriginBlocked(rawProgressUrl);
+        if (!progressHardBlock.blocked) {
+          progressId = crypto.randomUUID();
+          activeMediaProgress.set(progressId, {
+            tabId: tab.id,
+            progressUrl: rawProgressUrl,
+            progressToken: String(params.progressToken || '').trim(),
+            principal,
+            lastPct: null,
+          });
+        }
+      }
+
       setTabActive(tab.id, 'Esperando evento de video listo', principal);
-      const waited = await sendToTabContent(tab.id, {
-        type: 'abb_wait_for_media',
-        excludeUrls: Array.isArray(params.excludeUrls) ? params.excludeUrls : [],
-        excludeCardLabels: Array.isArray(params.excludeCardLabels) ? params.excludeCardLabels : [],
-        autoOpenCard: params.autoOpenCard !== false,
-        timeoutMs: Math.min(280_000, Math.max(5000, Number(params.timeoutMs || 180_000))),
-      });
+      let waited;
+      try {
+        waited = await sendToTabContent(tab.id, {
+          type: 'abb_wait_for_media',
+          excludeUrls: Array.isArray(params.excludeUrls) ? params.excludeUrls : [],
+          excludeCardLabels: Array.isArray(params.excludeCardLabels) ? params.excludeCardLabels : [],
+          autoOpenCard: params.autoOpenCard !== false,
+          timeoutMs: Math.min(280_000, Math.max(5000, Number(params.timeoutMs || 180_000))),
+          progressId,
+        });
+      } finally {
+        if (progressId) activeMediaProgress.delete(progressId);
+      }
       recordLocalAudit({
         principal,
         method,
@@ -1406,6 +1430,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      case 'abb_media_progress': {
+        const pid = String(msg.progressId || '').trim();
+        const rawPct = Number(msg.percent);
+        const statusText = String(msg.statusText || '').trim().slice(0, 120);
+        const entry = pid ? activeMediaProgress.get(pid) : null;
+        if (entry && (!sender?.tab?.id || sender.tab.id === entry.tabId) && Number.isFinite(rawPct)) {
+          const clamped = Math.max(0, Math.min(100, Math.round(rawPct)));
+          entry.lastPct = clamped;
+          setTabActive(entry.tabId, `Google Flow: ${clamped}%`, entry.principal);
+          const headers = { 'Content-Type': 'application/json' };
+          if (entry.progressToken) {
+            headers.Authorization = `Bearer ${entry.progressToken}`;
+          }
+          fetch(entry.progressUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              percent: clamped,
+              status_text: statusText || `${clamped}%`,
+              source: 'google_flow',
+              tab_id: entry.tabId,
+            }),
+          }).catch(() => {});
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+
       case 'abb_focus_tab': {
         if (msg.tabId) {
           const t = await chrome.tabs.get(msg.tabId);
@@ -1878,6 +1930,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   delete state.activeTabs[tabId];
   tabLocks.delete(tabId);
+  for (const [pid, entry] of activeMediaProgress.entries()) {
+    if (entry.tabId === tabId) activeMediaProgress.delete(pid);
+  }
   updateBadge();
 });
 
