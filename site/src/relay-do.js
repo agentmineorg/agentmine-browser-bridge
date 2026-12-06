@@ -1070,8 +1070,8 @@ export class WorkspaceRelayDO {
         return jsonRes({ ok: true, revokedId: agentId });
       }
 
-      // Issue pairing token for another browser
-      if (/^\/api\/v1\/workspaces\/[^/]+\/browsers\/pairing$/.test(pathname) && request.method === 'POST') {
+      // Issue pairing token for another browser (accept both /browsers and /browsers/pairing)
+      if (/^\/api\/v1\/workspaces\/[^/]+\/browsers(?:\/pairing)?$/.test(pathname) && request.method === 'POST') {
         if (![MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, MEMBER_ROLES.OPERATOR].includes(auth.principal.role)) {
           throw makeError(
             `Tu rol actual ("${auth.principal.role}") no puede vincular navegadores. Se requiere rol owner, admin u operator (token abb_usr_...).`,
@@ -1230,6 +1230,41 @@ export class WorkspaceRelayDO {
         });
         this._broadcastPoliciesToBrowsers();
         return jsonRes({ ok: true, policies: this._getPoliciesMap() });
+      }
+
+      // Upsert a single workspace domain policy via PUT /policies/:domain (used by extension abb_grant_app_access)
+      const putSinglePolicy = /^\/api\/v1\/workspaces\/[^/]+\/policies\/([^/]+)$/.exec(pathname);
+      if (putSinglePolicy && request.method === 'PUT') {
+        this._requireAdmin(auth);
+        const rawDomain = decodeURIComponent(putSinglePolicy[1]);
+        const host = normalizeDomainKey(rawDomain);
+        if (!host) throw makeError(`Dominio inválido: ${rawDomain}`, 'INVALID_DOMAIN', 400);
+        const hard = isOriginBlocked(`https://${host}`);
+        if (hard.blocked) throw makeError(hard.reason, 'ORIGIN_BLOCKED', 403);
+        const cfg = await request.json().catch(() => ({}));
+        const level = Object.values(RISK_LEVELS).includes(cfg?.level) ? cfg.level : RISK_LEVELS.CONFIRM;
+        const enabled = cfg?.enabled === false ? 0 : 1;
+        const now = new Date().toISOString();
+        this.ctx.storage.sql.exec(
+          `INSERT INTO policies (domain, enabled, level, updated_by, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(domain) DO UPDATE SET enabled = excluded.enabled, level = excluded.level, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+          host,
+          enabled,
+          level,
+          auth.principal.agentId,
+          now
+        );
+        this._recordAudit({
+          actor: auth.principal,
+          source: 'control_plane',
+          method: 'policies_updated',
+          domain: host,
+          status: 'ok',
+          detail: `${host}:${enabled ? level : 'disabled'}`,
+        });
+        this._broadcastPoliciesToBrowsers();
+        return jsonRes({ ok: true, domain: host, policies: this._getPoliciesMap() });
       }
 
       // Delete a single workspace domain policy (broadcasted live to connected extensions)
