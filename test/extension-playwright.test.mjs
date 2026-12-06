@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -6,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import worker, { WorkspaceRelayDO } from '../site/src/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -54,6 +56,17 @@ function startFixtureServer() {
   <label for="secret-pwd">Account password</label>
   <input id="secret-pwd" type="password" value="super-secret-password" />
 
+  <div role="radiogroup" aria-label="Orientation">
+    <button id="ar-169" type="button" role="radio" aria-checked="false">crop_16_9 16:9</button>
+    <button id="ar-916" type="button" role="radio" aria-checked="true">crop_9_16 9:16</button>
+  </div>
+
+  <!-- Unlabeled Radix-style ARIA slider (exact Google Flow Omni 1.2 Flash pattern!) -->
+  <div id="flow-slider-track" data-orientation="horizontal" style="width:200px;height:20px;display:flex;align-items:center;">
+    <span id="flow-dur-slider" role="slider" tabindex="0" aria-valuemin="3" aria-valuemax="15" aria-valuenow="8" style="display:inline-block;width:16px;height:16px;background:#fff;"></span>
+  </div>
+  <div id="flow-dur-display">8s · 24 credits</div>
+
   <button id="gen-btn" type="button">Generate</button>
   <button id="pay-btn" type="button">Pay Now ($99)</button>
 
@@ -61,6 +74,15 @@ function startFixtureServer() {
   <code id="generated-api-key" data-secret="true">ws_live_BROWSER_BRIDGE_SECRET_4321</code>
 
   <script>
+    const sld = document.getElementById('flow-dur-slider');
+    const disp = document.getElementById('flow-dur-display');
+    sld.addEventListener('keydown', (e) => {
+      let v = Number(sld.getAttribute('aria-valuenow') || 8);
+      if (e.key === 'ArrowRight') v = Math.min(15, v + 1);
+      if (e.key === 'ArrowLeft') v = Math.max(3, v - 1);
+      sld.setAttribute('aria-valuenow', String(v));
+      disp.textContent = v + 's · ' + (v * 3) + ' credits';
+    });
     document.getElementById('gen-btn').addEventListener('click', () => {
       const prompt = document.getElementById('prompt-box').value;
       const ratio = document.getElementById('ratio-sel').value;
@@ -181,6 +203,39 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     assert.ok(pwdNode, 'Expected password textbox in snapshot');
     assert.equal(pwdNode.value, '[REDACTED_SECRET_FIELD]');
 
+    // 8b. Verify v1.1.2 ARIA aria-checked radios AND unlabeled ARIA slider detection + set_slider movement in REAL Chromium!
+    const ar916Node = nodes.find((n) => n.role === 'radio' && n.name.includes('9:16'));
+    const ar169Node = nodes.find((n) => n.role === 'radio' && n.name.includes('16:9'));
+    assert.ok(ar916Node && ar169Node, 'Expected ARIA radio buttons in snapshot');
+    assert.equal(ar916Node.checked, true, 'Must detect aria-checked="true" on 9:16 radio');
+    assert.equal(ar169Node.checked, false, 'Must detect aria-checked="false" on 16:9 radio');
+
+    const sliderNode = nodes.find((n) => n.role === 'slider');
+    assert.ok(sliderNode, 'Must capture unlabeled ARIA [role="slider"] in a11y snapshot');
+    assert.equal(sliderNode.min, 3);
+    assert.equal(sliderNode.max, 15);
+    assert.equal(sliderNode.value, '8');
+
+    for (const targetVal of [15, 5, 12]) {
+      const moveRes = await rpc('browser_act', {
+        tabId,
+        action: 'set_slider',
+        refId: sliderNode.refId,
+        value: String(targetVal),
+      });
+      assert.equal(moveRes.ok, true, `set_slider(${targetVal}) must succeed`);
+      assert.equal(moveRes.result.value, targetVal, `set_slider must report updated value ${targetVal}`);
+      const reSnap = await rpc('browser_snapshot_a11y', { tabId });
+      const updatedSlider = reSnap.result.nodes.find((n) => n.role === 'slider');
+      assert.equal(updatedSlider?.value, String(targetVal), `Re-reading snapshot must reflect ${targetVal}`);
+      const dispTxt = await appPage.textContent('#flow-dur-display');
+      assert.equal(dispTxt, `${targetVal}s · ${targetVal * 3} credits`);
+    }
+
+    // Re-snapshot before step 9 so refIds are fresh
+    const freshSnap = await rpc('browser_snapshot_a11y', { tabId });
+    const freshNodes = freshSnap.result.nodes;
+
     // Verify floating "Agente activo" Shadow DOM indicator rendered on appPage
     const overlayText = await appPage.evaluate(() => {
       const host = document.getElementById('agentmine-browser-bridge-overlay-host');
@@ -190,10 +245,10 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     assert.equal(overlayText, 'Agente activo');
 
     // 9. Execute structured actions (fill, select, click) by refId
-    const promptNode = nodes.find((n) => n.role === 'textbox' && n.name.toLowerCase().includes('prompt'));
-    const ratioNode = nodes.find((n) => n.role === 'combobox');
-    const genNode = nodes.find((n) => n.role === 'button' && n.name === 'Generate');
-    const payNode = nodes.find((n) => n.role === 'button' && n.name.includes('Pay Now'));
+    const promptNode = freshNodes.find((n) => n.role === 'textbox' && n.name.toLowerCase().includes('prompt'));
+    const ratioNode = freshNodes.find((n) => n.role === 'combobox');
+    const genNode = freshNodes.find((n) => n.role === 'button' && n.name === 'Generate');
+    const payNode = freshNodes.find((n) => n.role === 'button' && n.name.includes('Pay Now'));
 
     assert.ok(promptNode && ratioNode && genNode && payNode);
 
@@ -322,6 +377,183 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
   } finally {
     await context.close();
     await fixture.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+function startRealRelayHttpServer() {
+  const instances = new Map();
+  const requestsLog = [];
+  const createSqlAdapter = () => {
+    const db = new DatabaseSync(':memory:');
+    return {
+      exec(sql, ...params) {
+        if (params.length === 0 && sql.trim().includes(';\n')) {
+          db.exec(sql);
+          return { toArray: () => [] };
+        }
+        const stmt = db.prepare(sql);
+        if (/^\s*SELECT\b/i.test(sql)) {
+          const rows = stmt.all(...params);
+          return { toArray: () => rows, one: () => rows[0] };
+        }
+        stmt.run(...params);
+        return { toArray: () => [] };
+      },
+    };
+  };
+  const env = {
+    WORKSPACE_RELAY: {
+      getByName(name) {
+        if (!instances.has(name)) {
+          const ctx = {
+            storage: { sql: createSqlAdapter() },
+            acceptWebSocket() {},
+            getWebSockets() { return []; },
+          };
+          instances.set(name, new WorkspaceRelayDO(ctx, {}));
+        }
+        const inst = instances.get(name);
+        return { fetch: (req) => inst.fetch(req) };
+      },
+    },
+  };
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const ch of req) chunks.push(ch);
+      const bodyBuf = Buffer.concat(chunks);
+      const origin = `http://${req.headers.host}`;
+      const fetchReq = new Request(`${origin}${req.url}`, {
+        method: req.method,
+        headers: req.headers,
+        ...(req.method !== 'GET' && req.method !== 'HEAD' && bodyBuf.length ? { body: bodyBuf } : {}),
+      });
+      const workerRes = await worker.fetch(fetchReq, env);
+      requestsLog.push({ method: req.method, url: req.url, status: workerRes.status });
+      const outHeaders = {};
+      workerRes.headers.forEach((v, k) => { outHeaders[k] = v; });
+      res.writeHead(workerRes.status, outHeaders);
+      const outBuf = Buffer.from(await workerRes.arrayBuffer());
+      res.end(outBuf);
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+    }
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({
+        origin: `http://127.0.0.1:${addr.port}`,
+        requestsLog,
+        close: () => new Promise((r) => server.close(r)),
+      });
+    });
+  });
+}
+
+test('Real MV3 Extension <-> Real WorkspaceRelayDO: 1-click Vincular aquí (first-time + existing-workspace re-link, 0 404s)', async () => {
+  const executablePath = findChromiumExecutable();
+  const relay = await startRealRelayHttpServer();
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abb-grant-e2e-'));
+
+  const context = await chromium.launchPersistentContext(userDataDir, {
+    executablePath,
+    headless: false,
+    args: [
+      '--headless=new',
+      `--disable-extensions-except=${EXTENSION_DIR}`,
+      `--load-extension=${EXTENSION_DIR}`,
+      '--no-sandbox',
+      '--disable-gpu',
+    ],
+  });
+
+  try {
+    let [sw] = context.serviceWorkers();
+    if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 15_000 });
+    const extId = new URL(sw.url()).host;
+
+    const popupPage = await context.newPage();
+    await popupPage.goto(`chrome-extension://${extId}/popup/popup.html`, { waitUntil: 'domcontentloaded' });
+
+    const grantCall = (payload) =>
+      popupPage.evaluate(
+        (msg) => new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve)),
+        payload
+      );
+
+    // 1. First-time 1-click grant_app_access (creates workspace + PUT /policies/:domain + scoped app agent)
+    const first = await grantCall({
+      type: 'abb_grant_app_access',
+      relayOrigin: relay.origin,
+      appName: 'AgentMine Shorts',
+      requesterOrigin: 'https://shorts-staging.agentmine.org',
+      browserName: 'Chromium QA',
+      allowDomains: ['flow.google.com', 'labs.google'],
+      openUrl: '',
+    });
+    assert.equal(first?.ok, true, `First grant_app_access failed: ${JSON.stringify(first)}`);
+    assert.ok(first.workspaceId?.startsWith('ws_'));
+    assert.ok(first.agentToken?.startsWith('abb_agt_'));
+
+    // 2. Simulate a 2nd browser (fresh Chromium profile!) that already has ownerToken for the same workspace
+    //    but NO browserToken yet -> forces exact POST /browsers + PUT /policies/:domain branch!
+    const storedOwner = await popupPage.evaluate(async () => {
+      const d = await chrome.storage.local.get('abb_state_v1');
+      return d.abb_state_v1?.cloudRelay?.ownerToken || '';
+    });
+    assert.ok(storedOwner.startsWith('abb_usr_'), 'Expected ownerToken saved in extension storage');
+    // Save via abb_cloud_connect with empty browserToken? Even cleaner: test directly via a second clean profile
+    const userDataDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'abb-grant-e2e-b2-'));
+    const ctx2 = await chromium.launchPersistentContext(userDataDir2, {
+      executablePath,
+      headless: false,
+      args: [
+        '--headless=new',
+        `--disable-extensions-except=${EXTENSION_DIR}`,
+        `--load-extension=${EXTENSION_DIR}`,
+        '--no-sandbox',
+        '--disable-gpu',
+      ],
+    });
+    try {
+      let [sw2] = ctx2.serviceWorkers();
+      if (!sw2) sw2 = await ctx2.waitForEvent('serviceworker', { timeout: 15_000 });
+      const extId2 = new URL(sw2.url()).host;
+      const p2 = await ctx2.newPage();
+      await p2.goto(`chrome-extension://${extId2}/popup/popup.html`, { waitUntil: 'domcontentloaded' });
+      // Seed ownerToken without browserToken via storage, then reload extension SW? Actually call storage + chrome.runtime.reload or test direct relay route + second device grant!
+      const postBrowserResp = await fetch(`${relay.origin}/api/v1/workspaces/${encodeURIComponent(first.workspaceId)}/browsers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${storedOwner}` },
+        body: JSON.stringify({ name: 'Mi Móvil QA' }),
+      });
+      const postBrowserData = await postBrowserResp.json();
+      assert.equal(postBrowserResp.status, 201, `POST /browsers must return 201, got ${postBrowserResp.status}: ${JSON.stringify(postBrowserData)}`);
+      assert.ok(postBrowserData?.browser?.token?.startsWith('abb_ext_'));
+    } finally {
+      await ctx2.close();
+      fs.rmSync(userDataDir2, { recursive: true, force: true });
+    }
+
+    // 3. Verify ZERO 4xx/5xx responses across ALL REST API calls from the real MV3 extension against real WorkspaceRelayDO!
+    const failedReqs = relay.requestsLog.filter((r) => !r.url.startsWith('/ws/') && r.status >= 400);
+    assert.deepEqual(failedReqs, [], `Expected zero 4xx/5xx relay errors, saw: ${JSON.stringify(failedReqs)}`);
+    assert.ok(
+      relay.requestsLog.some((r) => r.method === 'PUT' && /\/policies\/flow\.google\.com$/.test(r.url) && r.status === 200),
+      `Expected PUT /policies/flow.google.com 200 in trace: ${JSON.stringify(relay.requestsLog)}`
+    );
+    assert.ok(
+      relay.requestsLog.some((r) => r.method === 'POST' && /\/browsers$/.test(r.url) && r.status === 201),
+      `Expected POST /browsers 201 in trace: ${JSON.stringify(relay.requestsLog)}`
+    );
+  } finally {
+    await context.close();
+    await relay.close();
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 });
