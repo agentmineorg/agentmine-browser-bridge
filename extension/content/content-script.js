@@ -55,6 +55,8 @@
       if (['button', 'submit', 'reset'].includes(type)) return 'button';
       if (type === 'checkbox') return 'checkbox';
       if (type === 'radio') return 'radio';
+      if (type === 'range') return 'slider';
+      if (type === 'number') return 'spinbutton';
       if (type === 'search') return 'searchbox';
       return 'textbox';
     }
@@ -525,8 +527,8 @@
       if (!role) continue;
 
       const name = getAccessibleName(el);
-      // Skip empty generic headings/containers
-      if (!name && !['textbox', 'combobox', 'searchbox', 'video', 'checkbox', 'radio'].includes(role)) {
+      // Skip empty generic headings/containers (NEVER skip form controls or ARIA sliders/spinbuttons!)
+      if (!name && !['textbox', 'combobox', 'searchbox', 'video', 'checkbox', 'radio', 'slider', 'spinbutton'].includes(role)) {
         continue;
       }
 
@@ -547,7 +549,24 @@
         node.disabled = true;
       }
       if (role === 'checkbox' || role === 'radio') {
-        node.checked = Boolean(el.checked);
+        node.checked = Boolean(
+          el.checked ||
+          el.getAttribute('aria-checked') === 'true' ||
+          el.getAttribute('data-state') === 'checked' ||
+          el.getAttribute('data-state') === 'on'
+        );
+      }
+      if (role === 'slider' || role === 'spinbutton') {
+        const minAttr = el.getAttribute('aria-valuemin') ?? el.getAttribute('min');
+        const maxAttr = el.getAttribute('aria-valuemax') ?? el.getAttribute('max');
+        const nowAttr = el.getAttribute('aria-valuenow') ?? (el.tagName.toLowerCase() === 'input' ? el.value : null);
+        const stepAttr = el.getAttribute('step');
+        const valText = el.getAttribute('aria-valuetext');
+        if (minAttr !== null && minAttr !== '') node.min = Number(minAttr);
+        if (maxAttr !== null && maxAttr !== '') node.max = Number(maxAttr);
+        if (nowAttr !== null && nowAttr !== '') node.value = String(nowAttr);
+        if (stepAttr !== null && stepAttr !== '') node.step = Number(stepAttr);
+        if (valText) node.valueText = String(valText).slice(0, 80);
       }
       if (role === 'textbox' || role === 'searchbox' || role === 'combobox') {
         if (isSecretLikeElement(el)) {
@@ -598,6 +617,75 @@
     }
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  async function setSliderValue(el, rawValue) {
+    const targetNum = Number(String(rawValue ?? '').replace(/[^\d.-]/g, ''));
+    if (!Number.isFinite(targetNum)) {
+      throw new Error(`Valor numérico inválido para slider: "${rawValue}"`);
+    }
+    const minVal = Number(el.getAttribute('aria-valuemin') ?? el.getAttribute('min') ?? 0);
+    const maxVal = Number(el.getAttribute('aria-valuemax') ?? el.getAttribute('max') ?? 100);
+    const clamped = Math.max(
+      Number.isFinite(minVal) ? minVal : targetNum,
+      Math.min(Number.isFinite(maxVal) ? maxVal : targetNum, targetNum)
+    );
+    const readNow = () => {
+      const raw = el.getAttribute('aria-valuenow') ?? (el.tagName.toLowerCase() === 'input' ? el.value : null);
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : null;
+    };
+    const prevVal = readNow();
+    el.focus();
+
+    // 1. Native <input type="range"> (or hidden range sibling inside same slider root)
+    const rangeInput =
+      el.tagName.toLowerCase() === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'range'
+        ? el
+        : el.closest('[data-orientation], [role="group"], div')?.querySelector('input[type="range"]') || null;
+    if (rangeInput) {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      if (setter) setter.call(rangeInput, String(clamped));
+      else rangeInput.value = String(clamped);
+      rangeInput.dispatchEvent(new Event('input', { bubbles: true }));
+      rangeInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    }
+
+    // 2. ARIA / Radix UI custom slider: step cleanly via ArrowRight / ArrowLeft (guaranteed React/Radix state sync!)
+    let cur = readNow();
+    if (cur !== null && Math.abs(cur - clamped) >= 0.5) {
+      const maxSteps = Math.min(80, Math.ceil(Math.abs(maxVal - minVal)) + 4);
+      for (let i = 0; i < maxSteps; i += 1) {
+        cur = readNow();
+        if (cur === null || Math.abs(cur - clamped) < 0.5) break;
+        const key = cur < clamped ? 'ArrowRight' : 'ArrowLeft';
+        const code = key;
+        const keyCode = key === 'ArrowRight' ? 39 : 37;
+        el.dispatchEvent(new KeyboardEvent('keydown', { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true }));
+        el.dispatchEvent(new KeyboardEvent('keyup', { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    }
+
+    // 3. Fallback: pointer click at exact horizontal ratio on slider track if keyboard didn't move it
+    cur = readNow();
+    if (cur !== null && Math.abs(cur - clamped) >= 0.5 && Number.isFinite(minVal) && Number.isFinite(maxVal) && maxVal > minVal) {
+      const track = el.closest('[data-orientation="horizontal"]') || el.parentElement || el;
+      const rect = track.getBoundingClientRect();
+      if (rect.width > 10) {
+        const ratio = Math.max(0, Math.min(1, (clamped - minVal) / (maxVal - minVal)));
+        const clientX = rect.left + rect.width * ratio;
+        const clientY = rect.top + rect.height / 2;
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+          const Evt = type.startsWith('pointer') ? PointerEvent : MouseEvent;
+          track.dispatchEvent(new Evt(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0, buttons: 1 }));
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+
+    return { previousValue: prevVal, value: readNow() ?? clamped, target: clamped };
   }
 
   async function runStructuredAction({ action, refId, value, timeoutMs = 15000 }) {
@@ -654,6 +742,11 @@
     if (action === 'click') {
       el.click();
       return { ok: true, status: 'clicked', refId, label };
+    }
+
+    if (action === 'set_slider' || (action === 'fill' && inferRole(el) === 'slider')) {
+      const sliderRes = await setSliderValue(el, value);
+      return { ok: true, status: 'slider_set', refId, label, ...sliderRes };
     }
 
     if (action === 'fill') {
