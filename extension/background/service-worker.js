@@ -507,6 +507,7 @@ async function handleRpc(method, params = {}) {
       const snap = await sendToTabContent(tab.id, {
         type: 'abb_snapshot_a11y',
         maxNodes: params.maxNodes || 180,
+        includePopoverDebug: Boolean(params.includePopoverDebug),
       });
       recordLocalAudit({ principal, method, tabId: tab.id, domain: policy.hostname, status: 'ok', detail: `${snap?.nodes?.length || 0} nodes` });
       return {

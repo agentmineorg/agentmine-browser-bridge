@@ -31,21 +31,78 @@
     return `${str.slice(0, 4)}••••${str.slice(-4)}`;
   }
 
-  function isElementVisible(el) {
+  function isSliderLikeElement(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
-    if (el.id === OVERLAY_HOST_ID || el.closest(`#${OVERLAY_HOST_ID}`)) return false;
+    const tag = el.tagName.toLowerCase();
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    if (role === 'slider' || role === 'spinbutton') return true;
+    if (tag === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'range') return true;
+    if (tag.includes('slider')) return true;
+    if (el.hasAttribute('aria-valuenow') && role !== 'progressbar' && role !== 'meter') return true;
+    return false;
+  }
+
+  function getVisualParent(el) {
+    if (!el) return null;
+    if (el.parentElement) return el.parentElement;
+    const root = el.getRootNode && el.getRootNode();
+    return root && root.host ? root.host : null;
+  }
+
+  function isElementVisible(el, { allowZeroOpacity = false } = {}) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    if (el.id === OVERLAY_HOST_ID || el.closest?.(`#${OVERLAY_HOST_ID}`)) return false;
+    if (el.id === 'agentmine-browser-bridge-pairing-modal-host' || el.closest?.('#agentmine-browser-bridge-pairing-modal-host')) return false;
     const style = window.getComputedStyle(el);
-    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+    if (!style || style.display === 'none' || style.visibility === 'hidden') {
+      return false;
+    }
+    if (!allowZeroOpacity && style.opacity === '0') {
       return false;
     }
     const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    if (rect.width > 0 && rect.height > 0) return true;
+    if (allowZeroOpacity) {
+      // Visually hidden / overlaid <input type="range"> or slider thumb inside a visible slider track
+      let cur = getVisualParent(el);
+      for (let depth = 0; cur && depth < 4; depth += 1) {
+        const ps = window.getComputedStyle(cur);
+        const pr = cur.getBoundingClientRect();
+        if (ps && ps.display !== 'none' && ps.visibility !== 'hidden' && ps.opacity !== '0' && pr.width > 8 && pr.height > 4) {
+          return true;
+        }
+        cur = getVisualParent(cur);
+      }
+    }
+    return false;
+  }
+
+  function queryAllDeep(root, selector) {
+    const out = [];
+    const seen = new Set();
+    const visit = (node) => {
+      if (!node || typeof node.querySelectorAll !== 'function') return;
+      for (const match of node.querySelectorAll(selector)) {
+        if (!seen.has(match)) {
+          seen.add(match);
+          out.push(match);
+        }
+      }
+      for (const el of node.querySelectorAll('*')) {
+        if (el.id === OVERLAY_HOST_ID || el.id === 'agentmine-browser-bridge-pairing-modal-host') continue;
+        if (el.shadowRoot) visit(el.shadowRoot);
+      }
+    };
+    visit(root);
+    return out;
   }
 
   function inferRole(el) {
     const explicit = el.getAttribute('role');
     if (explicit) return explicit.toLowerCase();
     const tag = el.tagName.toLowerCase();
+    if (tag.includes('slider')) return 'slider';
+    if (el.hasAttribute('aria-valuenow') && tag !== 'progress' && tag !== 'meter') return 'slider';
     if (tag === 'button') return 'button';
     if (tag === 'a' && el.hasAttribute('href')) return 'link';
     if (tag === 'textarea') return 'textbox';
@@ -498,7 +555,66 @@
     });
   }
 
-  function buildA11ySnapshot(maxNodes = 180) {
+  function collectPopoverDebugSummary() {
+    // Safe read-only structural summary of open popovers/menus/dialogs (redacts secrets)
+    const roots = [
+      ...document.querySelectorAll('[data-radix-popper-content-wrapper], [role="dialog"], [role="menu"], [data-state="open"]'),
+    ].filter((el) => isElementVisible(el) && el.id !== OVERLAY_HOST_ID && !el.closest(`#${OVERLAY_HOST_ID}`));
+    // Also check common ancestor of visible radiogroups (covers Flow settings popover)
+    const radioGroups = [...document.querySelectorAll('[role="radiogroup"]')].filter((el) => isElementVisible(el));
+    if (radioGroups.length > 0) {
+      let common = radioGroups[0].parentElement;
+      while (common && common !== document.body && !radioGroups.every((rg) => common.contains(rg))) {
+        common = common.parentElement;
+      }
+      if (common && common !== document.body && !roots.includes(common)) {
+        roots.push(common);
+      }
+    }
+    const target = roots[roots.length - 1];
+    if (!target) return null;
+    const rawText = (target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+    const interesting = queryAllDeep(
+      target,
+      'input, [role], [aria-valuenow], [aria-valuemin], [aria-valuemax], [data-orientation], button, select, textarea, span[tabindex], div[tabindex]'
+    )
+      .slice(0, 80)
+      .map((el) => {
+        const st = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        const tag = el.tagName.toLowerCase();
+        const isSecret = isSecretLikeElement(el);
+        return {
+          tag,
+          type: el.getAttribute('type') || undefined,
+          role: el.getAttribute('role') || undefined,
+          ariaLabel: el.getAttribute('aria-label') || undefined,
+          ariaValueNow: el.getAttribute('aria-valuenow') || undefined,
+          ariaValueMin: el.getAttribute('aria-valuemin') || undefined,
+          ariaValueMax: el.getAttribute('aria-valuemax') || undefined,
+          ariaValueText: el.getAttribute('aria-valuetext') || undefined,
+          ariaHidden: el.getAttribute('aria-hidden') || undefined,
+          dataOrientation: el.getAttribute('data-orientation') || undefined,
+          dataState: el.getAttribute('data-state') || undefined,
+          min: el.getAttribute('min') || undefined,
+          max: el.getAttribute('max') || undefined,
+          value: isSecret ? '[REDACTED]' : tag === 'input' ? String(el.value ?? '').slice(0, 40) : undefined,
+          text: isSecret ? '[REDACTED]' : (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60) || undefined,
+          opacity: st?.opacity,
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+        };
+      });
+    return {
+      containerTag: target.tagName.toLowerCase(),
+      containerRole: target.getAttribute('role') || undefined,
+      text: rawText,
+      controlCount: interesting.length,
+      controls: interesting,
+    };
+  }
+
+  function buildA11ySnapshot(maxNodes = 180, { includePopoverDebug = false } = {}) {
     refMap.clear();
     const nodes = [];
     let counter = 0;
@@ -510,6 +626,7 @@
       'textarea',
       'select',
       '[role]',
+      '[aria-valuenow]',
       '[contenteditable="true"]',
       'h1, h2, h3',
       'video',
@@ -517,16 +634,22 @@
       'code',
     ].join(',');
 
-    const elements = document.querySelectorAll(selector);
+    const elements = queryAllDeep(document, selector);
     for (const el of elements) {
       if (nodes.length >= maxNodes) break;
-      if (!isElementVisible(el)) continue;
-      if (el.getAttribute('aria-hidden') === 'true') continue;
+      const sliderLike = isSliderLikeElement(el);
+      if (!isElementVisible(el, { allowZeroOpacity: sliderLike })) continue;
+      if (!sliderLike && el.getAttribute('aria-hidden') === 'true') continue;
 
       const role = inferRole(el) || (el.hasAttribute('data-secret') ? 'code' : null);
       if (!role) continue;
 
-      const name = getAccessibleName(el);
+      let name = getAccessibleName(el);
+      if (!name && sliderLike) {
+        const parent = getVisualParent(el);
+        const parentText = (parent?.innerText || parent?.textContent || '').replace(/\s+/g, ' ').trim();
+        if (parentText && parentText.length <= 80) name = parentText;
+      }
       // Skip empty generic headings/containers (NEVER skip form controls or ARIA sliders/spinbuttons!)
       if (!name && !['textbox', 'combobox', 'searchbox', 'video', 'checkbox', 'radio', 'slider', 'spinbutton'].includes(role)) {
         continue;
@@ -559,7 +682,11 @@
       if (role === 'slider' || role === 'spinbutton') {
         const minAttr = el.getAttribute('aria-valuemin') ?? el.getAttribute('min');
         const maxAttr = el.getAttribute('aria-valuemax') ?? el.getAttribute('max');
-        const nowAttr = el.getAttribute('aria-valuenow') ?? (el.tagName.toLowerCase() === 'input' ? el.value : null);
+        const nowAttr =
+          el.getAttribute('aria-valuenow') ??
+          (el.tagName.toLowerCase() === 'input' || typeof el.value === 'number' || typeof el.value === 'string'
+            ? el.value
+            : null);
         const stepAttr = el.getAttribute('step');
         const valText = el.getAttribute('aria-valuetext');
         if (minAttr !== null && minAttr !== '') node.min = Number(minAttr);
@@ -587,7 +714,7 @@
       nodes.push(node);
     }
 
-    return {
+    const result = {
       url: window.location.href,
       title: document.title || '',
       nodeCount: nodes.length,
@@ -595,6 +722,10 @@
       humanChallenge: detectHumanChallenge(),
       media: detectMediaInfo(),
     };
+    if (includePopoverDebug) {
+      result.popoverDebug = collectPopoverDebugSummary();
+    }
+    return result;
   }
 
   function setInputValue(el, value) {
@@ -631,24 +762,35 @@
       Math.min(Number.isFinite(maxVal) ? maxVal : targetNum, targetNum)
     );
     const readNow = () => {
-      const raw = el.getAttribute('aria-valuenow') ?? (el.tagName.toLowerCase() === 'input' ? el.value : null);
+      const raw =
+        el.getAttribute('aria-valuenow') ??
+        (el.tagName.toLowerCase() === 'input' || typeof el.value === 'number' || typeof el.value === 'string'
+          ? el.value
+          : null);
       const n = Number(raw);
       return Number.isFinite(n) ? n : null;
     };
     const prevVal = readNow();
     el.focus();
 
-    // 1. Native <input type="range"> (or hidden range sibling inside same slider root)
+    // 1. Native <input type="range"> (direct, inside shadowRoot, or hidden range sibling inside same slider root)
     const rangeInput =
       el.tagName.toLowerCase() === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'range'
         ? el
-        : el.closest('[data-orientation], [role="group"], div')?.querySelector('input[type="range"]') || null;
+        : el.shadowRoot?.querySelector('input[type="range"]') ||
+          el.closest?.('[data-orientation], [role="group"], div')?.querySelector('input[type="range"]') ||
+          null;
     if (rangeInput) {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
       if (setter) setter.call(rangeInput, String(clamped));
       else rangeInput.value = String(clamped);
-      rangeInput.dispatchEvent(new Event('input', { bubbles: true }));
-      rangeInput.dispatchEvent(new Event('change', { bubbles: true }));
+      rangeInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      rangeInput.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    } else if (el.tagName.toLowerCase().includes('slider') && 'value' in el) {
+      el.value = clamped;
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
       await new Promise((r) => setTimeout(r, 40));
     }
 
@@ -662,8 +804,8 @@
         const key = cur < clamped ? 'ArrowRight' : 'ArrowLeft';
         const code = key;
         const keyCode = key === 'ArrowRight' ? 39 : 37;
-        el.dispatchEvent(new KeyboardEvent('keydown', { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true }));
-        el.dispatchEvent(new KeyboardEvent('keyup', { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true, composed: true }));
+        el.dispatchEvent(new KeyboardEvent('keyup', { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true, composed: true }));
         await new Promise((r) => setTimeout(r, 20));
       }
     }
@@ -671,7 +813,7 @@
     // 3. Fallback: pointer click at exact horizontal ratio on slider track if keyboard didn't move it
     cur = readNow();
     if (cur !== null && Math.abs(cur - clamped) >= 0.5 && Number.isFinite(minVal) && Number.isFinite(maxVal) && maxVal > minVal) {
-      const track = el.closest('[data-orientation="horizontal"]') || el.parentElement || el;
+      const track = el.closest?.('[data-orientation="horizontal"]') || getVisualParent(el) || el;
       const rect = track.getBoundingClientRect();
       if (rect.width > 10) {
         const ratio = Math.max(0, Math.min(1, (clamped - minVal) / (maxVal - minVal)));
@@ -679,7 +821,7 @@
         const clientY = rect.top + rect.height / 2;
         for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
           const Evt = type.startsWith('pointer') ? PointerEvent : MouseEvent;
-          track.dispatchEvent(new Evt(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0, buttons: 1 }));
+          track.dispatchEvent(new Evt(type, { bubbles: true, cancelable: true, composed: true, clientX, clientY, button: 0, buttons: 1 }));
         }
         await new Promise((r) => setTimeout(r, 50));
       }
@@ -1299,7 +1441,9 @@
           return;
         }
         case 'abb_snapshot_a11y': {
-          const snap = buildA11ySnapshot(msg.maxNodes || 180);
+          const snap = buildA11ySnapshot(msg.maxNodes || 180, {
+            includePopoverDebug: Boolean(msg.includePopoverDebug),
+          });
           sendResponse(snap);
           return;
         }

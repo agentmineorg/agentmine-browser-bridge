@@ -61,11 +61,17 @@ function startFixtureServer() {
     <button id="ar-916" type="button" role="radio" aria-checked="true">crop_9_16 9:16</button>
   </div>
 
-  <!-- Unlabeled Radix-style ARIA slider (exact Google Flow Omni 1.2 Flash pattern!) -->
+  <!-- Unlabeled Radix-style ARIA slider -->
   <div id="flow-slider-track" data-orientation="horizontal" style="width:200px;height:20px;display:flex;align-items:center;">
     <span id="flow-dur-slider" role="slider" tabindex="0" aria-valuemin="3" aria-valuemax="15" aria-valuenow="8" style="display:inline-block;width:16px;height:16px;background:#fff;"></span>
   </div>
   <div id="flow-dur-display">8s · 24 credits</div>
+
+  <!-- Angular Material <mat-slider> opacity:0 <input type="range"> (exact real Google Flow Omni 1.2 Flash pattern!) -->
+  <div id="mat-slider-wrap" style="width:280px;height:44px;position:relative;">
+    <input id="mat-dur-range" type="range" aria-label="Longitud" min="0" max="12" step="1" value="5" style="opacity:0;width:280px;height:44px;" />
+  </div>
+  <div id="mat-dur-display">Longitud 8 s</div>
 
   <button id="gen-btn" type="button">Generate</button>
   <button id="pay-btn" type="button">Pay Now ($99)</button>
@@ -82,6 +88,11 @@ function startFixtureServer() {
       if (e.key === 'ArrowLeft') v = Math.max(3, v - 1);
       sld.setAttribute('aria-valuenow', String(v));
       disp.textContent = v + 's · ' + (v * 3) + ' credits';
+    });
+    const matRange = document.getElementById('mat-dur-range');
+    const matDisp = document.getElementById('mat-dur-display');
+    matRange.addEventListener('input', () => {
+      matDisp.textContent = 'Longitud ' + (Number(matRange.value) + 3) + ' s';
     });
     document.getElementById('gen-btn').addEventListener('click', () => {
       const prompt = document.getElementById('prompt-box').value;
@@ -230,6 +241,21 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
       assert.equal(updatedSlider?.value, String(targetVal), `Re-reading snapshot must reflect ${targetVal}`);
       const dispTxt = await appPage.textContent('#flow-dur-display');
       assert.equal(dispTxt, `${targetVal}s · ${targetVal * 3} credits`);
+    }
+
+    // 8c. Verify opacity:0 Angular Material <input type="range" aria-label="Longitud" min="0" max="12"> is captured & driven!
+    const matSnap = await rpc('browser_snapshot_a11y', { tabId });
+    const matSlider = matSnap.result.nodes.find((n) => n.role === 'slider' && n.name === 'Longitud');
+    assert.ok(matSlider, 'Must capture opacity:0 Angular Material range slider');
+    assert.equal(matSlider.min, 0);
+    assert.equal(matSlider.max, 12);
+    assert.equal(matSlider.value, '5');
+    for (const [idx, expectedSec] of [[12, 15], [7, 10], [0, 3]]) {
+      const mr = await rpc('browser_act', { tabId, action: 'set_slider', refId: matSlider.refId, value: String(idx) });
+      assert.equal(mr.ok, true);
+      assert.equal(mr.result.value, idx);
+      const mt = await appPage.textContent('#mat-dur-display');
+      assert.equal(mt, `Longitud ${expectedSec} s`);
     }
 
     // Re-snapshot before step 9 so refIds are fresh
