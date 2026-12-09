@@ -147,18 +147,28 @@ export function listFlowMediaCards(nodes = []) {
 }
 
 export function parseCreditsFromNodes(nodes = []) {
+  const candidates = [];
   for (const n of nodes || []) {
     const text = [n?.name, n?.text, n?.label].filter(Boolean).join(' ').trim();
     if (!text) continue;
+    const role = String(n?.role || '').toLowerCase();
+    const isBalanceContext = /cuenta|saldo|balance|disponible|remaining|ultra|pro|plan|membres/i.test(text);
     const match = /(\d[\d,.]*)\s*(credits?|cr[eé]ditos?|pts?|points?|puntos?)/i.exec(text)
       || /(credits?|cr[eé]ditos?)\s*[:·-]?\s*(\d[\d,.]*)/i.exec(text);
     if (match) {
       const rawNum = /^\d/.test(match[1]) ? match[1] : match[2];
-      const value = Number(String(rawNum).replace(/,/g, ''));
+      const value = Number(String(rawNum).replace(/[,.]/g, ''));
       if (Number.isFinite(value)) {
-        return { credits: value, rawText: text, refId: n.refId || null };
+        // Ignore small per-clip generation cost buttons (e.g. "10 créditos") when not an account balance label
+        if (!isBalanceContext && role === 'button' && value <= 50) continue;
+        candidates.push({ credits: value, rawText: text, refId: n.refId || null, score: isBalanceContext ? 10 : value >= 100 ? 5 : 1 });
       }
     }
+  }
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.score - a.score || b.credits - a.credits);
+    const top = candidates[0];
+    return { credits: top.credits, rawText: top.rawText, refId: top.refId };
   }
   return { credits: null, rawText: '', refId: null };
 }
@@ -809,7 +819,8 @@ export function createGoogleFlowDriver({
           await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: submitRes.node.refId });
 
           // Poll until media is TRULY ready (never jump to download while Flow is still rendering!)
-          const deadline = Date.now() + Math.max(15_000, Number(timeoutSec || 240) * 1000);
+          const pollStartedAt = Date.now();
+          const deadline = pollStartedAt + Math.max(15_000, Number(timeoutSec || 240) * 1000);
           let readyNode = null;
           let matchedCard = null;
           let directMediaUrl = '';
@@ -847,6 +858,9 @@ export function createGoogleFlowDriver({
                 readyNode = detailDl;
                 break;
               }
+              const elapsedSec = Math.max(1, Math.round((Date.now() - pollStartedAt) / 1000));
+              lastPct = Math.min(88, Math.max(lastPct, 45 + Math.round(elapsedSec * 0.4)));
+              emit(lastPct, `Renderizando video en Google Flow (${elapsedSec}s)…`);
               continue;
             }
 
