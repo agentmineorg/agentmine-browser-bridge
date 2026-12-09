@@ -614,6 +614,20 @@ export function createGoogleFlowDriver({
             snap = await snapshotTab(tab.tabId);
           }
 
+          // If the tab was left inside a clip detail view (/edit/...), click Back to return to the project editor first!
+          if (/\/edit\//i.test(String(snap.url || ''))) {
+            const backBtn = matchSnapshotNode(snap.nodes, {
+              role: 'button',
+              hints: ['botón atrás', 'volver a la página anterior', 'atrás', 'back'],
+              skipDisabled: true,
+            });
+            if (backBtn) {
+              await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: backBtn.refId }).catch(() => {});
+              await sleep(700);
+              snap = await snapshotTab(tab.tabId);
+            }
+          }
+
           // Enter a project if on landing page
           let promptRes = await resolveStepNode({
             stepKey: 'prompt_input',
@@ -794,11 +808,14 @@ export function createGoogleFlowDriver({
           emit(40, 'Generando video en Google Flow…');
           await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: submitRes.node.refId });
 
-          // Poll until media ready or new card appears
+          // Poll until media is TRULY ready (never jump to download while Flow is still rendering!)
           const deadline = Date.now() + Math.max(15_000, Number(timeoutSec || 240) * 1000);
           let readyNode = null;
           let matchedCard = null;
+          let directMediaUrl = '';
+          let openedEditView = false;
           let lastPct = 42;
+          let cardAppearCount = 0;
 
           while (Date.now() < deadline) {
             await sleep(pollIntervalMs);
@@ -811,30 +828,88 @@ export function createGoogleFlowDriver({
                 message: snap.humanChallenge.reason || 'Verificación humana requerida durante la generación.',
               };
             }
+
+            // If we already navigated into /edit/<clipId>, check if signed <video> mediaUrl is mounted and ready!
+            if (/\/edit\//i.test(String(snap.url || ''))) {
+              openedEditView = true;
+              const mediaUrl = Array.isArray(snap.media?.mediaUrls) ? snap.media.mediaUrls.find((u) => /^https?:\/\//i.test(String(u || ''))) : '';
+              const detailDl = matchSnapshotNode(snap.nodes, {
+                role: 'button',
+                hints: ['descargar contenido multimedia', 'download media', ...activeHealer.getHints('download_button')],
+                skipDisabled: true,
+              });
+              if (mediaUrl) {
+                directMediaUrl = mediaUrl;
+                readyNode = detailDl || readyNode;
+                break;
+              }
+              if (snap.media?.ready && detailDl) {
+                readyNode = detailDl;
+                break;
+              }
+              continue;
+            }
+
             const pctNode = snap.nodes.find((n) => /\b(\d{1,3})%/.test(String(n.name || n.text || '')));
             if (pctNode) {
               const m = /\b(\d{1,3})%/.exec(String(pctNode.name || pctNode.text || ''));
               if (m) {
-                lastPct = Math.min(88, Math.max(lastPct, 40 + Math.round(Number(m[1]) * 0.45)));
-                emit(lastPct, `Renderizando en Google Flow (${m[1]}%)…`);
+                const rawPct = Number(m[1]);
+                lastPct = Math.min(88, Math.max(lastPct, 40 + Math.round(rawPct * 0.45)));
+                emit(lastPct, `Renderizando en Google Flow (${rawPct}%)…`);
+                if (rawPct < 100) continue;
               }
             }
+
             const newCards = listFlowMediaCards(snap.nodes).filter((c) => !beforeCards.has(c.name.toLowerCase()));
             if (newCards.length > 0) {
               matchedCard = newCards[0];
-              // Pick the Download button belonging specifically to the NEW card!
-              const gIdx = snap.nodes.findIndex((n) => n.refId === matchedCard.groupRefId);
-              const cardWindow = gIdx >= 0 ? snap.nodes.slice(gIdx, gIdx + 8) : snap.nodes;
-              const cardDl = matchSnapshotNode(cardWindow, {
-                role: 'button',
-                hints: activeHealer.getHints('download_button'),
-                skipDisabled: true,
-              });
-              if (cardDl) {
-                readyNode = cardDl;
-                break;
+              cardAppearCount += 1;
+              // Open the new card (/edit/<clipId>) so Google Flow mounts the <video> and exposes the signed MP4 URL + real download button!
+              if (matchedCard.groupRefId) {
+                emit(89, 'Abriendo clip terminado en Google Flow…');
+                await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: matchedCard.groupRefId }).catch(() => {});
+                await sleep(1000);
+                const detailSnap = await snapshotTab(tab.tabId);
+                if (/\/edit\//i.test(String(detailSnap.url || ''))) {
+                  snap = detailSnap;
+                  openedEditView = true;
+                  const mediaUrl = Array.isArray(detailSnap.media?.mediaUrls)
+                    ? detailSnap.media.mediaUrls.find((u) => /^https?:\/\//i.test(String(u || '')))
+                    : '';
+                  const detailDl = matchSnapshotNode(detailSnap.nodes, {
+                    role: 'button',
+                    hints: ['descargar contenido multimedia', 'download media', ...activeHealer.getHints('download_button')],
+                    skipDisabled: true,
+                  });
+                  if (mediaUrl) {
+                    directMediaUrl = mediaUrl;
+                    readyNode = detailDl;
+                    break;
+                  }
+                  if (detailSnap.media?.ready && detailDl) {
+                    readyNode = detailDl;
+                    break;
+                  }
+                  continue;
+                }
+              }
+              // Fallback if card doesn't navigate to /edit/ (e.g. non-standard layout or mock)
+              if (cardAppearCount >= 2) {
+                const gIdx = snap.nodes.findIndex((n) => n.refId === matchedCard.groupRefId);
+                const cardWindow = gIdx >= 0 ? snap.nodes.slice(gIdx, gIdx + 8) : snap.nodes;
+                const cardDl = matchSnapshotNode(cardWindow, {
+                  role: 'button',
+                  hints: activeHealer.getHints('download_button'),
+                  skipDisabled: true,
+                });
+                if (cardDl) {
+                  readyNode = cardDl;
+                  break;
+                }
               }
             }
+
             if (beforeCards.size === 0) {
               const dlNode = matchSnapshotNode(snap.nodes, {
                 role: 'button',
@@ -848,45 +923,85 @@ export function createGoogleFlowDriver({
             }
           }
 
-          if (!readyNode) {
+          if (!directMediaUrl && !readyNode) {
             return {
               ok: false,
               status: 'timeout',
               tabId: tab.tabId,
-              message: `Tiempo de espera agotado (${timeoutSec}s) esperando descarga en Google Flow.`,
+              message: `Tiempo de espera agotado (${timeoutSec}s) esperando que termine el render en Google Flow.`,
             };
           }
 
           emit(92, 'Descargando MP4 desde Google Flow…');
           const resolvedOutput = outputPath || path.join('/tmp', `flow-${Date.now()}.mp4`);
           fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true });
-          let downloadSettled = false;
-          const dlPromise = callBridge('browser_download_to', {
-            tabId: tab.tabId,
-            destinationDir: path.dirname(resolvedOutput),
-            filename: path.basename(resolvedOutput),
-            timeoutSec: 120,
-          }).then((r) => {
-            downloadSettled = true;
-            return r;
-          });
-          await sleep(150);
-          await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: readyNode.refId });
-          await sleep(500);
-          // If Google Flow opened a download-quality submenu (e.g., Original / 720p / 360p / MP4), pick the matching item!
-          if (!downloadSettled) {
-            const menuSnap = await snapshotTab(tab.tabId).catch(() => ({ nodes: [] }));
-            const menuItem = matchSnapshotNode(menuSnap.nodes, {
-              role: 'button',
-              hints: ['original', '720p', '360p', 'mp4', 'video', 'descargar video', 'download video'],
-              excludeHints: ['gif', 'upscale', 'mejorar', '1080p', '4k', 'papelera', 'trash', 'delete'],
-              skipDisabled: true,
-            });
-            if (menuItem && menuItem.refId !== readyNode.refId && ['menuitem', 'option'].includes(String(menuItem.role || '').toLowerCase())) {
-              await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: menuItem.refId }).catch(() => {});
+          let dlRes = null;
+
+          // Fast Layer-1 Path: download directly from Google Flow's signed CDN MP4 URL (~1–2s, zero browser menu hangs!)
+          if (directMediaUrl) {
+            try {
+              const resp = await fetchImpl(directMediaUrl, { signal: AbortSignal.timeout(45_000) });
+              if (resp.ok) {
+                const buf = Buffer.from(await resp.arrayBuffer());
+                if (buf.length > 10_000) {
+                  fs.writeFileSync(resolvedOutput, buf);
+                  dlRes = { ok: true, filePath: resolvedOutput, bytes: buf.length, transport: 'direct_signed_cdn' };
+                }
+              }
+            } catch {
+              // Fall back cleanly to browser download below
             }
           }
-          const dlRes = await dlPromise;
+
+          if (!dlRes && readyNode) {
+            let downloadSettled = false;
+            const dlPromise = callBridge('browser_download_to', {
+              tabId: tab.tabId,
+              destinationDir: path.dirname(resolvedOutput),
+              filename: path.basename(resolvedOutput),
+              timeoutSec: 60,
+            }).then((r) => {
+              downloadSettled = true;
+              return r;
+            });
+            await sleep(150);
+            await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: readyNode.refId });
+            await sleep(600);
+            if (!downloadSettled) {
+              const menuSnap = await snapshotTab(tab.tabId).catch(() => ({ nodes: [] }));
+              const menuItem = matchSnapshotNode(menuSnap.nodes, {
+                hints: ['original', '720p', '360p', 'mp4', 'descargar video', 'download video'],
+                excludeHints: ['gif', 'upscale', 'mejorar', '1080p', '4k', 'papelera', 'trash', 'delete'],
+                skipDisabled: true,
+              });
+              if (menuItem && menuItem.refId !== readyNode.refId && ['menuitem', 'option', 'button'].includes(String(menuItem.role || '').toLowerCase())) {
+                await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: menuItem.refId }).catch(() => {});
+              }
+            }
+            dlRes = await dlPromise;
+          }
+
+          // Return cleanly from /edit/<clipId> to the /project/... editor so the next run starts ready!
+          if (openedEditView || /\/edit\//i.test(String(snap.url || ''))) {
+            const backBtn = matchSnapshotNode(snap.nodes, {
+              role: 'button',
+              hints: ['botón atrás', 'volver a la página anterior', 'atrás', 'back'],
+              skipDisabled: true,
+            });
+            if (backBtn) {
+              await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: backBtn.refId }).catch(() => {});
+              await sleep(400);
+            }
+          }
+
+          if (!dlRes) {
+            return {
+              ok: false,
+              status: 'download_failed',
+              tabId: tab.tabId,
+              message: 'No se pudo descargar el MP4 terminado desde Google Flow.',
+            };
+          }
 
           const creditsEstimate = estimateFlowCredits({ resolution, durationSec, count, modelHint });
           emit(100, 'Clip generado y descargado desde Google Flow.');
