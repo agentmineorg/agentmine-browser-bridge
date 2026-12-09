@@ -964,7 +964,7 @@ export function createGoogleFlowDriver({
             };
           }
 
-          // Switch to Flow Music tab/surface if exposed in the current Flow UI
+          // Switch to Flow Music tab/surface if exposed in the current Flow UI; fast-fail if not present (avoid 90s hang!)
           const musicTabRes = await resolveStepNode({
             stepKey: 'music_tab',
             goalDescription: 'Open Flow Music / Lyria 3.5 audio generation tab in Google Flow',
@@ -972,6 +972,14 @@ export function createGoogleFlowDriver({
             nodes: snap.nodes,
             url: snap.url,
           });
+          if (!musicTabRes.node && !/music/i.test(String(snap.url || ''))) {
+            return {
+              ok: false,
+              status: 'surface_unavailable',
+              tabId: tab.tabId,
+              message: 'Flow Music (Lyria 3.5) no está abierto en esta pestaña de video.',
+            };
+          }
           if (musicTabRes.node) {
             layersUsed.add(musicTabRes.layer);
             await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: musicTabRes.node.refId }).catch(() => {});
