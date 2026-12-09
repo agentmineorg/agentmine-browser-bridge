@@ -72,6 +72,15 @@ export function createFlowApiServer({ driver = null, driverOptions = {} } = {}) 
         const code = result.ok ? 200 : result.status === 'needs_human_step' ? 409 : 502;
         return sendJson(res, code, result);
       }
+      if (method === 'POST' && url.pathname === '/v1/flow/music') {
+        const body = await readJsonBody(req);
+        if (!body.prompt || !String(body.prompt).trim()) {
+          return sendJson(res, 400, { ok: false, error: 'music prompt is required' });
+        }
+        const result = await flow.generateMusic(body);
+        const code = result.ok ? 200 : result.status === 'needs_human_step' ? 409 : 502;
+        return sendJson(res, code, result);
+      }
       return sendJson(res, 404, { ok: false, error: 'Not found' });
     } catch (err) {
       return sendJson(res, 500, { ok: false, error: err.message });

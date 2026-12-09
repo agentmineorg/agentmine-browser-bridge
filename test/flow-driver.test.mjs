@@ -188,3 +188,62 @@ test('createGoogleFlowDriver pauses honestly on login/CAPTCHA challenge', async 
   assert.equal(res.status, 'needs_human_step');
   assert.equal(humanRequested, true);
 });
+
+test('createGoogleFlowDriver generates Flow Music (Lyria 3.5) tracks safely via Browser Bridge', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-music-'));
+  const outMp3 = path.join(tmpDir, 'track.mp3');
+  let onMusicTab = false;
+  let generated = false;
+
+  const driver = createGoogleFlowDriver({
+    healerOptions: { storePath: path.join(tmpDir, 'hints.json') },
+    sleep: async () => {},
+    transportCall: async (method, params) => {
+      if (method === 'browser_list_tabs') return { tabs: [{ tabId: 9, url: 'https://flow.google.com/project/demo' }] };
+      if (method === 'browser_snapshot_a11y') {
+        return {
+          data: {
+            url: 'https://flow.google.com/project/demo',
+            nodes: [
+              { refId: 'tab_m', role: 'button', name: 'Flow Music' },
+              ...(onMusicTab
+                ? [
+                    { refId: 'mp1', role: 'textbox', name: 'Describe your track' },
+                    { refId: 'mg1', role: 'button', name: 'Generate music' },
+                  ]
+                : []),
+              ...(generated ? [{ refId: 'dl1', role: 'button', name: 'Download' }] : []),
+            ],
+            media: { ready: generated },
+            humanChallenge: { detected: false },
+          },
+        };
+      }
+      if (method === 'browser_act') {
+        if (params.refId === 'tab_m') onMusicTab = true;
+        if (params.refId === 'mg1') generated = true;
+        return { ok: true };
+      }
+      if (method === 'browser_download_to') {
+        fs.writeFileSync(params.outputPath, Buffer.from('FAKE_MP3'));
+        return { ok: true, filePath: params.outputPath, bytes: 8 };
+      }
+      throw new Error(`Unexpected call: ${method}`);
+    },
+  });
+
+  const res = await driver.generateMusic({
+    prompt: 'Ambient synthwave pulse with soft rain texture',
+    mood: 'cinematic',
+    durationSec: 30,
+    outputPath: outMp3,
+    pollIntervalMs: 1,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.provider, 'google_flow_music_lyria');
+  assert.equal(res.musicCreditsEstimate.estimatedCredits, 15);
+  assert.ok(fs.existsSync(outMp3));
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});

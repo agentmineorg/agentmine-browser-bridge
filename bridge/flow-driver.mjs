@@ -178,6 +178,19 @@ export function estimateFlowCredits({ resolution = '360p', durationSec = 8, coun
   };
 }
 
+export function estimateFlowMusicCredits({ durationSec = 30, count = 1, modelHint = 'lyria-3.5' } = {}) {
+  const dur = Math.max(8, Math.min(120, Number(durationSec || 30)));
+  const qty = Math.max(1, Math.min(4, Number(count || 1)));
+  const creditsPerTrack = Math.max(10, Math.round(dur * 0.5));
+  return {
+    estimatedCredits: creditsPerTrack * qty,
+    creditsPerTrack,
+    durationSec: dur,
+    count: qty,
+    model: modelHint,
+  };
+}
+
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -857,6 +870,174 @@ export function createGoogleFlowDriver({
           };
         },
         () => emit(2, 'Esperando turno en Google Flow (cola FIFO anti-colisión)…')
+      );
+    },
+
+    /**
+     * Generates original soundtrack audio via Google Flow Music (Lyria 3.5 · 30,000 monthly Ultra credits)
+     * through the same safe Browser Bridge session + 3-Layer self-healing + FIFO lock.
+     */
+    async generateMusic({
+      prompt,
+      mood = 'cinematic',
+      durationSec = 30,
+      instrumental = true,
+      modelHint = 'lyria-3.5',
+      dedicatedProjectUrl = '',
+      tabId = null,
+      outputPath = '',
+      timeoutSec = 180,
+      pollIntervalMs = 2000,
+      onProgress = null,
+      lockKey = '',
+    }) {
+      if (!prompt || !String(prompt).trim()) {
+        throw new Error('music prompt is required');
+      }
+
+      const emit = (percent, statusText) => {
+        if (typeof onProgress === 'function') {
+          try {
+            onProgress({ percent, statusText });
+          } catch {
+            // non-fatal
+          }
+        }
+      };
+
+      const key = lockKey || browserId || relayInfo?.workspaceId || 'local-flow';
+      return withFlowBrowserLock(
+        key,
+        async () => {
+          const layersUsed = new Set();
+          emit(8, 'Abriendo Google Flow Music (Lyria 3.5) vía Browser Bridge…');
+          const tab = await ensureFlowTab({ dedicatedProjectUrl, preferredTabId: tabId });
+          let snap = await snapshotTab(tab.tabId);
+
+          if (snap.humanChallenge?.detected) {
+            await callBridge('browser_request_human_step', {
+              tabId: tab.tabId,
+              reason: snap.humanChallenge.reason || 'Completa inicio de sesión o verificación humana en Google Flow Music.',
+            }).catch(() => {});
+            return {
+              ok: false,
+              status: 'needs_human_step',
+              tabId: tab.tabId,
+              message: snap.humanChallenge.reason || 'Google Flow Music requiere inicio de sesión o verificación humana.',
+            };
+          }
+
+          // Switch to Flow Music tab/surface if exposed in the current Flow UI
+          const musicTabRes = await resolveStepNode({
+            stepKey: 'music_tab',
+            goalDescription: 'Open Flow Music / Lyria 3.5 audio generation tab in Google Flow',
+            role: 'button',
+            nodes: snap.nodes,
+            url: snap.url,
+          });
+          if (musicTabRes.node) {
+            layersUsed.add(musicTabRes.layer);
+            await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: musicTabRes.node.refId }).catch(() => {});
+            await sleep(500);
+            snap = await snapshotTab(tab.tabId);
+          }
+
+          const promptRes = await resolveStepNode({
+            stepKey: 'music_prompt_input',
+            goalDescription: 'Find the music prompt input field in Google Flow Music (Lyria 3.5)',
+            role: 'textbox',
+            nodes: snap.nodes,
+            url: snap.url,
+          });
+          if (!promptRes.node) {
+            return {
+              ok: false,
+              status: 'ui_drift_fallback',
+              tabId: tab.tabId,
+              message: 'No se encontró el campo de prompt musical en Google Flow Music.',
+            };
+          }
+          layersUsed.add(promptRes.layer);
+
+          const fullMusicPrompt = `${String(prompt).trim()}${mood ? `, ${mood} mood` : ''}${instrumental ? ', instrumental only, no vocals' : ''}`;
+          emit(28, 'Enviando prompt musical a Lyria 3.5…');
+          await callBridge('browser_act', {
+            tabId: tab.tabId,
+            action: 'fill',
+            refId: promptRes.node.refId,
+            value: fullMusicPrompt,
+          });
+          await sleep(250);
+          snap = await snapshotTab(tab.tabId);
+
+          const submitRes = await resolveStepNode({
+            stepKey: 'music_generate',
+            goalDescription: 'Click the Generate Music button in Google Flow Music',
+            role: 'button',
+            nodes: snap.nodes,
+            url: snap.url,
+          });
+          if (!submitRes.node) {
+            return {
+              ok: false,
+              status: 'ui_drift_fallback',
+              tabId: tab.tabId,
+              message: 'No se encontró el botón para generar música en Flow Music.',
+            };
+          }
+          layersUsed.add(submitRes.layer);
+          emit(40, 'Componiendo banda sonora original en Lyria 3.5…');
+          await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: submitRes.node.refId });
+
+          const deadline = Date.now() + Math.max(15_000, Number(timeoutSec || 180) * 1000);
+          let readyNode = null;
+          while (Date.now() < deadline) {
+            await sleep(pollIntervalMs);
+            snap = await snapshotTab(tab.tabId);
+            if (snap.humanChallenge?.detected) {
+              return { ok: false, status: 'needs_human_step', tabId: tab.tabId, message: 'Verificación humana requerida.' };
+            }
+            const dlNode = matchSnapshotNode(snap.nodes, {
+              role: 'button',
+              hints: activeHealer.getHints('download_button'),
+              skipDisabled: true,
+            });
+            if (snap.media?.ready || dlNode) {
+              readyNode = dlNode;
+              break;
+            }
+          }
+
+          if (!readyNode) {
+            return { ok: false, status: 'timeout', tabId: tab.tabId, message: 'Tiempo de espera agotado generando música en Flow Music.' };
+          }
+
+          emit(90, 'Descargando pista de audio desde Flow Music…');
+          const resolvedOutput = outputPath || path.join('/tmp', `flow-music-${Date.now()}.mp3`);
+          fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true });
+          const dlRes = await callBridge('browser_download_to', {
+            tabId: tab.tabId,
+            triggerRefId: readyNode.refId,
+            outputPath: resolvedOutput,
+            timeoutSec: 90,
+          });
+
+          const musicEstimate = estimateFlowMusicCredits({ durationSec, count: 1, modelHint });
+          emit(100, 'Pista musical original descargada (Lyria 3.5).');
+          return {
+            ok: true,
+            status: 'completed',
+            provider: 'google_flow_music_lyria',
+            model: modelHint,
+            tabId: tab.tabId,
+            filePath: dlRes.filePath || dlRes.output_path || resolvedOutput,
+            bytes: dlRes.bytes || 0,
+            durationSec: Number(durationSec || 30),
+            musicCreditsEstimate: musicEstimate,
+            layersUsed: Array.from(layersUsed),
+          };
+        },
+        () => emit(2, 'Esperando turno en Google Flow Music (cola FIFO)…')
       );
     },
   };

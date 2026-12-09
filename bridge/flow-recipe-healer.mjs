@@ -19,6 +19,9 @@ export const DEFAULT_FLOW_HINTS = Object.freeze({
   settings_trigger: ['settings trigger', 'botón de configuración', 'boton de configuracion', 'video ·', '720p', '360p', '1080p', ' x2', ' x3', ' x4', ' x1', 'omni 1.2', 'omni 1.1', 'veo 3.1'],
   submit_generation: ['start generation', 'iniciar generación', 'generate', 'generar', 'create', 'crear', 'enviar', 'submit', 'send', 'arrow_forward', '→'],
   download_button: ['download', 'descargar'],
+  music_tab: ['music', 'música', 'musica', 'flow music', 'lyria', 'audio', 'soundtrack', 'banda sonora'],
+  music_prompt_input: ['describe your track', 'describe la música', 'describe your music', 'music prompt', 'song', 'track', 'instrumental', 'what do you want to create?', '¿qué quieres crear?'],
+  music_generate: ['generate music', 'generar música', 'create track', 'start generation', 'iniciar generación', 'generate', 'generar', 'create', 'crear'],
 });
 
 const UNSAFE_HINT_RE = /\b(delete|remove|eliminar|borrar cuenta|logout|sign out|cerrar sesi[oó]n|pay|pagar|checkout|buy|purchase|subscribe|billing|facturaci[oó]n|pausar|detener)\b/i;
