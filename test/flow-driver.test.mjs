@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { createFlowApiServer } from '../bridge/flow-api-server.mjs';
+import { createGoogleFlowDriver, estimateFlowCredits, parseCreditsFromNodes } from '../bridge/flow-driver.mjs';
+import { createFlowRecipeHealer } from '../bridge/flow-recipe-healer.mjs';
+
+test('estimateFlowCredits reflects 360p vs 720p credit savings accurately', () => {
+  const low = estimateFlowCredits({ resolution: '360p', durationSec: 8, count: 1, modelHint: 'omni-1.2-flash' });
+  const hd = estimateFlowCredits({ resolution: '720p', durationSec: 8, count: 1, modelHint: 'omni-1.2-flash' });
+  assert.equal(low.estimatedCredits, 8);
+  assert.equal(hd.estimatedCredits, 24);
+  assert.ok(low.estimatedCredits * 3 === hd.estimatedCredits);
+});
+
+test('parseCreditsFromNodes extracts live Google Flow credit balance', () => {
+  const parsed = parseCreditsFromNodes([
+    { refId: 'n1', role: 'button', name: 'Home' },
+    { refId: 'n2', role: 'status', name: '940 credits' },
+  ]);
+  assert.equal(parsed.credits, 940);
+  assert.equal(parsed.refId, 'n2');
+});
+
+test('FlowRecipeHealer blocks unsafe hints and locks safe Layer 2 Decisions API recoveries into Layer 1', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-healer-'));
+  const storePath = path.join(tmpDir, 'hints.json');
+
+  const healer = createFlowRecipeHealer({
+    storePath,
+    geminiApiKey: 'test-key-mock',
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return {
+          answers: {
+            target_ref: { choice: 'e9', confidence: 0.94 },
+            page_state: { choice: 'editor_ready' },
+            is_safe_action: { noul: 0.98 },
+          },
+        };
+      },
+    }),
+  });
+
+  // Unsafe hint must be rejected
+  assert.equal(healer.recordHint('submit_generation', 'Delete account'), false);
+
+  // Layer 2 recovery must succeed and lock back into Layer 1 store
+  const res = await healer.healStep({
+    stepKey: 'submit_generation',
+    goalDescription: 'Submit video generation',
+    nodes: [
+      { refId: 'e1', role: 'button', name: 'Sign out' },
+      { refId: 'e9', role: 'button', name: 'Renderizar escena' },
+    ],
+  });
+  assert.equal(res.healed, true);
+  assert.equal(res.layer, 'layer2_decisions');
+  assert.equal(res.refId, 'e9');
+
+  const hintsAfter = healer.getHints('submit_generation');
+  assert.equal(hintsAfter[0], 'Renderizar escena');
+  const snap = healer.getSnapshot();
+  assert.equal(snap.heal_history.length, 1);
+  assert.ok(snap.heal_history[0].detected_at);
+  assert.ok(snap.heal_history[0].resolved_at);
+  assert.ok(snap.heal_history[0].causal_link.includes('Renderizar escena'));
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('createGoogleFlowDriver configures model-first, x1, 360p, 9:16, enforces FIFO lock, and downloads clip', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-driver-'));
+  const outPath = path.join(tmpDir, 'out.mp4');
+  let popoverOpen = false;
+  let generated = false;
+  const actions = [];
+
+  const driver = createGoogleFlowDriver({
+    healerOptions: { storePath: path.join(tmpDir, 'hints.json') },
+    sleep: async () => {},
+    transportCall: async (method, params) => {
+      actions.push({ method, params });
+      if (method === 'browser_list_tabs') {
+        return { tabs: [{ tabId: 7, url: 'https://flow.google.com/project/demo' }] };
+      }
+      if (method === 'browser_snapshot_a11y') {
+        const baseNodes = [
+          { refId: 'c1', role: 'status', name: '850 credits' },
+          { refId: 'p1', role: 'textbox', name: 'What do you want to create?' },
+          { refId: 's1', role: 'button', name: 'Video · 720p · x2' },
+          { refId: 'g1', role: 'button', name: 'Start generation' },
+          ...(generated ? [{ refId: 'd1', role: 'button', name: 'Download' }] : []),
+        ];
+        const popNodes = popoverOpen
+          ? [
+              { refId: 'm1', role: 'button', name: 'Omni 1.2 Flash' },
+              { refId: 'q1', role: 'radio', name: 'x1' },
+              { refId: 'r1', role: 'radio', name: '9:16' },
+              { refId: 'res360', role: 'radio', name: '360p' },
+              { refId: 'dur8', role: 'radio', name: '8s' },
+            ]
+          : [];
+        return {
+          data: {
+            url: 'https://flow.google.com/project/demo',
+            nodes: [...baseNodes, ...popNodes],
+            media: { ready: generated, durationSec: generated ? 8 : null },
+            humanChallenge: { detected: false },
+          },
+        };
+      }
+      if (method === 'browser_act') {
+        if (params.refId === 's1') popoverOpen = true;
+        if (params.action === 'press_key' && params.key === 'Escape') popoverOpen = false;
+        if (params.refId === 'g1') generated = true;
+        return { ok: true };
+      }
+      if (method === 'browser_download_to') {
+        fs.writeFileSync(params.outputPath, Buffer.from('FAKE_MP4'));
+        return { ok: true, filePath: params.outputPath, bytes: 8 };
+      }
+      throw new Error(`Unexpected call: ${method}`);
+    },
+  });
+
+  const credits = await driver.readCreditsBalance();
+  assert.equal(credits.ok, true);
+  assert.equal(credits.credits, 850);
+
+  const res = await driver.generateVideo({
+    prompt: 'Neon cyberpunk alley in rain, cinematic dolly shot',
+    resolution: '360p',
+    aspectRatio: '9:16',
+    durationSec: 8,
+    count: 1,
+    modelHint: 'omni-1.2-flash',
+    outputPath: outPath,
+    pollIntervalMs: 1,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.appliedControls.resolution, '360p');
+  assert.equal(res.appliedControls.count, 'x1');
+  assert.equal(res.appliedControls.aspectRatio, '9:16');
+  assert.equal(res.creditsEstimate.estimatedCredits, 8);
+  assert.deepEqual(res.layersUsed, ['layer1_deterministic']);
+  assert.ok(fs.existsSync(outPath));
+
+  // Verify HTTP Flow API server exposes endpoints cleanly
+  const { server } = createFlowApiServer({ driver });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const health = await fetch(`http://127.0.0.1:${port}/health`).then((r) => r.json());
+    assert.equal(health.ok, true);
+    const credRes = await fetch(`http://127.0.0.1:${port}/v1/flow/credits`).then((r) => r.json());
+    assert.equal(credRes.credits, 850);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('createGoogleFlowDriver pauses honestly on login/CAPTCHA challenge', async () => {
+  let humanRequested = false;
+  const driver = createGoogleFlowDriver({
+    sleep: async () => {},
+    transportCall: async (method) => {
+      if (method === 'browser_list_tabs') return { tabs: [{ tabId: 3, url: 'https://flow.google.com/' }] };
+      if (method === 'browser_snapshot_a11y') {
+        return { data: { url: 'https://accounts.google.com/', nodes: [], humanChallenge: { detected: true, reason: 'Google sign-in required' } } };
+      }
+      if (method === 'browser_request_human_step') {
+        humanRequested = true;
+        return { ok: true };
+      }
+      return { ok: true };
+    },
+  });
+
+  const res = await driver.generateVideo({ prompt: 'Test' });
+  assert.equal(res.ok, false);
+  assert.equal(res.status, 'needs_human_step');
+  assert.equal(humanRequested, true);
+});

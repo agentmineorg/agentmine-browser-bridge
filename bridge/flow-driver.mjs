@@ -1,0 +1,713 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { BridgeIpcClient } from './ipc-client.mjs';
+import { createFlowRecipeHealer } from './flow-recipe-healer.mjs';
+
+export const DEFAULT_CLOUD_RELAY_ORIGIN = 'https://bridge.agentmine.org';
+export const DEFAULT_FLOW_URL = 'https://flow.google.com/';
+export const FLOW_DOMAINS = ['flow.google.com', 'labs.google'];
+
+const flowBrowserLocks = new Map();
+
+/**
+ * Process-wide FIFO mutex per connected Flow browser/workspace so concurrent jobs
+ * never drive the same Chrome tab simultaneously or mix up downloaded clips.
+ */
+export async function withFlowBrowserLock(lockKey, fn, onWait = null) {
+  const key = String(lockKey || 'default').trim() || 'default';
+  const prevTail = flowBrowserLocks.get(key) || null;
+  let releaseSelf;
+  const selfDone = new Promise((resolve) => {
+    releaseSelf = resolve;
+  });
+  const nextTail = prevTail ? prevTail.then(() => selfDone, () => selfDone) : selfDone;
+  flowBrowserLocks.set(key, nextTail);
+
+  try {
+    if (prevTail) {
+      if (typeof onWait === 'function') {
+        try {
+          onWait();
+        } catch {
+          // non-fatal
+        }
+      }
+      await prevTail.catch(() => {});
+    }
+    return await fn();
+  } finally {
+    releaseSelf();
+    if (flowBrowserLocks.get(key) === nextTail) {
+      flowBrowserLocks.delete(key);
+    }
+  }
+}
+
+export function parseRelayToken(rawToken) {
+  const clean = String(rawToken || '').replace(/^Bearer\s+/i, '').trim();
+  const match = /^abb_(usr|agt)_(ws_[a-f0-9]{8,32})_([a-f0-9]{24,80})$/i.exec(clean);
+  if (!match) return null;
+  return {
+    raw: clean,
+    kind: match[1].toLowerCase(),
+    workspaceId: match[2].toLowerCase(),
+  };
+}
+
+export function matchSnapshotNode(nodes = [], { role, hints = [], excludeHints = [], skipDisabled = false } = {}) {
+  const wantRole = role ? String(role).toLowerCase() : null;
+  const roleAliases = {
+    textbox: ['textbox', 'searchbox', 'textarea', 'input'],
+    button: ['button', 'menuitem', 'tab', 'option'],
+    combobox: ['combobox', 'listbox', 'select'],
+    radio: ['radio', 'menuitemradio', 'button', 'tab'],
+  };
+  const acceptable = wantRole ? roleAliases[wantRole] || [wantRole] : null;
+  const cleanExcludes = excludeHints.map((h) => String(h || '').toLowerCase().trim()).filter(Boolean);
+
+  const candidates = (nodes || []).filter((n) => {
+    if (!n || !n.refId) return false;
+    if (skipDisabled && n.disabled) return false;
+    if (acceptable && !acceptable.includes(String(n.role || '').toLowerCase())) return false;
+    if (cleanExcludes.length > 0) {
+      const hay = [n.name, n.label, n.placeholder, n.text].filter(Boolean).join(' ').toLowerCase();
+      if (cleanExcludes.some((ex) => hay.includes(ex))) return false;
+    }
+    return true;
+  });
+  if (candidates.length === 0) return null;
+
+  const cleanHints = hints.map((h) => String(h || '').toLowerCase().trim()).filter(Boolean);
+  if (cleanHints.length === 0) return candidates[0];
+
+  for (const hint of cleanHints) {
+    const exact = candidates.find((n) =>
+      [n.name, n.label, n.placeholder, n.text]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().trim() === hint)
+    );
+    if (exact) return exact;
+  }
+  for (const hint of cleanHints) {
+    const partial = candidates.find((n) =>
+      [n.name, n.label, n.placeholder, n.text]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(hint)
+    );
+    if (partial) return partial;
+  }
+  return null;
+}
+
+export function findFlowPromptNode(nodes = [], hints = []) {
+  const nonSearchTextboxes = (nodes || []).filter((n) => {
+    if (!n || !n.refId || n.disabled) return false;
+    const role = String(n.role || '').toLowerCase();
+    if (!['textbox', 'textarea', 'input'].includes(role)) return false;
+    const hay = [n.name, n.label, n.placeholder, n.text].filter(Boolean).join(' ').toLowerCase();
+    if (/\bsearch\b|\bbuscar\b|filter|filtrar|editable text|texto editable|editar este video|edit this video/.test(hay)) {
+      return false;
+    }
+    return true;
+  });
+  if (nonSearchTextboxes.length === 0) return null;
+  const hinted = matchSnapshotNode(nonSearchTextboxes, { hints });
+  return hinted || nonSearchTextboxes[nonSearchTextboxes.length - 1];
+}
+
+export function listFlowMediaCards(nodes = []) {
+  const cards = [];
+  const seen = new Set();
+  for (let i = 0; i < (nodes || []).length - 1; i += 1) {
+    const a = nodes[i];
+    const b = nodes[i + 1];
+    if (!a || !b) continue;
+    const nameA = String(a.name || '').trim();
+    const nameB = String(b.name || '').trim();
+    const isMediaGroup =
+      String(a.role || '').toLowerCase() === 'group' &&
+      String(b.role || '').toLowerCase() === 'button' &&
+      Boolean(nameA) &&
+      !/\b\d{1,3}%/.test(nameA) &&
+      !/^(home|página principal|pagina principal|search|buscar|more options|más opciones|settings|configuración|start generation|iniciar generación|add media|add ingredients)/i.test(
+        nameA
+      ) &&
+      (nameA === nameB || /^(download|descargar|reuse|volver a usar|delete|enviar lote a la papelera)/i.test(nameB));
+    if (isMediaGroup) {
+      const key = nameA.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        cards.push({ refId: b.refId, groupRefId: a.refId, name: nameA });
+      }
+    }
+  }
+  return cards;
+}
+
+export function parseCreditsFromNodes(nodes = []) {
+  for (const n of nodes || []) {
+    const text = [n?.name, n?.text, n?.label].filter(Boolean).join(' ').trim();
+    if (!text) continue;
+    const match = /(\d[\d,.]*)\s*(credits?|cr[eé]ditos?|pts?|points?|puntos?)/i.exec(text)
+      || /(credits?|cr[eé]ditos?)\s*[:·-]?\s*(\d[\d,.]*)/i.exec(text);
+    if (match) {
+      const rawNum = /^\d/.test(match[1]) ? match[1] : match[2];
+      const value = Number(String(rawNum).replace(/,/g, ''));
+      if (Number.isFinite(value)) {
+        return { credits: value, rawText: text, refId: n.refId || null };
+      }
+    }
+  }
+  return { credits: null, rawText: '', refId: null };
+}
+
+export function estimateFlowCredits({ resolution = '360p', durationSec = 8, count = 1, modelHint = 'omni-1.2-flash' } = {}) {
+  const res = String(resolution || '360p').toLowerCase();
+  const dur = Math.max(4, Math.min(16, Number(durationSec || 8)));
+  const qty = Math.max(1, Math.min(4, Number(count || 1)));
+  const isVeo = /veo/i.test(String(modelHint || ''));
+  const creditsPerSec = isVeo ? 4 : res === '360p' ? 1 : res === '1080p' ? 5 : 3;
+  return {
+    estimatedCredits: Math.round(creditsPerSec * dur * qty),
+    creditsPerSec,
+    durationSec: dur,
+    resolution: res,
+    count: qty,
+  };
+}
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pickBestOnlineBrowser(browsers = [], preferredBrowserId = '') {
+  const online = (Array.isArray(browsers) ? browsers : []).filter((b) => b && b.online);
+  if (online.length === 0) return null;
+  if (preferredBrowserId) {
+    const exact = online.find((b) => String(b.browserId || b.id || '') === preferredBrowserId);
+    if (exact) return exact;
+  }
+  const mobileRe = /\b(android|iphone|ipad|mobile|m[oó]vil|celular|phone|kiwi|lemur)\b/i;
+  const desktop = online.find((b) => !mobileRe.test(`${b.name || ''} ${b.platform || ''}`));
+  return desktop || online[0];
+}
+
+/**
+ * Reusable Google Flow API Driver powered by AgentMine Autonomous Browser Bridge.
+ * Works over Local Native Host Unix Socket, Cloud Relay (bridge.agentmine.org), or a custom `transportCall` (for tests).
+ */
+export function createGoogleFlowDriver({
+  relayToken = process.env.AGENTMINE_BRIDGE_RELAY_TOKEN || '',
+  relayOrigin = process.env.AGENTMINE_BRIDGE_RELAY_ORIGIN || DEFAULT_CLOUD_RELAY_ORIGIN,
+  browserId = process.env.AGENTMINE_BRIDGE_BROWSER_ID || '',
+  socketPath = process.env.AGENTMINE_BROWSER_BRIDGE_SOCKET || '',
+  dataDir = process.env.AGENTMINE_BROWSER_BRIDGE_DIR || '',
+  healer = null,
+  healerOptions = {},
+  transportCall = null,
+  fetchImpl = globalThis.fetch,
+  sleep = defaultSleep,
+} = {}) {
+  const relayInfo = parseRelayToken(relayToken);
+  const mode = transportCall ? 'custom' : relayInfo ? 'cloud_relay' : 'local_socket';
+  const ipcClient = mode === 'local_socket' ? new BridgeIpcClient({ socketPath, dataDir }) : null;
+  const activeHealer = healer || createFlowRecipeHealer({ ...healerOptions, fetchImpl });
+
+  async function callBridge(method, params = {}, timeoutMs = 120_000) {
+    if (typeof transportCall === 'function') {
+      return transportCall(method, params, timeoutMs);
+    }
+    if (mode === 'local_socket') {
+      return ipcClient.call(method, params, timeoutMs);
+    }
+    // Cloud Relay JSON-RPC / HTTP call
+    const targetUrl = `${String(relayOrigin).replace(/\/+$/, '')}/api/relay/${relayInfo.workspaceId}/call`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(targetUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${relayInfo.raw}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          method,
+          params: browserId ? { browserId, ...params } : params,
+        }),
+        signal: controller.signal,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.ok === false) {
+        const err = new Error(json.error || `Cloud Relay HTTP ${res.status} on ${method}`);
+        err.status = res.status;
+        err.code = json.code || 'RELAY_ERROR';
+        throw err;
+      }
+      return json.result ?? json;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function resolveStepNode({ stepKey, goalDescription, role, nodes, url, excludeHints = [], skipDisabled = true }) {
+    // Layer 1: Deterministic locked hints ($0, <1ms)
+    const hints = activeHealer.getHints(stepKey);
+    const direct =
+      stepKey === 'prompt_input'
+        ? findFlowPromptNode(nodes, hints)
+        : matchSnapshotNode(nodes, { role, hints, excludeHints, skipDisabled });
+    if (direct) {
+      return { node: direct, layer: 'layer1_deterministic', needsHumanStep: false };
+    }
+    // Layer 2 / Layer 3: Self-healing fallback
+    const healed = await activeHealer.healStep({ stepKey, goalDescription, nodes, url });
+    if (healed?.needsHumanStep) {
+      return { node: null, layer: healed.layer, needsHumanStep: true };
+    }
+    if (healed?.healed && healed.refId) {
+      const matched = (nodes || []).find((n) => n.refId === healed.refId);
+      if (matched) return { node: matched, layer: healed.layer, needsHumanStep: false };
+    }
+    return { node: null, layer: 'none', needsHumanStep: false };
+  }
+
+  async function ensureFlowTab({ dedicatedProjectUrl = '', preferredTabId = null } = {}) {
+    if (preferredTabId != null) {
+      return { tabId: preferredTabId, url: dedicatedProjectUrl || DEFAULT_FLOW_URL };
+    }
+    for (const domainFilter of FLOW_DOMAINS) {
+      try {
+        const tabsRes = await callBridge('browser_list_tabs', { domainFilter }, 12_000);
+        const tabs = Array.isArray(tabsRes?.tabs) ? tabsRes.tabs : Array.isArray(tabsRes) ? tabsRes : [];
+        if (dedicatedProjectUrl) {
+          const exact = tabs.find((t) => String(t.url || '').includes(dedicatedProjectUrl));
+          if (exact) return { tabId: exact.tabId ?? exact.id, url: exact.url };
+        }
+        const projectTab = tabs.find((t) => /\/project\//i.test(String(t.url || '')));
+        if (projectTab) return { tabId: projectTab.tabId ?? projectTab.id, url: projectTab.url };
+        if (tabs[0]) return { tabId: tabs[0].tabId ?? tabs[0].id, url: tabs[0].url };
+      } catch {
+        // try next domain or ensure_tab
+      }
+    }
+    const targetUrl = dedicatedProjectUrl || DEFAULT_FLOW_URL;
+    const ensured = await callBridge('browser_ensure_tab', { url: targetUrl }, 25_000);
+    return { tabId: ensured.tabId ?? ensured.id, url: ensured.url || targetUrl };
+  }
+
+  async function snapshotTab(tabId) {
+    const snap = await callBridge('browser_snapshot_a11y', { tabId }, 20_000);
+    const data = snap?.data || snap || {};
+    return {
+      url: data.url || snap?.url || '',
+      nodes: Array.isArray(data.nodes) ? data.nodes : [],
+      media: data.media || {},
+      humanChallenge: data.humanChallenge || { detected: false },
+    };
+  }
+
+  return {
+    mode,
+    healer: activeHealer,
+
+    async getStatus() {
+      try {
+        if (mode === 'cloud_relay') {
+          const res = await fetchImpl(`${String(relayOrigin).replace(/\/+$/, '')}/api/relay/${relayInfo.workspaceId}/status`, {
+            headers: { Authorization: `Bearer ${relayInfo.raw}` },
+          });
+          const data = await res.json().catch(() => ({}));
+          const browsers = Array.isArray(data.browsers) ? data.browsers : [];
+          const online = browsers.filter((b) => b.online);
+          const best = pickBestOnlineBrowser(browsers, browserId);
+          return {
+            connected: online.length > 0,
+            mode,
+            online_browsers: online,
+            selected_browser: best,
+            flow_domains: FLOW_DOMAINS,
+          };
+        }
+        const tabsRes = await callBridge('browser_list_tabs', {}, 5_000);
+        const tabs = Array.isArray(tabsRes?.tabs) ? tabsRes.tabs : Array.isArray(tabsRes) ? tabsRes : [];
+        const flowTabs = tabs.filter((t) => FLOW_DOMAINS.some((d) => String(t.url || '').includes(d)));
+        return {
+          connected: true,
+          mode,
+          allowlisted_tabs: tabs,
+          flow_tabs: flowTabs,
+          flow_domains: FLOW_DOMAINS,
+        };
+      } catch (err) {
+        return {
+          connected: false,
+          mode,
+          error: err.message,
+          flow_domains: FLOW_DOMAINS,
+        };
+      }
+    },
+
+    async readCreditsBalance({ tabId = null, allowOpenTab = false } = {}) {
+      let targetTabId = tabId;
+      if (targetTabId == null) {
+        const status = await this.getStatus();
+        const existing = (status.flow_tabs || [])[0];
+        if (existing) targetTabId = existing.tabId ?? existing.id;
+        else if (allowOpenTab) {
+          const ensured = await ensureFlowTab({});
+          targetTabId = ensured.tabId;
+        } else {
+          return { ok: false, credits: null, reason: 'No active Google Flow tab found.' };
+        }
+      }
+      const snap = await snapshotTab(targetTabId);
+      if (snap.humanChallenge?.detected) {
+        return { ok: false, status: 'needs_human_step', credits: null, reason: snap.humanChallenge.reason || 'Login or CAPTCHA detected.' };
+      }
+      const parsed = parseCreditsFromNodes(snap.nodes);
+      return {
+        ok: parsed.credits !== null,
+        credits: parsed.credits,
+        rawText: parsed.rawText,
+        tabId: targetTabId,
+        url: snap.url,
+      };
+    },
+
+    async listClips({ flowProjectUrl = '', tabId = null } = {}) {
+      const tab = await ensureFlowTab({ dedicatedProjectUrl: flowProjectUrl, preferredTabId: tabId });
+      const snap = await snapshotTab(tab.tabId);
+      return {
+        ok: true,
+        tabId: tab.tabId,
+        url: snap.url || tab.url,
+        clips: listFlowMediaCards(snap.nodes),
+      };
+    },
+
+    async generateVideo({
+      prompt,
+      aspectRatio = '9:16',
+      resolution = '360p',
+      durationSec = 8,
+      modelHint = 'omni-1.2-flash',
+      count = 1,
+      dedicatedProjectUrl = '',
+      tabId = null,
+      outputPath = '',
+      timeoutSec = 240,
+      pollIntervalMs = 2500,
+      onProgress = null,
+      lockKey = '',
+    }) {
+      if (!prompt || !String(prompt).trim()) {
+        throw new Error('prompt is required');
+      }
+
+      const emit = (percent, statusText, extra = {}) => {
+        if (typeof onProgress === 'function') {
+          try {
+            onProgress({ percent, statusText, ...extra });
+          } catch {
+            // non-fatal
+          }
+        }
+      };
+
+      const key = lockKey || browserId || relayInfo?.workspaceId || 'local-flow';
+      return withFlowBrowserLock(
+        key,
+        async () => {
+          const layersUsed = new Set();
+          emit(5, 'Conectando con Google Flow vía Browser Bridge…');
+          const tab = await ensureFlowTab({ dedicatedProjectUrl, preferredTabId: tabId });
+          let snap = await snapshotTab(tab.tabId);
+
+          if (snap.humanChallenge?.detected) {
+            await callBridge('browser_request_human_step', {
+              tabId: tab.tabId,
+              reason: snap.humanChallenge.reason || 'Completa inicio de sesión o verificación humana en Google Flow.',
+            }).catch(() => {});
+            return {
+              ok: false,
+              status: 'needs_human_step',
+              tabId: tab.tabId,
+              message: snap.humanChallenge.reason || 'Google Flow requiere inicio de sesión o verificación humana.',
+            };
+          }
+
+          // Dismiss promo banner if present
+          const promoNode = matchSnapshotNode(snap.nodes, {
+            role: 'button',
+            hints: activeHealer.getHints('promo_dismiss'),
+          });
+          if (promoNode) {
+            await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: promoNode.refId }).catch(() => {});
+            await sleep(400);
+            snap = await snapshotTab(tab.tabId);
+          }
+
+          // Enter a project if on landing page
+          let promptRes = await resolveStepNode({
+            stepKey: 'prompt_input',
+            goalDescription: 'Find the video prompt text box in Google Flow editor',
+            role: 'textbox',
+            nodes: snap.nodes,
+            url: snap.url,
+          });
+          if (promptRes.needsHumanStep) {
+            return { ok: false, status: 'needs_human_step', tabId: tab.tabId, message: 'Google Flow requiere login o verificación humana.' };
+          }
+          if (!promptRes.node) {
+            const newProjRes = await resolveStepNode({
+              stepKey: 'new_project',
+              goalDescription: 'Click the "+ New project" button to enter Google Flow editor',
+              role: 'button',
+              nodes: snap.nodes,
+              url: snap.url,
+            });
+            if (newProjRes.node) {
+              layersUsed.add(newProjRes.layer);
+              emit(12, 'Creando proyecto en Google Flow…');
+              await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: newProjRes.node.refId });
+              await sleep(1200);
+              snap = await snapshotTab(tab.tabId);
+              promptRes = await resolveStepNode({
+                stepKey: 'prompt_input',
+                goalDescription: 'Find the video prompt text box in Google Flow editor',
+                role: 'textbox',
+                nodes: snap.nodes,
+                url: snap.url,
+              });
+            }
+          }
+
+          if (!promptRes.node) {
+            return {
+              ok: false,
+              status: 'ui_drift_fallback',
+              tabId: tab.tabId,
+              message: 'No se encontró la caja de prompt en Google Flow tras auto-curación.',
+            };
+          }
+          layersUsed.add(promptRes.layer);
+
+          const beforeCards = new Set(listFlowMediaCards(snap.nodes).map((c) => c.name.toLowerCase()));
+          const appliedControls = {
+            model: null,
+            resolution: null,
+            aspectRatio: null,
+            count: null,
+            durationSec: null,
+          };
+
+          // Configure Flow Settings Popover: Model FIRST -> Aspect Ratio -> Count x1 -> Resolution (360p/720p) -> Duration
+          const settingsRes = await resolveStepNode({
+            stepKey: 'settings_trigger',
+            goalDescription: 'Open Google Flow generation settings popover (model, resolution, aspect ratio, count)',
+            role: 'button',
+            nodes: snap.nodes,
+            url: snap.url,
+          });
+          if (settingsRes.node) {
+            layersUsed.add(settingsRes.layer);
+            emit(20, `Configurando Flow (${modelHint} · ${resolution} · ${aspectRatio} · x${count})…`);
+            await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: settingsRes.node.refId });
+            await sleep(450);
+            let popSnap = await snapshotTab(tab.tabId);
+
+            // 1. Model FIRST (because Omni exposes 360p/720p while Veo exposes 4s/6s/8s)
+            if (modelHint) {
+              const modelTokens = String(modelHint)
+                .toLowerCase()
+                .replace(/[-_]+/g, ' ')
+                .trim();
+              const modelNode = matchSnapshotNode(popSnap.nodes, {
+                role: 'button',
+                hints: [modelHint, modelTokens, /omni/i.test(modelHint) ? 'omni 1.2' : 'veo 3.1'],
+                skipDisabled: true,
+              });
+              if (modelNode) {
+                await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: modelNode.refId }).catch(() => {});
+                appliedControls.model = modelNode.name || modelHint;
+                await sleep(350);
+                popSnap = await snapshotTab(tab.tabId);
+              }
+            }
+
+            // 2. Count (x1 saves 50%+ credits vs x2)
+            const countTag = `x${Math.max(1, Math.min(4, Number(count || 1)))}`;
+            const countNode = matchSnapshotNode(popSnap.nodes, {
+              role: 'radio',
+              hints: [countTag],
+              skipDisabled: true,
+            });
+            if (countNode) {
+              await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: countNode.refId }).catch(() => {});
+              appliedControls.count = countTag;
+            }
+
+            // 3. Aspect Ratio (9:16 or 16:9)
+            const ratioHints = aspectRatio === '16:9' ? ['16:9', 'landscape', 'horizontal'] : ['9:16', 'portrait', 'vertical'];
+            const ratioNode = matchSnapshotNode(popSnap.nodes, {
+              role: 'radio',
+              hints: ratioHints,
+              skipDisabled: true,
+            });
+            if (ratioNode) {
+              await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: ratioNode.refId }).catch(() => {});
+              appliedControls.aspectRatio = aspectRatio;
+            }
+
+            // 4. Resolution (360p vs 720p — 360p saves ~66% credits!)
+            const targetRes = String(resolution || '360p').toLowerCase() === '360p' ? '360p' : '720p';
+            const resNode = matchSnapshotNode(popSnap.nodes, {
+              role: 'radio',
+              hints: [targetRes],
+              skipDisabled: true,
+            });
+            if (resNode) {
+              await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: resNode.refId }).catch(() => {});
+              appliedControls.resolution = targetRes;
+            }
+
+            // 5. Duration button when exposed (4s / 6s / 8s)
+            const durTag = `${Math.round(Number(durationSec || 8))}s`;
+            const durNode = matchSnapshotNode(popSnap.nodes, {
+              role: 'radio',
+              hints: [durTag],
+              skipDisabled: true,
+            });
+            if (durNode) {
+              await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: durNode.refId }).catch(() => {});
+              appliedControls.durationSec = Number(durationSec || 8);
+            }
+
+            // Close popover cleanly
+            await callBridge('browser_act', { tabId: tab.tabId, action: 'press_key', key: 'Escape' }).catch(() => {});
+            await sleep(250);
+            snap = await snapshotTab(tab.tabId);
+            promptRes = await resolveStepNode({
+              stepKey: 'prompt_input',
+              goalDescription: 'Find the video prompt text box in Google Flow editor',
+              role: 'textbox',
+              nodes: snap.nodes,
+              url: snap.url,
+            });
+          }
+
+          // Fill prompt
+          emit(32, 'Enviando prompt a Google Flow…');
+          await callBridge('browser_act', {
+            tabId: tab.tabId,
+            action: 'fill',
+            refId: promptRes.node.refId,
+            value: String(prompt).trim(),
+          });
+          await sleep(250);
+          snap = await snapshotTab(tab.tabId);
+
+          // Click submit
+          const submitRes = await resolveStepNode({
+            stepKey: 'submit_generation',
+            goalDescription: 'Click the submit/generate video button in Google Flow',
+            role: 'button',
+            nodes: snap.nodes,
+            url: snap.url,
+          });
+          if (!submitRes.node) {
+            return {
+              ok: false,
+              status: 'ui_drift_fallback',
+              tabId: tab.tabId,
+              message: 'No se encontró el botón de generar video en Google Flow.',
+            };
+          }
+          layersUsed.add(submitRes.layer);
+          emit(40, 'Generando video en Google Flow…');
+          await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: submitRes.node.refId });
+
+          // Poll until media ready or new card appears
+          const deadline = Date.now() + Math.max(15_000, Number(timeoutSec || 240) * 1000);
+          let readyNode = null;
+          let matchedCard = null;
+          let lastPct = 42;
+
+          while (Date.now() < deadline) {
+            await sleep(pollIntervalMs);
+            snap = await snapshotTab(tab.tabId);
+            if (snap.humanChallenge?.detected) {
+              return {
+                ok: false,
+                status: 'needs_human_step',
+                tabId: tab.tabId,
+                message: snap.humanChallenge.reason || 'Verificación humana requerida durante la generación.',
+              };
+            }
+            const pctNode = snap.nodes.find((n) => /\b(\d{1,3})%/.test(String(n.name || n.text || '')));
+            if (pctNode) {
+              const m = /\b(\d{1,3})%/.exec(String(pctNode.name || pctNode.text || ''));
+              if (m) {
+                lastPct = Math.min(88, Math.max(lastPct, 40 + Math.round(Number(m[1]) * 0.45)));
+                emit(lastPct, `Renderizando en Google Flow (${m[1]}%)…`);
+              }
+            }
+            const dlNode = matchSnapshotNode(snap.nodes, {
+              role: 'button',
+              hints: activeHealer.getHints('download_button'),
+              skipDisabled: true,
+            });
+            const newCards = listFlowMediaCards(snap.nodes).filter((c) => !beforeCards.has(c.name.toLowerCase()));
+            if (newCards.length > 0) matchedCard = newCards[0];
+            if (snap.media?.ready || (dlNode && (matchedCard || snap.media?.ready !== false))) {
+              readyNode = dlNode;
+              break;
+            }
+          }
+
+          if (!readyNode) {
+            return {
+              ok: false,
+              status: 'timeout',
+              tabId: tab.tabId,
+              message: `Tiempo de espera agotado (${timeoutSec}s) esperando descarga en Google Flow.`,
+            };
+          }
+
+          emit(92, 'Descargando MP4 desde Google Flow…');
+          const resolvedOutput = outputPath || path.join('/tmp', `flow-${Date.now()}.mp4`);
+          fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true });
+          const dlRes = await callBridge('browser_download_to', {
+            tabId: tab.tabId,
+            triggerRefId: readyNode.refId,
+            outputPath: resolvedOutput,
+            timeoutSec: 120,
+          });
+
+          const creditsEstimate = estimateFlowCredits({ resolution, durationSec, count, modelHint });
+          emit(100, 'Clip generado y descargado desde Google Flow.');
+
+          return {
+            ok: true,
+            status: 'completed',
+            provider: 'google_flow_browser',
+            tabId: tab.tabId,
+            flow_project_url: snap.url || tab.url,
+            flow_card_label: matchedCard?.name || '',
+            filePath: dlRes.filePath || dlRes.output_path || resolvedOutput,
+            bytes: dlRes.bytes || 0,
+            durationSec: snap.media?.durationSec || Number(durationSec || 8),
+            appliedControls,
+            creditsEstimate,
+            layersUsed: Array.from(layersUsed),
+          };
+        },
+        () => emit(2, 'Esperando turno en Google Flow (cola FIFO anti-colisión)…')
+      );
+    },
+  };
+}
