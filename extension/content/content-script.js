@@ -947,35 +947,37 @@
     if (overlayRoot) return overlayRoot;
     const host = document.createElement('div');
     host.id = OVERLAY_HOST_ID;
-    host.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:2147483647;font-family:Inter,system-ui,-apple-system,sans-serif;';
+    host.style.cssText = 'position:fixed;bottom:12px;left:8px;right:8px;pointer-events:none;z-index:2147483647;font-family:Inter,system-ui,-apple-system,sans-serif;';
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
       <style>
-        .abb-wrap { display: flex; flex-direction: column; gap: 10px; align-items: flex-end; }
+        .abb-wrap { display: flex; flex-direction: column; gap: 10px; align-items: flex-end; max-width: 100%; }
         .abb-pill {
-          display: inline-flex; align-items: center; gap: 10px;
+          pointer-events: auto;
+          display: inline-flex; align-items: center; gap: 8px;
+          max-width: 100%; box-sizing: border-box;
           background: rgba(11, 17, 32, 0.94); color: #F8FAFC;
           border: 1px solid rgba(56, 189, 248, 0.45);
-          border-radius: 999px; padding: 8px 14px;
+          border-radius: 999px; padding: 7px 12px;
           box-shadow: 0 10px 30px rgba(0,0,0,0.45);
           font-size: 12px; line-height: 1.2;
         }
         .abb-pill.paused { border-color: rgba(148, 163, 184, 0.5); }
         .abb-dot {
-          width: 8px; height: 8px; border-radius: 50%; background: #22C55E;
+          width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: #22C55E;
           box-shadow: 0 0 8px #22C55E;
         }
         .abb-pill.paused .abb-dot { background: #94A3B8; box-shadow: none; }
-        .abb-title { font-weight: 600; letter-spacing: 0.01em; }
+        .abb-title { font-weight: 600; letter-spacing: 0.01em; white-space: nowrap; flex-shrink: 0; }
         .abb-ver {
           font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          font-size: 10px; font-weight: 700; color: #38BDF8;
+          font-size: 10px; font-weight: 700; color: #38BDF8; flex-shrink: 0;
           background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35);
           border-radius: 999px; padding: 2px 6px;
         }
-        .abb-sub { color: #94A3B8; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .abb-sub { color: #94A3B8; flex: 1 1 auto; min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .abb-btn {
-          border: 1px solid rgba(148,163,184,0.3); background: #1E293B; color: #F8FAFC;
+          border: 1px solid rgba(148,163,184,0.3); background: #1E293B; color: #F8FAFC; flex-shrink: 0;
           border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
         }
         .abb-btn:hover { background: #334155; }
@@ -983,9 +985,16 @@
         .abb-btn.approve { background: #16A34A; border-color: #22C55E; color: #FFFFFF; }
         .abb-btn.approve:hover { background: #15803D; }
         .abb-card {
-          width: 320px; background: rgba(11, 17, 32, 0.97); color: #F8FAFC;
+          pointer-events: auto;
+          width: min(320px, 100%); box-sizing: border-box;
+          background: rgba(11, 17, 32, 0.97); color: #F8FAFC;
           border: 1px solid rgba(245, 158, 11, 0.6); border-radius: 14px; padding: 14px;
           box-shadow: 0 14px 36px rgba(0,0,0,0.55); font-size: 12px;
+        }
+        @media (max-width: 520px) {
+          .abb-title, .abb-ver { display: none; }
+          .abb-pill { width: 100%; justify-content: space-between; gap: 6px; padding: 7px 10px; }
+          .abb-sub { max-width: none; }
         }
         .abb-card-h { font-weight: 700; font-size: 13px; margin-bottom: 6px; color: #FDE68A; }
         .abb-card-p { color: #CBD5E1; margin: 0 0 10px 0; line-height: 1.4; }

@@ -819,16 +819,32 @@ export function createGoogleFlowDriver({
                 emit(lastPct, `Renderizando en Google Flow (${m[1]}%)…`);
               }
             }
-            const dlNode = matchSnapshotNode(snap.nodes, {
-              role: 'button',
-              hints: activeHealer.getHints('download_button'),
-              skipDisabled: true,
-            });
             const newCards = listFlowMediaCards(snap.nodes).filter((c) => !beforeCards.has(c.name.toLowerCase()));
-            if (newCards.length > 0) matchedCard = newCards[0];
-            if (snap.media?.ready || (dlNode && (matchedCard || snap.media?.ready !== false))) {
-              readyNode = dlNode;
-              break;
+            if (newCards.length > 0) {
+              matchedCard = newCards[0];
+              // Pick the Download button belonging specifically to the NEW card!
+              const gIdx = snap.nodes.findIndex((n) => n.refId === matchedCard.groupRefId);
+              const cardWindow = gIdx >= 0 ? snap.nodes.slice(gIdx, gIdx + 8) : snap.nodes;
+              const cardDl = matchSnapshotNode(cardWindow, {
+                role: 'button',
+                hints: activeHealer.getHints('download_button'),
+                skipDisabled: true,
+              });
+              if (cardDl) {
+                readyNode = cardDl;
+                break;
+              }
+            }
+            if (beforeCards.size === 0) {
+              const dlNode = matchSnapshotNode(snap.nodes, {
+                role: 'button',
+                hints: activeHealer.getHints('download_button'),
+                skipDisabled: true,
+              });
+              if (snap.media?.ready || (dlNode && snap.media?.ready !== false)) {
+                readyNode = dlNode;
+                break;
+              }
             }
           }
 
