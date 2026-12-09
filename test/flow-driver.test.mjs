@@ -22,6 +22,18 @@ test('parseCreditsFromNodes extracts live Google Flow credit balance', () => {
   ]);
   assert.equal(parsed.credits, 940);
   assert.equal(parsed.refId, 'n2');
+
+  // Must ignore per-clip price links ("10 créditos", "60 créditos") and parse space/NBSP thousands ("9 710 créditos de Google Flow")
+  const parsedEs = parseCreditsFromNodes([
+    { refId: 'e108', role: 'link', name: '10 créditos' },
+    { refId: 'e109', role: 'link', name: '60 créditos' },
+    { refId: 'e73', role: 'link', name: '9\u00a0710 créditos de Google Flow' },
+  ]);
+  assert.equal(parsedEs.credits, 9710);
+  assert.equal(parsedEs.refId, 'e73');
+
+  const onlyClipCost = parseCreditsFromNodes([{ refId: 'e108', role: 'link', name: '10 créditos' }]);
+  assert.equal(onlyClipCost.credits, null);
 });
 
 test('FlowRecipeHealer blocks unsafe hints and locks safe Layer 2 Decisions API recoveries into Layer 1', async () => {

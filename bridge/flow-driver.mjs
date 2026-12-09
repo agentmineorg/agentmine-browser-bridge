@@ -152,15 +152,15 @@ export function parseCreditsFromNodes(nodes = []) {
     const text = [n?.name, n?.text, n?.label].filter(Boolean).join(' ').trim();
     if (!text) continue;
     const role = String(n?.role || '').toLowerCase();
-    const isBalanceContext = /cuenta|saldo|balance|disponible|remaining|ultra|pro|plan|membres/i.test(text);
-    const match = /(\d[\d,.]*)\s*(credits?|cr[eé]ditos?|pts?|points?|puntos?)/i.exec(text)
-      || /(credits?|cr[eé]ditos?)\s*[:·-]?\s*(\d[\d,.]*)/i.exec(text);
+    const isBalanceContext = /cuenta|saldo|balance|disponible|remaining|ultra|pro|plan|membres|de google flow|ai credits|cr[eé]ditos de ia/i.test(text);
+    const match = /(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+|\d[\d,.]*)\s*(credits?|cr[eé]ditos?|pts?|points?|puntos?)/i.exec(text)
+      || /(credits?|cr[eé]ditos?)\s*[:·-]?\s*(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+|\d[\d,.]*)/i.exec(text);
     if (match) {
       const rawNum = /^\d/.test(match[1]) ? match[1] : match[2];
-      const value = Number(String(rawNum).replace(/[,.]/g, ''));
+      const value = Number(String(rawNum).replace(/[.,\u00a0\u202f ]/g, ''));
       if (Number.isFinite(value)) {
-        // Ignore small per-clip generation cost buttons (e.g. "10 créditos") when not an account balance label
-        if (!isBalanceContext && role === 'button' && value <= 50) continue;
+        // Ignore small per-clip generation cost links/buttons (e.g. "10 créditos", "30 créditos", "60 créditos") when not an account balance label
+        if (!isBalanceContext && (role === 'button' || role === 'link') && value <= 60) continue;
         candidates.push({ credits: value, rawText: text, refId: n.refId || null, score: isBalanceContext ? 10 : value >= 100 ? 5 : 1 });
       }
     }
