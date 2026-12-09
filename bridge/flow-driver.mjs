@@ -194,6 +194,148 @@ function pickBestOnlineBrowser(browsers = [], preferredBrowserId = '') {
   return desktop || online[0];
 }
 
+export function sanitizeBridgeErrorMessage(rawMessage) {
+  const msg = String(rawMessage || 'Error de conexión con Browser Bridge.');
+  return msg
+    .replace(/\/home\/[^\s)'"]+/g, '<local-socket>')
+    .replace(/\/Users\/[^\s)'"]+/g, '<local-socket>')
+    .replace(/[A-Z]:\\[^\s)'"]+/g, '<local-socket>');
+}
+
+/**
+ * Provisions a zero-form 1-click Cloud Relay workspace + browser pairing token + scoped agent token
+ * on bridge.agentmine.org restricted strictly to Google Flow domains (`flow.google.com`, `labs.google`).
+ */
+export async function provisionQuickFlowPairing({
+  storedValues = {},
+  saveCredentials = null,
+  relayOrigin = DEFAULT_CLOUD_RELAY_ORIGIN,
+  appName = 'AgentMine Flow Studio',
+  browserName = 'Mi Navegador (Chrome)',
+  allowDomains = FLOW_DOMAINS,
+  openUrl = DEFAULT_FLOW_URL,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  const cleanOrigin = /^https?:\/\//i.test(String(relayOrigin || '').trim())
+    ? String(relayOrigin).trim().replace(/\/+$/, '')
+    : DEFAULT_CLOUD_RELAY_ORIGIN;
+  const cleanBrowserName = String(browserName || 'Mi Navegador (Chrome)').trim().slice(0, 80);
+  const domains = Array.isArray(allowDomains) && allowDomains.length > 0 ? allowDomains : FLOW_DOMAINS;
+
+  const existingOwner = parseRelayToken(storedValues.owner_token || '');
+  const existingAgent = parseRelayToken(storedValues.api_key || '');
+
+  if (existingOwner && existingAgent && existingOwner.workspaceId === existingAgent.workspaceId) {
+    try {
+      const pairResp = await fetchImpl(
+        `${cleanOrigin}/api/v1/workspaces/${encodeURIComponent(existingOwner.workspaceId)}/browsers/pairing`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${existingOwner.raw}`,
+          },
+          body: JSON.stringify({ name: cleanBrowserName }),
+        }
+      );
+      const pairData = await pairResp.json().catch(() => ({}));
+      if (pairResp.ok && pairData?.ok && pairData?.browser?.token) {
+        const policies = Object.fromEntries(domains.map((d) => [d, { enabled: true, level: 'autonomous' }]));
+        await fetchImpl(
+          `${cleanOrigin}/api/v1/workspaces/${encodeURIComponent(existingOwner.workspaceId)}/policies`,
+          {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${existingOwner.raw}`,
+            },
+            body: JSON.stringify({ policies }),
+          }
+        ).catch(() => {});
+
+        return {
+          ok: true,
+          reused_workspace: true,
+          relay_origin: cleanOrigin,
+          workspace_id: existingOwner.workspaceId,
+          browser_id: pairData.browser.id,
+          browser_name: pairData.browser.name || cleanBrowserName,
+          browser_token: pairData.browser.token,
+          allow_domains: domains,
+          open_url: openUrl,
+        };
+      }
+    } catch {
+      // fall through to create a fresh workspace
+    }
+  }
+
+  const createResp = await fetchImpl(`${cleanOrigin}/api/v1/workspaces`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: appName,
+      ownerName: appName,
+      browserName: cleanBrowserName,
+    }),
+  });
+  const created = await createResp.json().catch(() => ({}));
+  if (!createResp.ok || !created?.ok || !created?.owner?.token || !created?.browser?.token) {
+    throw new Error(created?.error || `No se pudo crear la conexión segura en ${cleanOrigin} (HTTP ${createResp.status}).`);
+  }
+
+  const wsId = created.workspace.id;
+  const ownerToken = created.owner.token;
+  const browserToken = created.browser.token;
+
+  const agentResp = await fetchImpl(`${cleanOrigin}/api/v1/workspaces/${encodeURIComponent(wsId)}/agents`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ownerToken}`,
+    },
+    body: JSON.stringify({
+      name: appName,
+      role: 'operator',
+      allowedDomains: domains,
+    }),
+  });
+  const agentData = await agentResp.json().catch(() => ({}));
+  if (!agentResp.ok || !agentData?.ok || !agentData?.agent?.token) {
+    throw new Error(agentData?.error || 'No se pudo emitir la credencial de sesión para Flow.');
+  }
+
+  const policies = Object.fromEntries(domains.map((d) => [d, { enabled: true, level: 'autonomous' }]));
+  await fetchImpl(`${cleanOrigin}/api/v1/workspaces/${encodeURIComponent(wsId)}/policies`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ownerToken}`,
+    },
+    body: JSON.stringify({ policies }),
+  }).catch(() => {});
+
+  if (typeof saveCredentials === 'function') {
+    await saveCredentials({
+      api_key: agentData.agent.token,
+      base_url: cleanOrigin,
+      owner_token: ownerToken,
+    });
+  }
+
+  return {
+    ok: true,
+    reused_workspace: false,
+    relay_origin: cleanOrigin,
+    workspace_id: wsId,
+    browser_id: created.browser.id,
+    browser_name: created.browser.name || cleanBrowserName,
+    browser_token: browserToken,
+    allow_domains: domains,
+    open_url: openUrl,
+  };
+}
+
 /**
  * Reusable Google Flow API Driver powered by AgentMine Autonomous Browser Bridge.
  * Works over Local Native Host Unix Socket, Cloud Relay (bridge.agentmine.org), or a custom `transportCall` (for tests).
@@ -222,8 +364,8 @@ export function createGoogleFlowDriver({
     if (mode === 'local_socket') {
       return ipcClient.call(method, params, timeoutMs);
     }
-    // Cloud Relay JSON-RPC / HTTP call
-    const targetUrl = `${String(relayOrigin).replace(/\/+$/, '')}/api/relay/${relayInfo.workspaceId}/call`;
+    // Cloud Relay JSON-RPC call (matches bridge.agentmine.org /api/v1/workspaces/:id/rpc)
+    const targetUrl = `${String(relayOrigin).replace(/\/+$/, '')}/api/v1/workspaces/${encodeURIComponent(relayInfo.workspaceId)}/rpc`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -235,7 +377,7 @@ export function createGoogleFlowDriver({
         },
         body: JSON.stringify({
           method,
-          params: browserId ? { browserId, ...params } : params,
+          params: browserId && !params.browserId ? { browserId, ...params } : params,
         }),
         signal: controller.signal,
       });
@@ -316,22 +458,30 @@ export function createGoogleFlowDriver({
     async getStatus() {
       try {
         if (mode === 'cloud_relay') {
-          const res = await fetchImpl(`${String(relayOrigin).replace(/\/+$/, '')}/api/relay/${relayInfo.workspaceId}/status`, {
-            headers: { Authorization: `Bearer ${relayInfo.raw}` },
-          });
-          const data = await res.json().catch(() => ({}));
-          const browsers = Array.isArray(data.browsers) ? data.browsers : [];
+          const brRes = await callBridge('browser_list_browsers', {}, 4_000);
+          const browsers = (Array.isArray(brRes?.browsers) ? brRes.browsers : []).map((b) => ({
+            ...b,
+            browserId: b.browserId || b.id || '',
+          }));
           const online = browsers.filter((b) => b.online);
           const best = pickBestOnlineBrowser(browsers, browserId);
+          let flowTabs = [];
+          if (best) {
+            const tabsRes = await callBridge('browser_list_tabs', { browserId: best.browserId }, 4_000).catch(() => ({ tabs: [] }));
+            const tabs = Array.isArray(tabsRes?.tabs) ? tabsRes.tabs : [];
+            flowTabs = tabs.filter((t) => FLOW_DOMAINS.some((d) => String(t.url || '').includes(d)));
+          }
           return {
             connected: online.length > 0,
             mode,
             online_browsers: online,
             selected_browser: best,
+            flow_tabs: flowTabs,
             flow_domains: FLOW_DOMAINS,
+            error: online.length > 0 ? '' : 'Extensión vinculada, pero el navegador conectado está cerrado o dormido.',
           };
         }
-        const tabsRes = await callBridge('browser_list_tabs', {}, 5_000);
+        const tabsRes = await callBridge('browser_list_tabs', {}, 2_000);
         const tabs = Array.isArray(tabsRes?.tabs) ? tabsRes.tabs : Array.isArray(tabsRes) ? tabsRes : [];
         const flowTabs = tabs.filter((t) => FLOW_DOMAINS.some((d) => String(t.url || '').includes(d)));
         return {
@@ -345,7 +495,7 @@ export function createGoogleFlowDriver({
         return {
           connected: false,
           mode,
-          error: err.message,
+          error: sanitizeBridgeErrorMessage(err.message),
           flow_domains: FLOW_DOMAINS,
         };
       }
