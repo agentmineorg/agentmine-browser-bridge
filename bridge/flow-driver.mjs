@@ -860,12 +860,33 @@ export function createGoogleFlowDriver({
           emit(92, 'Descargando MP4 desde Google Flow…');
           const resolvedOutput = outputPath || path.join('/tmp', `flow-${Date.now()}.mp4`);
           fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true });
-          const dlRes = await callBridge('browser_download_to', {
+          let downloadSettled = false;
+          const dlPromise = callBridge('browser_download_to', {
             tabId: tab.tabId,
-            triggerRefId: readyNode.refId,
-            outputPath: resolvedOutput,
+            destinationDir: path.dirname(resolvedOutput),
+            filename: path.basename(resolvedOutput),
             timeoutSec: 120,
+          }).then((r) => {
+            downloadSettled = true;
+            return r;
           });
+          await sleep(150);
+          await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: readyNode.refId });
+          await sleep(500);
+          // If Google Flow opened a download-quality submenu (e.g., Original / 720p / 360p / MP4), pick the matching item!
+          if (!downloadSettled) {
+            const menuSnap = await snapshotTab(tab.tabId).catch(() => ({ nodes: [] }));
+            const menuItem = matchSnapshotNode(menuSnap.nodes, {
+              role: 'button',
+              hints: ['original', '720p', '360p', 'mp4', 'video', 'descargar video', 'download video'],
+              excludeHints: ['gif', 'upscale', 'mejorar', '1080p', '4k', 'papelera', 'trash', 'delete'],
+              skipDisabled: true,
+            });
+            if (menuItem && menuItem.refId !== readyNode.refId && ['menuitem', 'option'].includes(String(menuItem.role || '').toLowerCase())) {
+              await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: menuItem.refId }).catch(() => {});
+            }
+          }
+          const dlRes = await dlPromise;
 
           const creditsEstimate = estimateFlowCredits({ resolution, durationSec, count, modelHint });
           emit(100, 'Clip generado y descargado desde Google Flow.');
@@ -1031,12 +1052,15 @@ export function createGoogleFlowDriver({
           emit(90, 'Descargando pista de audio desde Flow Music…');
           const resolvedOutput = outputPath || path.join('/tmp', `flow-music-${Date.now()}.mp3`);
           fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true });
-          const dlRes = await callBridge('browser_download_to', {
+          const dlPromise = callBridge('browser_download_to', {
             tabId: tab.tabId,
-            triggerRefId: readyNode.refId,
-            outputPath: resolvedOutput,
+            destinationDir: path.dirname(resolvedOutput),
+            filename: path.basename(resolvedOutput),
             timeoutSec: 90,
           });
+          await sleep(150);
+          await callBridge('browser_act', { tabId: tab.tabId, action: 'click', refId: readyNode.refId });
+          const dlRes = await dlPromise;
 
           const musicEstimate = estimateFlowMusicCredits({ durationSec, count: 1, modelHint });
           emit(100, 'Pista musical original descargada (Lyria 3.5).');

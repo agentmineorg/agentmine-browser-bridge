@@ -120,8 +120,11 @@ test('createGoogleFlowDriver configures model-first, x1, 360p, 9:16, enforces FI
         return { ok: true };
       }
       if (method === 'browser_download_to') {
-        fs.writeFileSync(params.outputPath, Buffer.from('FAKE_MP4'));
-        return { ok: true, filePath: params.outputPath, bytes: 8 };
+        assert.ok(params.destinationDir, 'destinationDir is required by BridgeDaemon');
+        assert.ok(params.filename, 'filename is required by BridgeDaemon');
+        const fullOut = path.join(params.destinationDir, params.filename);
+        fs.writeFileSync(fullOut, Buffer.from('FAKE_MP4'));
+        return { ok: true, filePath: fullOut, bytes: 8 };
       }
       throw new Error(`Unexpected call: ${method}`);
     },
@@ -225,8 +228,11 @@ test('createGoogleFlowDriver generates Flow Music (Lyria 3.5) tracks safely via 
         return { ok: true };
       }
       if (method === 'browser_download_to') {
-        fs.writeFileSync(params.outputPath, Buffer.from('FAKE_MP3'));
-        return { ok: true, filePath: params.outputPath, bytes: 8 };
+        assert.ok(params.destinationDir, 'destinationDir is required by BridgeDaemon');
+        assert.ok(params.filename, 'filename is required by BridgeDaemon');
+        const fullOut = path.join(params.destinationDir, params.filename);
+        fs.writeFileSync(fullOut, Buffer.from('FAKE_MP3'));
+        return { ok: true, filePath: fullOut, bytes: 8 };
       }
       throw new Error(`Unexpected call: ${method}`);
     },
