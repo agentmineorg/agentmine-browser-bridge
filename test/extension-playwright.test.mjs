@@ -673,14 +673,19 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     assert.equal(await popup.isVisible('#admin-agents-card'), true, 'Agents card should load after unlock');
     assert.equal(await popup.isHidden('#admin-unlock-box'), true, 'Unlock box should hide once unlocked');
 
-    // 3b. Clicking Copy Admin Key & Copy MCP Config must display clear user-facing status feedback (never silent!)
+    // 3b. Clicking Copy Owner Key & Copy MCP Config must display clear user-facing status feedback (never silent!)
     await popup.click('#cloud-copy-admin-btn');
-    await popup.waitForFunction(() => /Admin Key copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
-    assert.match(await popup.textContent('#admin-status-msg'), /Admin Key copied/i);
+    await popup.waitForFunction(() => /Owner Key copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
+    assert.match(await popup.textContent('#admin-status-msg'), /Owner Key copied/i);
 
     await popup.click('#cloud-copy-mcp-btn');
     await popup.waitForFunction(() => /MCP JSON config copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
     assert.match(await popup.textContent('#admin-status-msg'), /MCP JSON config copied/i);
+
+    // 3b2. Verify Access & Keys and Connected Browsers both render @agentmine/data-grid search bars and "this browser" badge
+    assert.equal(await popup.locator('#admin-agents-list .ag-search').count(), 1, 'Access & Keys must use data-grid');
+    assert.equal(await popup.locator('#admin-browsers-list .ag-search').count(), 1, 'Connected Browsers must use data-grid');
+    assert.match(await popup.textContent('#admin-browsers-list'), /this browser/i);
 
     // 3c. Clicking the header status pill toggles the Connection Details drawer cleanly
     assert.equal(await popup.isHidden('#connection-drawer'), true, 'Connection drawer starts hidden');
@@ -690,7 +695,7 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     await popup.click('#status-pill-btn');
     assert.equal(await popup.isHidden('#connection-drawer'), true, 'Tapping status pill again closes Connection Details drawer');
 
-    // 3d. Verify generic extension has NO hardcoded Google AI Ultra button, and bulk filter->select->delete works in 2 taps!
+    // 3d. Verify generic extension has NO hardcoded Google AI Ultra button, per-site toggle exists, and 2-tap safe bulk delete works!
     await popup.click('button.mode-tab[data-view="sites"]');
     assert.equal(await popup.locator('#enable-ultra-bundle-btn').count(), 0, 'Hardcoded Google AI Ultra button must not be in generic extension');
 
@@ -699,21 +704,27 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
       await popup.click('#add-domain-form button[type="submit"]');
       await popup.waitForFunction((d) => (document.getElementById('allowlist-list')?.textContent || '').includes(d), dom);
     }
-    // Filter to "google.com" -> Select all 3 matching -> Bulk Delete (3) -> leaves keepme.example.org intact!
+    assert.ok(await popup.locator('#allowlist-list .site-switch').count() >= 4, 'Per-site Enable/Disable toggle switch must be present');
+
+    // Filter to "google.com" -> Select all 3 matching -> 2-tap safe Bulk Delete (Confirm Delete (3)? -> Delete) -> leaves keepme.example.org intact!
     await popup.fill('#allowlist-list .ag-search', 'google.com');
     await popup.waitForFunction(() => (document.querySelector('#allowlist-list .ag-bulk-label')?.textContent || '').includes('Select all 3'));
     await popup.click('#allowlist-list .ag-bulk-bar input[type="checkbox"]');
+    await popup.click('#allowlist-list .ag-bulk-bar button.ag-btn-danger');
+    await popup.waitForFunction(() => /Confirm Delete \(3\)\?/i.test(document.querySelector('#allowlist-list .ag-bulk-bar button.ag-btn-danger')?.textContent || ''));
     await popup.click('#allowlist-list .ag-bulk-bar button.ag-btn-danger');
     await popup.waitForFunction(() => document.getElementById('allowlist-count')?.textContent === '1');
     await popup.fill('#allowlist-list .ag-search', '');
     await popup.waitForFunction(() => (document.getElementById('allowlist-list')?.textContent || '').includes('keepme.example.org'));
     assert.equal((await popup.textContent('#allowlist-list')).includes('alpha.google.com'), false);
 
-    // Switch back to admin tab for Disconnect step below
+    // Switch back to workspace tab for Safe Disconnect Guard step below
     await popup.click('button.mode-tab[data-view="admin"]');
 
-    // 4. Click Disconnect -> must wipe ownerToken/browserToken/workspaceId cleanly
+    // 4. Click Disconnect -> Safe Disconnect Guard warns before wiping Owner Key; clicking Forget Workspace wipes cleanly
     await popup.click('#cloud-disconnect-btn');
+    await popup.waitForSelector('#disconnect-guard-box:not(.hidden)');
+    await popup.click('#disc-forget-btn');
     await popup.waitForSelector('#cloud-disconnected-box:not(.hidden)');
     const afterDisc = await popup.evaluate(async () => {
       const res = await chrome.storage.local.get('abb_state_v1');

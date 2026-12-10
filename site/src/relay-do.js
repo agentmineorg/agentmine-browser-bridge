@@ -1300,6 +1300,9 @@ export class WorkspaceRelayDO {
         const statusFilter = String(url.searchParams.get('status') || '').trim().toLowerCase();
         const roleFilter = String(url.searchParams.get('role') || '').trim().toLowerCase();
         const domainFilter = String(url.searchParams.get('domain') || '').trim().toLowerCase();
+        const afterParam = String(url.searchParams.get('after') || '').trim();
+        const beforeParam = String(url.searchParams.get('before') || '').trim();
+        const lastMinutes = Math.max(0, Number(url.searchParams.get('lastMinutes') || 0));
 
         const whereParts = [];
         const params = [];
@@ -1325,6 +1328,19 @@ export class WorkspaceRelayDO {
         if (domainFilter) {
           whereParts.push('LOWER(domain) LIKE ?');
           params.push(`%${domainFilter}%`);
+        }
+        if (lastMinutes > 0) {
+          const cutoffIso = new Date(Date.now() - lastMinutes * 60_000).toISOString();
+          whereParts.push('ts >= ?');
+          params.push(cutoffIso);
+        }
+        if (afterParam) {
+          whereParts.push('ts >= ?');
+          params.push(afterParam);
+        }
+        if (beforeParam) {
+          whereParts.push('ts <= ?');
+          params.push(beforeParam);
         }
 
         const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';

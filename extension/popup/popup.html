@@ -14,7 +14,7 @@
         <div>
           <h1 style="display:flex;align-items:center;gap:6px;">
             Browser Bridge
-            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.4.0</span>
+            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.5.0</span>
           </h1>
           <p class="subtitle">Default-Deny AI Bridge</p>
         </div>
@@ -40,13 +40,13 @@
       </div>
       <div class="conn-drawer-actions">
         <button type="button" id="reconnect-btn" class="btn btn-secondary" style="flex:1;font-size:11px;padding:5px 8px;">↻ Reconnect</button>
-        <button type="button" id="drawer-manage-cloud-btn" class="btn btn-secondary" style="flex:1;font-size:11px;padding:5px 8px;">☁️ Manage Cloud</button>
+        <button type="button" id="drawer-manage-cloud-btn" class="btn btn-secondary" style="flex:1;font-size:11px;padding:5px 8px;">⚙️ Open Workspace</button>
       </div>
     </section>
 
-    <section class="control-bar">
-      <button id="global-pause-btn" class="btn btn-secondary">⏸ Pause</button>
-      <button id="stop-all-btn" class="btn btn-danger">🛑 Stop All</button>
+    <section id="control-bar" class="control-bar idle">
+      <button id="global-pause-btn" class="btn btn-secondary" title="Hold new automated actions until resumed">⏸ Pause</button>
+      <button id="stop-all-btn" class="btn btn-danger" title="Abort any running automation and release tab locks">🛑 Stop All</button>
     </section>
 
     <nav class="mode-tabs" role="tablist" aria-label="Control views">
@@ -54,7 +54,7 @@
         🌐 Sites &amp; Apps
       </button>
       <button type="button" class="mode-tab" data-view="admin" role="tab" aria-selected="false">
-        🛡️ Admin &amp; Relay <span id="cloud-badge" class="badge badge-off">Off</span>
+        ⚙️ Workspace <span id="cloud-badge" class="badge badge-off">Off</span>
       </button>
     </nav>
 
@@ -139,12 +139,17 @@
       </section>
     </div>
 
-    <!-- VIEW 2: UNIFIED WORKSPACE ADMIN & CLOUD RELAY -->
+    <!-- VIEW 2: UNIFIED WORKSPACE SETTINGS -->
     <div id="view-admin" class="tab-pane hidden">
       <section class="card">
         <div class="section-head">
-          <h2>☁️ Cloud Relay Workspace</h2>
+          <h2>☁️ Workspace</h2>
           <button type="button" id="admin-refresh-btn" class="icon-btn" title="Refresh workspace data">↻</button>
+        </div>
+
+        <div id="saved-ws-switcher-box" class="ws-switcher-row hidden">
+          <select id="saved-ws-select" aria-label="Switch saved workspace"></select>
+          <button type="button" id="saved-ws-add-btn" class="btn btn-secondary" style="padding:5px 8px;font-size:11px;" title="Create or link another workspace">+ New</button>
         </div>
 
         <div id="cloud-disconnected-box" class="stack">
@@ -156,7 +161,7 @@
             <input
               id="cloud-token-input"
               type="password"
-              placeholder="Or paste browser (abb_ext_...) or admin (abb_usr_...) token"
+              placeholder="Or paste Browser Key or Owner Key"
               autocomplete="off"
             />
             <button type="submit" class="btn btn-secondary">Link</button>
@@ -180,24 +185,36 @@
           </form>
 
           <p id="cloud-copy-hint" class="muted small hidden" style="margin:0;">
-            Tap a button to copy credentials or MCP config to your clipboard:
+            Tap a button to copy keys or MCP config to your clipboard:
           </p>
           <div class="admin-actions-grid">
-            <button type="button" id="cloud-copy-admin-btn" class="btn btn-approve hidden" title="Copy Admin Key (abb_usr_...) to manage this workspace in the Web Console or another browser">📋 Copy Admin Key</button>
-            <button type="button" id="cloud-copy-token-btn" class="btn btn-secondary hidden" title="Copy Agent Key (abb_agt_...) to connect an AI app or API client">🤖 Copy Agent Key</button>
+            <button type="button" id="cloud-copy-admin-btn" class="btn btn-approve hidden" title="Copy Owner Key to manage this workspace in the Web Console or another browser">📋 Copy Owner Key</button>
+            <button type="button" id="cloud-copy-token-btn" class="btn btn-secondary hidden" title="Copy Default Viewer Key for read-only AI apps">🔑 Copy Viewer Key</button>
             <button type="button" id="cloud-copy-mcp-btn" class="btn btn-secondary hidden" title="Copy ready-to-paste MCP JSON config for Cursor, Claude, or Antigravity">🔌 Copy MCP Config</button>
             <button type="button" id="cloud-disconnect-btn" class="btn btn-danger">Disconnect</button>
           </div>
 
+          <div id="disconnect-guard-box" class="disconnect-guard hidden">
+            <div>
+              <strong>Save your Owner Key before forgetting this workspace.</strong> You can pause &amp; keep it in your workspace switcher, or forget it permanently.
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" id="disc-copy-owner-btn" class="btn btn-approve" style="font-size:11px;padding:5px 8px;">📋 Copy Owner Key</button>
+              <button type="button" id="disc-keep-btn" class="btn btn-secondary" style="font-size:11px;padding:5px 8px;">Disconnect (Keep Saved)</button>
+              <button type="button" id="disc-forget-btn" class="btn btn-danger" style="font-size:11px;padding:5px 8px;">Forget Workspace</button>
+              <button type="button" id="disc-cancel-btn" class="btn btn-secondary" style="font-size:11px;padding:5px 8px;">Cancel</button>
+            </div>
+          </div>
+
           <div id="admin-unlock-box" class="stack hidden" style="padding-top:6px;border-top:1px solid rgba(148,163,184,0.16);">
             <p class="muted small" style="margin:0;">
-              Linked as a browser node. Paste this workspace's Admin Token (<code>abb_usr_...</code>) to manage agents &amp; settings here, or disconnect to create your own personal workspace.
+              Linked as a browser node. Paste this workspace's Owner or Admin Key to manage access, browsers, and site rules here.
             </p>
             <form id="admin-unlock-form" class="add-form">
               <input
                 id="admin-unlock-input"
                 type="password"
-                placeholder="Admin token (abb_usr_...)"
+                placeholder="Owner or Admin Key"
                 autocomplete="off"
               />
               <button type="submit" class="btn btn-secondary" style="font-size:11px;">Unlock</button>

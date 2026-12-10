@@ -207,6 +207,18 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.waitForSelector('#dash:not(.hidden)');
     assert.match(await page.textContent('#ws-title'), /E2E Team Renamed/);
 
+    // 8b. Permanent Layer-1 Mobile QA Guard (390x844): thumb-zone nav, 4-tab switching, mobile cards, 0 horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForSelector('#mobile-bottom-nav:not(.hidden)', { state: 'visible' });
+    const navRect = await page.locator('#mobile-bottom-nav').boundingBox();
+    assert.ok(navRect && navRect.y >= 700, `Expected mobile bottom nav in lower thumb zone, got y=${navRect?.y}`);
+    for (const tab of ['access', 'browsers', 'sites', 'activity']) {
+      await page.click(`#mobile-bottom-nav button[data-mobile-tab="${tab}"]`);
+      const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(sw <= 390, `Mobile horizontal overflow on "${tab}" tab: scrollWidth=${sw} > 390`);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     // 9. Logout and attempt login with browser token (abb_ext_...) -> clear English error
     await page.click('#logout-btn');
     await page.waitForSelector('#auth-card:not(.hidden)');

@@ -610,4 +610,32 @@ test('WorkspaceRelayDO returns US English errors for cross-workspace token misma
   assert.equal(auditP2.total, 4);
   assert.equal(auditP2.events.length, 2);
   assert.notEqual(auditP1.events[0].id, auditP2.events[0].id);
+
+  // Verify SQL date-range filtering (lastMinutes / after / before) on /audit
+  const auditLast60 = await (await worker.fetch(
+    new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsA.workspace.id}/audit?lastMinutes=60&search=site`, {
+      headers: { Authorization: `Bearer ${wsA.owner.token}` },
+    }),
+    env
+  )).json();
+  assert.equal(auditLast60.total, 4);
+
+  const futureIso = new Date(Date.now() + 86400_000).toISOString();
+  const auditFuture = await (await worker.fetch(
+    new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsA.workspace.id}/audit?after=${encodeURIComponent(futureIso)}`, {
+      headers: { Authorization: `Bearer ${wsA.owner.token}` },
+    }),
+    env
+  )).json();
+  assert.equal(auditFuture.total, 0);
+  assert.equal(auditFuture.events.length, 0);
+
+  const pastIso = new Date(Date.now() - 86400_000).toISOString();
+  const auditBeforePast = await (await worker.fetch(
+    new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsA.workspace.id}/audit?before=${encodeURIComponent(pastIso)}`, {
+      headers: { Authorization: `Bearer ${wsA.owner.token}` },
+    }),
+    env
+  )).json();
+  assert.equal(auditBeforePast.total, 0);
 });

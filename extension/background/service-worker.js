@@ -48,6 +48,7 @@ let state = {
     ownerToken: '',
     defaultAgentToken: '',
   },
+  savedWorkspaces: [], // [{ workspaceId, workspaceName, relayOrigin, browserId, browserName, browserToken, ownerToken, defaultAgentToken, updatedAt }]
   connectedApps: [], // [{ id, appName, origin, domains, role, workspaceId, connectedAt }]
   auditLog: [], // Ring buffer of recent actions (max 100)
 };
@@ -101,6 +102,43 @@ function sanitizeCloudRelayState(relay) {
   return changed;
 }
 
+function upsertSavedWorkspace(relay) {
+  if (!relay || !relay.workspaceId || !relay.browserToken) return;
+  const wsId = String(relay.workspaceId).trim().toLowerCase();
+  if (!wsId) return;
+  const existing = (state.savedWorkspaces || []).find((w) => w.workspaceId === wsId);
+  const entry = {
+    workspaceId: wsId,
+    workspaceName: relay.workspaceName || existing?.workspaceName || 'Cloud Workspace',
+    relayOrigin: relay.relayOrigin || existing?.relayOrigin || DEFAULT_RELAY_ORIGIN,
+    browserId: relay.browserId || existing?.browserId || '',
+    browserName: relay.browserName || existing?.browserName || 'My Browser',
+    browserToken: relay.browserToken,
+    ownerToken: extractTokenWorkspaceId(relay.ownerToken, 'usr') === wsId ? relay.ownerToken : (extractTokenWorkspaceId(existing?.ownerToken, 'usr') === wsId ? existing.ownerToken : ''),
+    defaultAgentToken: extractTokenWorkspaceId(relay.defaultAgentToken, 'agt') === wsId ? relay.defaultAgentToken : (extractTokenWorkspaceId(existing?.defaultAgentToken, 'agt') === wsId ? existing.defaultAgentToken : ''),
+    updatedAt: new Date().toISOString(),
+  };
+  state.savedWorkspaces = [
+    entry,
+    ...(state.savedWorkspaces || []).filter((w) => w.workspaceId !== wsId),
+  ].slice(0, 15);
+}
+
+function syncPoliciesToCloud(policiesMap) {
+  const ownerToken = String(state.cloudRelay?.ownerToken || '').trim();
+  const wsId = String(state.cloudRelay?.workspaceId || '').trim();
+  if (!ownerToken || !wsId || extractTokenWorkspaceId(ownerToken, 'usr') !== wsId) return;
+  const relayOrigin = String(state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+  fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(wsId)}/policies`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ownerToken}`,
+    },
+    body: JSON.stringify({ policies: policiesMap }),
+  }).catch(() => {});
+}
+
 async function loadState() {
   try {
     const res = await chrome.storage.local.get(STORAGE_KEY);
@@ -108,13 +146,20 @@ async function loadState() {
     if (saved && typeof saved === 'object') {
       state.allowlist = saved.allowlist && typeof saved.allowlist === 'object' ? saved.allowlist : {};
       state.globalPaused = Boolean(saved.globalPaused);
+      if (Array.isArray(saved.savedWorkspaces)) {
+        state.savedWorkspaces = saved.savedWorkspaces.slice(0, 15);
+      }
       if (saved.cloudRelay && typeof saved.cloudRelay === 'object') {
         state.cloudRelay = {
           ...state.cloudRelay,
           ...saved.cloudRelay,
           relayOrigin: saved.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN,
         };
-        if (sanitizeCloudRelayState(state.cloudRelay)) {
+        const healed = sanitizeCloudRelayState(state.cloudRelay);
+        if (state.cloudRelay.enabled && state.cloudRelay.workspaceId && state.cloudRelay.browserToken) {
+          upsertSavedWorkspace(state.cloudRelay);
+        }
+        if (healed) {
           await saveState();
         }
       }
@@ -137,6 +182,7 @@ async function saveState() {
         allowlist: state.allowlist,
         globalPaused: state.globalPaused,
         cloudRelay: state.cloudRelay,
+        savedWorkspaces: (state.savedWorkspaces || []).slice(0, 15),
         connectedApps: (state.connectedApps || []).slice(0, 50),
         auditLog: state.auditLog.slice(0, 100),
       },
@@ -1168,6 +1214,7 @@ function connectCloudRelay() {
         if (msg.workspaceName) state.cloudRelay.workspaceName = String(msg.workspaceName);
         if (msg.browserId) state.cloudRelay.browserId = msg.browserId;
         sanitizeCloudRelayState(state.cloudRelay);
+        upsertSavedWorkspace(state.cloudRelay);
         await saveState();
         if (msg.policies) await applySyncedAdminPolicies(msg.policies);
         updateBadge();
@@ -1360,6 +1407,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               ownerToken: state.cloudRelay.ownerToken || '',
               defaultAgentToken: state.cloudRelay.defaultAgentToken || '',
             },
+            savedWorkspaces: (state.savedWorkspaces || []).map((w) => ({
+              workspaceId: w.workspaceId,
+              workspaceName: w.workspaceName || 'Cloud Workspace',
+              relayOrigin: w.relayOrigin || DEFAULT_RELAY_ORIGIN,
+              browserId: w.browserId || '',
+              browserName: w.browserName || 'My Browser',
+              hasOwnerToken: Boolean(w.ownerToken),
+              active: Boolean(state.cloudRelay.enabled && state.cloudRelay.workspaceId === w.workspaceId),
+            })),
             connectedApps: (state.connectedApps || []).slice(0, 50),
             auditLog: state.auditLog.slice(0, 30),
             hostName: NATIVE_HOST_NAME,
@@ -1393,12 +1449,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         const prev = state.allowlist[host] || { enabled: false, level: RISK_LEVELS.CONFIRM };
+        const nextEnabled = msg.enabled !== undefined ? Boolean(msg.enabled) : prev.enabled;
+        const nextLevel = Object.values(RISK_LEVELS).includes(msg.level) ? msg.level : prev.level;
         state.allowlist[host] = {
-          enabled: msg.enabled !== undefined ? Boolean(msg.enabled) : prev.enabled,
-          level: Object.values(RISK_LEVELS).includes(msg.level) ? msg.level : prev.level,
+          ...prev,
+          enabled: nextEnabled,
+          level: nextLevel,
           updatedAt: Date.now(),
         };
         await saveState();
+        syncPoliciesToCloud({ [host]: { enabled: nextEnabled, level: nextLevel } });
         broadcastPopupUpdate();
         sendResponse({ ok: true, host, entry: state.allowlist[host] });
         return;
@@ -1409,6 +1469,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (host) {
           delete state.allowlist[host];
           await saveState();
+          syncPoliciesToCloud({ [host]: { remove: true } });
           broadcastPopupUpdate();
         }
         sendResponse({ ok: true });
@@ -1626,6 +1687,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           ownerToken: data.owner.token,
           defaultAgentToken: data.defaultAgent.token,
         };
+        upsertSavedWorkspace(state.cloudRelay);
         await saveState();
         disconnectCloudRelay();
         connectCloudRelay();
@@ -1641,7 +1703,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (rawToken.startsWith('abb_usr_')) {
           const wsId = extractTokenWorkspaceId(rawToken, 'usr');
           if (!wsId) {
-            sendResponse({ ok: false, error: 'Invalid Admin Token format (expected abb_usr_ws_...).' });
+            sendResponse({ ok: false, error: 'Invalid Owner/Admin Key format (expected abb_usr_ws_...).' });
             return;
           }
           const brRes = await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(wsId)}/browsers`, {
@@ -1677,6 +1739,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             defaultAgentToken: '',
           };
           sanitizeCloudRelayState(state.cloudRelay);
+          upsertSavedWorkspace(state.cloudRelay);
           await saveState();
           disconnectCloudRelay();
           connectCloudRelay();
@@ -1687,22 +1750,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         const wsId = extractTokenWorkspaceId(rawToken, 'ext');
         if (!wsId) {
-          sendResponse({ ok: false, error: 'Invalid token. Paste a Browser Token (abb_ext_...) or Admin Token (abb_usr_...).' });
+          sendResponse({ ok: false, error: 'Invalid key. Paste a Browser Key (abb_ext_...) or Owner/Admin Key (abb_usr_...).' });
           return;
         }
+        const savedMatch = (state.savedWorkspaces || []).find((w) => w.workspaceId === wsId);
         const sameWorkspace = state.cloudRelay.workspaceId === wsId;
         state.cloudRelay = {
           enabled: true,
           relayOrigin,
           workspaceId: wsId,
-          workspaceName: sameWorkspace ? state.cloudRelay.workspaceName || '' : '',
-          browserId: sameWorkspace ? state.cloudRelay.browserId || '' : '',
+          workspaceName: sameWorkspace ? state.cloudRelay.workspaceName || '' : (savedMatch?.workspaceName || ''),
+          browserId: sameWorkspace ? state.cloudRelay.browserId || '' : (savedMatch?.browserId || ''),
           browserName,
           browserToken: rawToken,
-          ownerToken: sameWorkspace ? state.cloudRelay.ownerToken || '' : '',
-          defaultAgentToken: sameWorkspace ? state.cloudRelay.defaultAgentToken || '' : '',
+          ownerToken: sameWorkspace ? state.cloudRelay.ownerToken || '' : (savedMatch?.ownerToken || ''),
+          defaultAgentToken: sameWorkspace ? state.cloudRelay.defaultAgentToken || '' : (savedMatch?.defaultAgentToken || ''),
         };
         sanitizeCloudRelayState(state.cloudRelay);
+        upsertSavedWorkspace(state.cloudRelay);
         await saveState();
         disconnectCloudRelay();
         connectCloudRelay();
@@ -1716,14 +1781,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const ownerToken = String(msg.ownerToken || '').trim();
         const ownerWs = extractTokenWorkspaceId(ownerToken, 'usr');
         if (!ownerWs) {
-          sendResponse({ ok: false, error: 'Invalid Admin Token format (expected abb_usr_ws_...).' });
+          sendResponse({ ok: false, error: 'Invalid Owner/Admin Key format (expected abb_usr_ws_...).' });
           return;
         }
         const currentWs = state.cloudRelay.workspaceId || extractTokenWorkspaceId(state.cloudRelay.browserToken, 'ext');
         if (currentWs && ownerWs !== currentWs) {
           sendResponse({
             ok: false,
-            error: `That Admin Token belongs to workspace ${ownerWs}, but this browser is connected to ${currentWs}.`,
+            error: `That key belongs to workspace ${ownerWs}, but this browser is connected to ${currentWs}.`,
           });
           return;
         }
@@ -1732,20 +1797,78 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data?.ok === false) {
-          sendResponse({ ok: false, error: data?.error || `Could not verify Admin Token (HTTP ${res.status}).` });
+          sendResponse({ ok: false, error: data?.error || `Could not verify Owner/Admin Key (HTTP ${res.status}).` });
           return;
         }
         state.cloudRelay.workspaceId = ownerWs;
         state.cloudRelay.ownerToken = ownerToken;
         if (data?.workspace?.name) state.cloudRelay.workspaceName = data.workspace.name;
         sanitizeCloudRelayState(state.cloudRelay);
+        upsertSavedWorkspace(state.cloudRelay);
         await saveState();
         broadcastPopupUpdate();
         sendResponse({ ok: true, overview: data });
         return;
       }
 
+      case 'abb_cloud_switch_workspace': {
+        const targetId = String(msg.workspaceId || '').trim().toLowerCase();
+        const entry = (state.savedWorkspaces || []).find((w) => w.workspaceId === targetId);
+        if (!entry || !entry.browserToken) {
+          sendResponse({ ok: false, error: 'Saved workspace not found.' });
+          return;
+        }
+        state.cloudRelay = {
+          enabled: true,
+          relayOrigin: entry.relayOrigin || DEFAULT_RELAY_ORIGIN,
+          workspaceId: entry.workspaceId,
+          workspaceName: entry.workspaceName || 'Cloud Workspace',
+          browserId: entry.browserId || '',
+          browserName: entry.browserName || state.cloudRelay.browserName || 'My Browser',
+          browserToken: entry.browserToken,
+          ownerToken: entry.ownerToken || '',
+          defaultAgentToken: entry.defaultAgentToken || '',
+        };
+        sanitizeCloudRelayState(state.cloudRelay);
+        upsertSavedWorkspace(state.cloudRelay);
+        await saveState();
+        disconnectCloudRelay();
+        connectCloudRelay();
+        broadcastPopupUpdate();
+        sendResponse({ ok: true, workspaceId: entry.workspaceId });
+        return;
+      }
+
+      case 'abb_cloud_forget_workspace': {
+        const targetId = String(msg.workspaceId || '').trim().toLowerCase();
+        state.savedWorkspaces = (state.savedWorkspaces || []).filter((w) => w.workspaceId !== targetId);
+        if (state.cloudRelay.workspaceId === targetId) {
+          state.cloudRelay = {
+            enabled: false,
+            relayOrigin: state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN,
+            workspaceId: '',
+            workspaceName: '',
+            browserId: '',
+            browserName: state.cloudRelay.browserName || 'My Browser',
+            browserToken: '',
+            ownerToken: '',
+            defaultAgentToken: '',
+          };
+          disconnectCloudRelay();
+        }
+        await saveState();
+        broadcastPopupUpdate();
+        sendResponse({ ok: true });
+        return;
+      }
+
       case 'abb_cloud_disconnect': {
+        const prevWs = state.cloudRelay.workspaceId;
+        if (msg.forget === true && prevWs) {
+          state.savedWorkspaces = (state.savedWorkspaces || []).filter((w) => w.workspaceId !== prevWs);
+        } else if (prevWs && state.cloudRelay.browserToken) {
+          upsertSavedWorkspace(state.cloudRelay);
+        }
         state.cloudRelay = {
           enabled: false,
           relayOrigin: state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN,
@@ -1869,6 +1992,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           state.allowlist[host] = {
             enabled: true,
             level: RISK_LEVELS.AUTONOMOUS,
+            addedBy: appName,
             updatedAt: Date.now(),
           };
           await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/policies/${encodeURIComponent(host)}`, {
@@ -1987,16 +2111,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }).catch(() => {});
         }
         state.connectedApps = (state.connectedApps || []).filter((a) => a.id !== appId);
+        const removedDomains = [];
+        if (msg.removeDomains === true && Array.isArray(entry?.domains)) {
+          const policyPatch = {};
+          for (const d of entry.domains) {
+            const host = normalizeDomainKey(d);
+            if (host && state.allowlist[host]) {
+              delete state.allowlist[host];
+              removedDomains.push(host);
+              policyPatch[host] = { remove: true };
+            }
+          }
+          if (removedDomains.length > 0) syncPoliciesToCloud(policyPatch);
+        }
         await saveState();
         recordLocalAudit({
           principal: { agentId: 'user-popup', name: 'Owner', role: 'owner', source: 'popup' },
           method: 'app_access_revoked',
           domain: entry?.origin || '',
           status: 'ok',
-          detail: `Revoked access for ${entry?.appName || appId}`,
+          detail: `Revoked access for ${entry?.appName || appId}${removedDomains.length ? ` (+ removed ${removedDomains.length} site(s))` : ''}`,
         });
         broadcastPopupUpdate();
-        sendResponse({ ok: true });
+        sendResponse({ ok: true, removedDomains });
         return;
       }
 

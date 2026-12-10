@@ -77,6 +77,9 @@ export function renderConsoleHtml(baseUrl) {
     .dg-bulk { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:6px 10px; border-radius:10px; background:rgba(22,28,46,0.75); border:1px solid var(--border); margin:6px 0; font-size:12px; }
     .dg-bulk.active { background:rgba(2,132,199,0.16); border-color:rgba(56,189,248,0.5); }
     .dg-chk { width:15px !important; height:15px; margin:0; accent-color:var(--cyan); cursor:pointer; }
+    .dg-chips { display:flex; flex-wrap:wrap; gap:5px; margin:4px 0 6px; }
+    .dg-chip { padding:2px 8px; font-size:11px; border-radius:999px; background:rgba(2,132,199,0.16); border:1px solid rgba(56,189,248,0.45); color:#bae6fd; }
+    .dg-confirm-btn { background:rgba(239,68,68,0.38) !important; border-color:#f87171 !important; color:#fff !important; }
     .dg-group-row td { background:rgba(37,244,238,0.08); color:var(--cyan); font-weight:700; font-size:11.5px; padding:6px 8px; }
     .dg-pager { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid var(--border); font-size:11.5px; color:var(--muted); }
     .dg-pager-nav { display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap; }
@@ -84,14 +87,35 @@ export function renderConsoleHtml(baseUrl) {
     .dg-pager select { width:auto; padding:4px 6px; font-size:11.5px; }
     th.sortable { cursor:pointer; user-select:none; }
     th.sortable:hover { color:var(--cyan); }
+    .ws-switcher { width:auto; max-width:200px; padding:5px 8px; font-size:12px; }
+    .mobile-nav { display:none; }
     @media (max-width:960px) {
       .grid-2 { grid-template-columns:1fr; }
       .access-form-grid { grid-template-columns:1fr 1fr; }
     }
+    @media (max-width:780px) {
+      .wrap { padding-bottom:84px; }
+      .mobile-nav { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; position:fixed; bottom:0; left:0; right:0; z-index:40; padding:8px 8px calc(8px + env(safe-area-inset-bottom, 0px)); background:rgba(15,19,32,0.64); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border-top:1px solid var(--border); }
+      .mobile-nav button { padding:8px 4px; font-size:11px; border-radius:10px; background:transparent; border-color:transparent; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px; }
+      .mobile-nav button.active { background:rgba(37,244,238,0.14); border-color:rgba(37,244,238,0.4); color:var(--cyan); }
+      body.mobile-tabbed .console-section { display:none; }
+      body.mobile-tabbed .console-section.mobile-active { display:block; }
+      body.mobile-tabbed .console-grid-2 { display:block; }
+    }
     @media (max-width:640px) {
-      .wrap { padding:14px 12px 56px; }
-      .card { padding:14px; }
+      .wrap { padding:14px 12px 88px; }
+      .card { padding:14px; overflow-x:visible; }
       .access-form-grid, .inline-form-grid, .policy-form-grid { grid-template-columns:1fr; }
+      table.mobile-cards thead { display:none; }
+      table.mobile-cards, table.mobile-cards tbody { display:block; width:100%; }
+      table.mobile-cards tr { display:flex; flex-direction:column; gap:6px; padding:10px; margin-bottom:8px; border:1px solid var(--border); border-radius:12px; background:rgba(9,13,24,0.72); }
+      table.mobile-cards tr.dg-group-row { padding:6px 10px; background:rgba(37,244,238,0.08); }
+      table.mobile-cards tr.edit-row { background:rgba(22,28,46,0.95); }
+      table.mobile-cards td { display:flex; align-items:center; justify-content:space-between; gap:8px; border:none; padding:2px 0; width:100%; }
+      table.mobile-cards td[data-label]::before { content:attr(data-label); font-size:10.5px; text-transform:uppercase; color:var(--muted); font-weight:700; flex-shrink:0; }
+      table.mobile-cards td.td-full { display:block; }
+      table.mobile-cards td.td-full::before { display:none; }
+      table.mobile-cards .actions { justify-content:flex-start; width:100%; }
     }
   </style>
 </head>
@@ -102,8 +126,9 @@ export function renderConsoleHtml(baseUrl) {
       <h1>🛡️ Workspace Console</h1>
     </div>
     <div class="row">
-      <span class="badge ok">MCP: <code>${baseUrl}/mcp</code></span>
-      <button type="button" id="logout-btn" class="danger hidden">Sign Out</button>
+      <select id="ws-switcher" class="ws-switcher hidden" aria-label="Switch workspace"></select>
+      <button type="button" id="copy-mcp-url-btn" class="sm ok-btn" title="Copy remote MCP endpoint URL">📋 MCP URL</button>
+      <button type="button" id="logout-btn" class="danger sm hidden">Sign Out</button>
     </div>
   </header>
 
@@ -130,8 +155,12 @@ export function renderConsoleHtml(baseUrl) {
         <form id="login-form" class="card" style="background:var(--surface-2);">
           <h2>🔑 Sign In with an Access Key</h2>
           <div style="margin-bottom:8px;">
-            <input id="login-token" type="password" placeholder="abb_usr_ws_... or abb_agt_ws_..." required autocomplete="off" />
+            <input id="login-token" type="password" placeholder="Paste your workspace Owner or Admin key" required autocomplete="off" />
           </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:10px;cursor:pointer;">
+            <input type="checkbox" id="remember-session-chk" checked style="width:auto;" />
+            Stay signed in on this browser (enables 1-tap workspace switching)
+          </label>
           <p class="muted" style="margin-bottom:10px;font-size:11.5px;">
             Use an <strong>Owner</strong> or <strong>Admin</strong> key to manage access, browsers, and site rules — or open this page directly from the Browser Bridge extension.
           </p>
@@ -180,7 +209,7 @@ export function renderConsoleHtml(baseUrl) {
         </form>
       </section>
 
-      <section class="card">
+      <section class="card console-section mobile-active" data-mobile-section="access">
         <h2>
           <span>🔑 Access &amp; Keys</span>
           <span id="access-lock-badge" class="badge warn hidden">Admin only</span>
@@ -204,7 +233,7 @@ export function renderConsoleHtml(baseUrl) {
         <div id="access-dg-controls"></div>
         <div id="access-dg-bulk"></div>
         <div class="table-wrap">
-          <table>
+          <table class="mobile-cards">
             <thead>
               <tr>
                 <th style="width:28px;"><input type="checkbox" id="access-sel-all" class="dg-chk" aria-label="Select all matching access keys" /></th>
@@ -220,8 +249,8 @@ export function renderConsoleHtml(baseUrl) {
         <div id="access-dg-pager"></div>
       </section>
 
-      <div class="grid-2">
-        <section class="card">
+      <div class="grid-2 console-grid-2">
+        <section class="card console-section" data-mobile-section="browsers">
           <h2>
             <span>🌐 Connected Browsers</span>
             <span id="browsers-lock-badge" class="badge warn hidden">Operator+ only</span>
@@ -235,7 +264,7 @@ export function renderConsoleHtml(baseUrl) {
           <div id="browsers-dg-controls"></div>
           <div id="browsers-dg-bulk"></div>
           <div class="table-wrap">
-            <table>
+            <table class="mobile-cards">
               <thead>
                 <tr>
                   <th style="width:28px;"><input type="checkbox" id="browsers-sel-all" class="dg-chk" aria-label="Select all matching browsers" /></th>
@@ -251,7 +280,7 @@ export function renderConsoleHtml(baseUrl) {
           <div id="browsers-dg-pager"></div>
         </section>
 
-        <section class="card">
+        <section class="card console-section" data-mobile-section="sites">
           <h2>
             <span>🛡️ Synced Site Rules</span>
             <span id="policies-lock-badge" class="badge warn hidden">Admin only</span>
@@ -270,7 +299,7 @@ export function renderConsoleHtml(baseUrl) {
           <div id="policies-dg-controls"></div>
           <div id="policies-dg-bulk"></div>
           <div class="table-wrap">
-            <table>
+            <table class="mobile-cards">
               <thead>
                 <tr>
                   <th style="width:28px;"><input type="checkbox" id="policies-sel-all" class="dg-chk" aria-label="Select all matching site rules" /></th>
@@ -287,7 +316,7 @@ export function renderConsoleHtml(baseUrl) {
         </section>
       </div>
 
-      <section class="card">
+      <section class="card console-section" data-mobile-section="access">
         <details>
           <summary style="cursor:pointer;font-size:14px;font-weight:700;color:var(--cyan);">🧰 Role Permissions Reference (4 Unified Roles)</summary>
           <p class="muted" style="margin:8px 0;">
@@ -310,11 +339,11 @@ export function renderConsoleHtml(baseUrl) {
         </details>
       </section>
 
-      <section class="card">
+      <section class="card console-section" data-mobile-section="activity">
         <h2>📜 Activity Log</h2>
         <div id="audit-dg-controls"></div>
         <div class="table-wrap">
-          <table>
+          <table class="mobile-cards">
             <thead>
               <tr>
                 <th class="sortable" data-sort-table="audit" data-sort-key="ts">Time</th>
@@ -333,6 +362,13 @@ export function renderConsoleHtml(baseUrl) {
       </section>
     </div>
   </main>
+
+  <nav id="mobile-bottom-nav" class="mobile-nav hidden" aria-label="Workspace sections">
+    <button type="button" data-mobile-tab="access" class="active"><span>🔑</span><span>Access</span></button>
+    <button type="button" data-mobile-tab="browsers"><span>🌐</span><span>Browsers</span></button>
+    <button type="button" data-mobile-tab="sites"><span>🛡️</span><span>Sites</span></button>
+    <button type="button" data-mobile-tab="activity"><span>📜</span><span>Activity</span></button>
+  </nav>
 
   <script>
     const $ = (id) => document.getElementById(id);
@@ -400,15 +436,90 @@ export function renderConsoleHtml(baseUrl) {
       return { raw: clean, kind: m[1].toLowerCase(), workspaceId: m[2].toLowerCase() };
     }
 
+    const PERSIST_KEY = 'abb_console_workspaces_v1';
+
+    function fmtLocalTime(iso) {
+      if (!iso) return '—';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso).slice(11, 19);
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+
+    function fmtLocalDateTime(iso) {
+      if (!iso) return '—';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso).replace('T', ' ').slice(0, 19);
+      return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+
+    function readSavedWorkspaces() {
+      try {
+        const raw = localStorage.getItem(PERSIST_KEY);
+        const list = raw ? JSON.parse(raw) : [];
+        return Array.isArray(list) ? list : [];
+      } catch { return []; }
+    }
+
+    function writeSavedWorkspaces(list) {
+      try { localStorage.setItem(PERSIST_KEY, JSON.stringify(list.slice(0, 15))); } catch {}
+    }
+
+    function rememberWorkspace(wsId, wsName, tok) {
+      const stay = $('remember-session-chk') ? $('remember-session-chk').checked : true;
+      if (!stay || !wsId || !tok) return;
+      const list = readSavedWorkspaces().filter((w) => w.workspaceId !== wsId);
+      list.unshift({ workspaceId: wsId, workspaceName: wsName || wsId, token: tok, updatedAt: new Date().toISOString() });
+      writeSavedWorkspaces(list);
+      renderWorkspaceSwitcher();
+    }
+
+    function renderWorkspaceSwitcher() {
+      const sel = $('ws-switcher');
+      if (!sel) return;
+      const saved = readSavedWorkspaces();
+      if (!sessionToken || saved.length === 0) {
+        sel.classList.add('hidden');
+        return;
+      }
+      sel.textContent = '';
+      for (const w of saved) {
+        const o = document.createElement('option');
+        o.value = w.workspaceId;
+        o.textContent = w.workspaceName + ' (' + w.workspaceId.slice(0, 9) + '…)';
+        if (w.workspaceId === workspaceId) o.selected = true;
+        sel.appendChild(o);
+      }
+      const addOpt = document.createElement('option');
+      addOpt.value = '__add__';
+      addOpt.textContent = '+ Add / Switch Workspace…';
+      sel.appendChild(addOpt);
+      sel.classList.remove('hidden');
+    }
+
     function saveSession(tok) {
       try {
-        if (tok) sessionStorage.setItem(STORAGE_KEY, tok);
-        else sessionStorage.removeItem(STORAGE_KEY);
+        if (tok) {
+          sessionStorage.setItem(STORAGE_KEY, tok);
+          if ($('remember-session-chk')?.checked) localStorage.setItem(STORAGE_KEY, tok);
+        } else {
+          sessionStorage.removeItem(STORAGE_KEY);
+          localStorage.removeItem(STORAGE_KEY);
+        }
       } catch {}
     }
 
     function readSavedSession() {
-      try { return sessionStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; }
+      try { return sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; }
+    }
+
+    function setMobileSection(sec) {
+      document.body.classList.add('mobile-tabbed');
+      document.querySelectorAll('.console-section').forEach((el) => {
+        el.classList.toggle('mobile-active', el.dataset.mobileSection === sec);
+      });
+      document.querySelectorAll('#mobile-bottom-nav button').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.mobileTab === sec);
+      });
     }
 
     function showBanner(type, text, autoHideMs = 0) {
@@ -585,6 +696,8 @@ export function renderConsoleHtml(baseUrl) {
       saveSession('');
       $('dash').classList.add('hidden');
       $('logout-btn').classList.add('hidden');
+      $('mobile-bottom-nav')?.classList.add('hidden');
+      $('ws-switcher')?.classList.add('hidden');
       $('auth-card').classList.remove('hidden');
       $('new-token-banner').classList.add('hidden');
       $('role-warning-banner').classList.add('hidden');
@@ -597,10 +710,10 @@ export function renderConsoleHtml(baseUrl) {
     }
 
     const tableStates = {
-      access: { search: '', role: '', status: '', domain: '', sortBy: '', sortDir: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set() },
-      browsers: { search: '', status: '', sortBy: '', sortDir: 'desc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set() },
-      policies: { search: '', level: '', sortBy: 'domain', sortDir: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set() },
-      audit: { search: '', status: '', role: '', domain: '', sortBy: 'ts', sortDir: 'desc', page: 1, pageSize: 15, total: 0, events: [], drawer: false },
+      access: { search: '', role: '', status: '', domain: '', sortBy: '', sortDir: 'asc', sortBy2: '', sortDir2: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set(), confirmAct: null },
+      browsers: { search: '', status: '', sortBy: '', sortDir: 'desc', sortBy2: '', sortDir2: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set(), confirmAct: null },
+      policies: { search: '', level: '', sortBy: 'domain', sortDir: 'asc', sortBy2: '', sortDir2: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set(), confirmAct: null },
+      audit: { search: '', status: '', role: '', domain: '', lastMinutes: '', sortBy: 'ts', sortDir: 'desc', page: 1, pageSize: 15, total: 0, events: [], drawer: false },
     };
 
     function csvEscape(v) {
@@ -691,11 +804,12 @@ export function renderConsoleHtml(baseUrl) {
       host.appendChild(wrap);
     }
 
-    function renderBulkBar(elId, { selectedCount, totalMatching, allSelected, onToggleAll, actions }) {
+    function renderBulkBar(elId, { state, selectedCount, totalMatching, allSelected, onToggleAll, onRedraw, actions }) {
       const host = $(elId);
       if (!host) return;
       host.textContent = '';
       if (!currentPerms.isAdmin || totalMatching === 0) return;
+      if (selectedCount === 0 && state) state.confirmAct = null;
 
       const bar = document.createElement('div');
       bar.className = 'dg-bulk' + (selectedCount > 0 ? ' active' : '');
@@ -706,7 +820,10 @@ export function renderConsoleHtml(baseUrl) {
       selBtn.type = 'button';
       selBtn.className = 'sm';
       selBtn.textContent = allSelected ? 'Clear selection' : 'Select all ' + totalMatching + ' matching';
-      selBtn.addEventListener('click', () => onToggleAll(!allSelected));
+      selBtn.addEventListener('click', () => {
+        if (state) state.confirmAct = null;
+        onToggleAll(!allSelected);
+      });
       const lbl = document.createElement('span');
       lbl.className = 'muted small';
       lbl.textContent = selectedCount > 0 ? (selectedCount + ' selected') : '';
@@ -716,17 +833,38 @@ export function renderConsoleHtml(baseUrl) {
       if (selectedCount > 0) {
         const right = document.createElement('div');
         right.className = 'row';
-        for (const act of actions) {
+        actions.forEach((act, idx) => {
+          const isDestructive = Boolean(act.confirm || (act.cls && (act.cls.includes('danger') || act.cls.includes('warn-btn'))));
+          const isConfirming = state && state.confirmAct === idx;
           const b = document.createElement('button');
           b.type = 'button';
-          b.className = (act.cls || 'sm') + ' sm';
-          b.textContent = act.label + ' (' + selectedCount + ')';
+          b.className = (act.cls || 'sm') + ' sm' + (isConfirming ? ' dg-confirm-btn' : '');
+          b.textContent = isConfirming ? ('Confirm ' + act.label + ' (' + selectedCount + ')?') : (act.label + ' (' + selectedCount + ')');
           b.addEventListener('click', async () => {
+            if (isDestructive && !isConfirming && state) {
+              state.confirmAct = idx;
+              if (onRedraw) onRedraw();
+              return;
+            }
             b.disabled = true;
-            try { await act.onClick(); } finally { b.disabled = false; }
+            try {
+              await act.onClick();
+              if (state) state.confirmAct = null;
+            } finally { b.disabled = false; }
           });
           right.appendChild(b);
-        }
+          if (isConfirming) {
+            const cBtn = document.createElement('button');
+            cBtn.type = 'button';
+            cBtn.className = 'sm';
+            cBtn.textContent = 'Cancel';
+            cBtn.addEventListener('click', () => {
+              state.confirmAct = null;
+              if (onRedraw) onRedraw();
+            });
+            right.appendChild(cBtn);
+          }
+        });
         bar.appendChild(right);
       }
       host.appendChild(bar);
@@ -784,6 +922,36 @@ export function renderConsoleHtml(baseUrl) {
           pillWrap.appendChild(btn);
         }
         host.appendChild(pillWrap);
+      }
+
+      // Always-visible removable active filter/sort/group chips (Glass Box)
+      const chips = [];
+      for (const f of drawerFields) {
+        if (state[f.key]) {
+          const opt = f.options?.find((o) => String(o.value) === String(state[f.key]));
+          chips.push({ label: f.label + ': ' + (opt ? opt.label : state[f.key]), clear: () => { state[f.key] = ''; state.page = 1; onUpdate('chip'); } });
+        }
+      }
+      if (state.sortBy2) {
+        const opt2 = sortOptions.find((o) => o.value === state.sortBy2);
+        chips.push({ label: 'Then sort: ' + (opt2 ? opt2.label : state.sortBy2) + (state.sortDir2 === 'desc' ? ' ↓' : ' ↑'), clear: () => { state.sortBy2 = ''; onUpdate('chip'); } });
+      }
+      if (state.groupBy) {
+        const gopt = groupOptions.find((o) => o.value === state.groupBy);
+        chips.push({ label: 'Group: ' + (gopt ? gopt.label : state.groupBy), clear: () => { state.groupBy = ''; onUpdate('chip'); } });
+      }
+      if (chips.length > 0) {
+        const chipWrap = document.createElement('div');
+        chipWrap.className = 'dg-chips';
+        for (const c of chips) {
+          const cb = document.createElement('button');
+          cb.type = 'button';
+          cb.className = 'dg-chip';
+          cb.textContent = c.label + ' ✕';
+          cb.addEventListener('click', c.clear);
+          chipWrap.appendChild(cb);
+        }
+        host.appendChild(chipWrap);
       }
 
       if (state.drawer) {
@@ -861,6 +1029,46 @@ export function renderConsoleHtml(baseUrl) {
           row.append(sel, dir);
           lbl.append(sp, row);
           grid.appendChild(lbl);
+
+          if ('sortBy2' in state && sortOptions.length > 2) {
+            const lbl2 = document.createElement('label');
+            lbl2.className = 'dg-field';
+            const sp2 = document.createElement('span');
+            sp2.textContent = 'Then Sort By (Multi-Sort)';
+            const row2 = document.createElement('div');
+            row2.className = 'row';
+            const sel2 = document.createElement('select');
+            sel2.style.flex = '1';
+            const noneO = document.createElement('option');
+            noneO.value = '';
+            noneO.textContent = 'None';
+            sel2.appendChild(noneO);
+            for (const opt of sortOptions) {
+              if (!opt.value) continue;
+              const o = document.createElement('option');
+              o.value = opt.value;
+              o.textContent = opt.label;
+              if (state.sortBy2 === opt.value) o.selected = true;
+              sel2.appendChild(o);
+            }
+            sel2.addEventListener('change', () => {
+              state.sortBy2 = sel2.value;
+              state.page = 1;
+              onUpdate('sort');
+            });
+            const dir2 = document.createElement('button');
+            dir2.type = 'button';
+            dir2.className = 'sm';
+            dir2.textContent = state.sortDir2 === 'desc' ? '↓ Desc' : '↑ Asc';
+            dir2.addEventListener('click', () => {
+              state.sortDir2 = state.sortDir2 === 'desc' ? 'asc' : 'desc';
+              state.page = 1;
+              onUpdate('sort');
+            });
+            row2.append(sel2, dir2);
+            lbl2.append(sp2, row2);
+            grid.appendChild(lbl2);
+          }
         }
 
         if (groupOptions.length > 0) {
@@ -978,13 +1186,23 @@ export function renderConsoleHtml(baseUrl) {
         return true;
       });
 
-      // Sort (ORDER BY)
-      if (st.sortBy) {
+      // Sort (ORDER BY primary, then secondary)
+      if (st.sortBy || st.sortBy2) {
+        const cmpAccess = (a, b, field) => {
+          if (field === 'name') return String(a.name).localeCompare(String(b.name));
+          if (field === 'role') return roleRank(a.role) - roleRank(b.role);
+          return 0;
+        };
         filtered = [...filtered].sort((a, b) => {
-          let cmp = 0;
-          if (st.sortBy === 'name') cmp = String(a.name).localeCompare(String(b.name));
-          else if (st.sortBy === 'role') cmp = roleRank(a.role) - roleRank(b.role);
-          return st.sortDir === 'desc' ? -cmp : cmp;
+          if (st.sortBy) {
+            const c1 = cmpAccess(a, b, st.sortBy);
+            if (c1 !== 0) return st.sortDir === 'desc' ? -c1 : c1;
+          }
+          if (st.sortBy2) {
+            const c2 = cmpAccess(a, b, st.sortBy2);
+            if (c2 !== 0) return st.sortDir2 === 'desc' ? -c2 : c2;
+          }
+          return 0;
         });
       }
 
@@ -1052,6 +1270,7 @@ export function renderConsoleHtml(baseUrl) {
       };
 
       renderBulkBar('access-dg-bulk', {
+        state: st,
         selectedCount: st.selected.size,
         totalMatching: selectable.length,
         allSelected: selectable.length > 0 && st.selected.size === selectable.length,
@@ -1060,6 +1279,7 @@ export function renderConsoleHtml(baseUrl) {
           else st.selected.clear();
           renderAccessTable(latestData, true);
         },
+        onRedraw: () => renderAccessTable(latestData, true),
         actions: [
           {
             label: 'Revoke',
@@ -1127,15 +1347,15 @@ export function renderConsoleHtml(baseUrl) {
 
         rows.push(
           '<tr>' +
-          '<td>' + (isAdmin && !isSelf ? '<input type="checkbox" class="dg-chk" data-sel-access="' + esc(item.key) + '"' + (st.selected.has(item.key) ? ' checked' : '') + ' />' : '') + '</td>' +
-          '<td><div>' + esc(item.name) +
+          '<td data-label="Select">' + (isAdmin && !isSelf ? '<input type="checkbox" class="dg-chk" data-sel-access="' + esc(item.key) + '"' + (st.selected.has(item.key) ? ' checked' : '') + ' />' : '') + '</td>' +
+          '<td data-label="Name & Key"><div>' + esc(item.name) +
             (isSelf ? ' <span class="badge ok">you</span>' : '') +
             (item.revokedAt ? ' <span class="badge err">revoked</span>' : '') +
           '</div>' +
           '<div class="muted small"><code>' + esc(item.tokenPrefix) + '</code></div></td>' +
-          '<td><span class="badge ' + roleBadgeClass(item.role) + '">' + esc(normRole) + '</span>' + capInfo + '</td>' +
-          '<td>' + esc(siteLabel) + '</td>' +
-          '<td><div class="actions">' +
+          '<td data-label="Role"><span class="badge ' + roleBadgeClass(item.role) + '">' + esc(normRole) + '</span>' + capInfo + '</td>' +
+          '<td data-label="Allowed Sites">' + esc(siteLabel) + '</td>' +
+          '<td class="td-full"><div class="actions">' +
           (!isAdmin ? '' : (
             '<button type="button" class="sm" data-edit-access="' + esc(item.key) + '">' + (isEditing ? 'Close' : '✏️ Edit') + '</button>' +
             (isSelf ? '' : (item.revokedAt
@@ -1354,13 +1574,23 @@ export function renderConsoleHtml(baseUrl) {
         if (q && !(String(b.name || '') + ' ' + statusStr + ' ' + String(b.token_prefix || '')).toLowerCase().includes(q)) return false;
         return true;
       });
-      if (st.sortBy) {
+      if (st.sortBy || st.sortBy2) {
+        const cmpBrowser = (a, b, field) => {
+          if (field === 'name') return String(a.name).localeCompare(String(b.name));
+          if (field === 'status') return (a.online ? 1 : 0) - (b.online ? 1 : 0);
+          if (field === 'last_seen_at') return String(a.last_seen_at || '').localeCompare(String(b.last_seen_at || ''));
+          return 0;
+        };
         filtered = [...filtered].sort((a, b) => {
-          let cmp = 0;
-          if (st.sortBy === 'name') cmp = String(a.name).localeCompare(String(b.name));
-          else if (st.sortBy === 'status') cmp = (a.online ? 1 : 0) - (b.online ? 1 : 0);
-          else if (st.sortBy === 'last_seen_at') cmp = String(a.last_seen_at || '').localeCompare(String(b.last_seen_at || ''));
-          return st.sortDir === 'desc' ? -cmp : cmp;
+          if (st.sortBy) {
+            const c1 = cmpBrowser(a, b, st.sortBy);
+            if (c1 !== 0) return st.sortDir === 'desc' ? -c1 : c1;
+          }
+          if (st.sortBy2) {
+            const c2 = cmpBrowser(a, b, st.sortBy2);
+            if (c2 !== 0) return st.sortDir2 === 'desc' ? -c2 : c2;
+          }
+          return 0;
         });
       }
 
@@ -1409,6 +1639,7 @@ export function renderConsoleHtml(baseUrl) {
       }
 
       renderBulkBar('browsers-dg-bulk', {
+        state: st,
         selectedCount: st.selected.size,
         totalMatching: filtered.length,
         allSelected: filtered.length > 0 && st.selected.size === filtered.length,
@@ -1417,6 +1648,7 @@ export function renderConsoleHtml(baseUrl) {
           else st.selected.clear();
           renderBrowsersTable(latestData, true);
         },
+        onRedraw: () => renderBrowsersTable(latestData, true),
         actions: [
           {
             label: 'Revoke',
@@ -1466,12 +1698,12 @@ export function renderConsoleHtml(baseUrl) {
         const isEditing = isAdmin && editingState.browserId === b.id;
         rows.push(
           '<tr>' +
-          '<td>' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? ' checked' : '') + ' />' : '') + '</td>' +
-          '<td><div>' + esc(b.name) + (b.revoked_at ? ' <span class="badge err">revoked</span>' : '') + '</div>' +
+          '<td data-label="Select">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? ' checked' : '') + ' />' : '') + '</td>' +
+          '<td data-label="Browser"><div>' + esc(b.name) + (b.revoked_at ? ' <span class="badge err">revoked</span>' : '') + '</div>' +
           '<div class="muted small"><code>' + esc(b.token_prefix || '') + '</code></div></td>' +
-          '<td><span class="badge ' + (b.online ? 'ok' : '') + '">' + (b.online ? 'ONLINE' : 'offline') + '</span></td>' +
-          '<td>' + esc(b.last_seen_at ? b.last_seen_at.replace('T', ' ').slice(0, 19) : '—') + '</td>' +
-          '<td><div class="actions">' +
+          '<td data-label="Status"><span class="badge ' + (b.online ? 'ok' : '') + '">' + (b.online ? 'ONLINE' : 'offline') + '</span></td>' +
+          '<td data-label="Last Seen" title="' + esc(b.last_seen_at || '') + '">' + esc(fmtLocalDateTime(b.last_seen_at)) + '</td>' +
+          '<td class="td-full"><div class="actions">' +
           (!isAdmin ? '' : (
             '<button type="button" class="sm" data-edit-browser="' + esc(b.id) + '">' + (isEditing ? 'Close' : '✏️ Edit') + '</button>' +
             (b.revoked_at
@@ -1645,10 +1877,17 @@ export function renderConsoleHtml(baseUrl) {
         return true;
       });
 
-      if (st.sortBy) {
+      if (st.sortBy || st.sortBy2) {
         filtered = [...filtered].sort((a, b) => {
-          const cmp = String(a[st.sortBy] || '').localeCompare(String(b[st.sortBy] || ''));
-          return st.sortDir === 'desc' ? -cmp : cmp;
+          if (st.sortBy) {
+            const c1 = String(a[st.sortBy] || '').localeCompare(String(b[st.sortBy] || ''));
+            if (c1 !== 0) return st.sortDir === 'desc' ? -c1 : c1;
+          }
+          if (st.sortBy2) {
+            const c2 = String(a[st.sortBy2] || '').localeCompare(String(b[st.sortBy2] || ''));
+            if (c2 !== 0) return st.sortDir2 === 'desc' ? -c2 : c2;
+          }
+          return 0;
         });
       }
 
@@ -1714,6 +1953,7 @@ export function renderConsoleHtml(baseUrl) {
       };
 
       renderBulkBar('policies-dg-bulk', {
+        state: st,
         selectedCount: st.selected.size,
         totalMatching: filtered.length,
         allSelected: filtered.length > 0 && st.selected.size === filtered.length,
@@ -1722,6 +1962,7 @@ export function renderConsoleHtml(baseUrl) {
           else st.selected.clear();
           renderPoliciesTable(latestData, true);
         },
+        onRedraw: () => renderPoliciesTable(latestData, true),
         actions: [
           { label: 'Set Auto', cls: 'ok-btn', onClick: () => applyBulkPolicies(() => ({ enabled: true, level: 'autonomous' }), 'Updated to Auto') },
           { label: 'Set Ask First', cls: 'warn-btn', onClick: () => applyBulkPolicies(() => ({ enabled: true, level: 'confirm' }), 'Updated to Ask First') },
@@ -1765,11 +2006,11 @@ export function renderConsoleHtml(baseUrl) {
           : '<span class="badge ' + (p.level === 'autonomous' ? 'ok' : p.level === 'blocked' ? 'err' : 'warn') + '">' + esc(p.level) + '</span>';
 
         rows.push('<tr>' +
-          '<td>' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-policy="' + esc(dom) + '"' + (st.selected.has(dom) ? ' checked' : '') + ' />' : '') + '</td>' +
-          '<td><code>' + esc(dom) + '</code></td>' +
-          '<td>' + levelCell + '</td>' +
-          '<td>' + esc(p.updatedAt ? p.updatedAt.replace('T', ' ').slice(0, 19) : '') + '</td>' +
-          '<td><div class="actions">' +
+          '<td data-label="Select">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-policy="' + esc(dom) + '"' + (st.selected.has(dom) ? ' checked' : '') + ' />' : '') + '</td>' +
+          '<td data-label="Site"><code>' + esc(dom) + '</code></td>' +
+          '<td data-label="Mode">' + levelCell + '</td>' +
+          '<td data-label="Updated" title="' + esc(p.updatedAt || '') + '">' + esc(fmtLocalDateTime(p.updatedAt)) + '</td>' +
+          '<td class="td-full"><div class="actions">' +
           (!isAdmin ? '' : '<button type="button" class="danger sm" data-delete-policy="' + esc(dom) + '">Delete</button>') +
           '</div></td></tr>');
       }
@@ -1840,6 +2081,7 @@ export function renderConsoleHtml(baseUrl) {
       if (st.status) qs.set('status', st.status);
       if (st.role) qs.set('role', st.role);
       if (st.domain.trim()) qs.set('domain', st.domain.trim());
+      if (st.lastMinutes) qs.set('lastMinutes', String(st.lastMinutes));
 
       try {
         const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/audit?' + qs.toString());
@@ -1860,6 +2102,7 @@ export function renderConsoleHtml(baseUrl) {
             { key: 'status', value: 'errors', label: 'Errors' },
           ],
           drawerFields: [
+            { key: 'lastMinutes', label: 'Time Range', options: [{ value: '', label: 'Any time' }, { value: '15', label: 'Last 15 min' }, { value: '60', label: 'Last 1 hour' }, { value: '1440', label: 'Last 24 hours' }, { value: '10080', label: 'Last 7 days' }] },
             { key: 'role', label: 'Role', options: [{ value: '', label: 'Any' }, { value: 'owner', label: 'Owner' }, { value: 'admin', label: 'Admin' }, { value: 'operator', label: 'Operator' }, { value: 'viewer', label: 'Viewer' }, { value: 'browser', label: 'Browser' }] },
             { key: 'domain', label: 'Site', placeholder: 'e.g. flow.google.com' },
           ],
@@ -1884,7 +2127,7 @@ export function renderConsoleHtml(baseUrl) {
           },
           onExportJson: () => downloadExport('workspace-activity.json', JSON.stringify(st.events, null, 2), 'application/json;charset=utf-8'),
           onReset: () => {
-            Object.assign(st, { search: '', status: '', role: '', domain: '', sortBy: 'ts', sortDir: 'desc', page: 1 });
+            Object.assign(st, { search: '', status: '', role: '', domain: '', lastMinutes: '', sortBy: 'ts', sortDir: 'desc', page: 1 });
             loadAuditPage(false);
           },
         });
@@ -1907,7 +2150,15 @@ export function renderConsoleHtml(baseUrl) {
       });
 
       $('audit-tbody').innerHTML = st.events.map((ev) =>
-        '<tr><td>' + esc(String(ev.ts || '').slice(11, 19)) + '</td><td>' + esc(ev.actor_name) + '</td><td>' + esc(displayRole(ev.actor_role)) + '</td><td><code>' + esc(ev.method) + '</code></td><td>' + esc(ev.domain || '—') + '</td><td><span class="badge ' + (ev.status === 'ok' ? 'ok' : 'err') + '">' + esc(ev.status) + '</span></td><td>' + esc(ev.detail || '') + '</td></tr>'
+        '<tr>' +
+        '<td data-label="Time" title="' + esc(ev.ts || '') + '">' + esc(fmtLocalTime(ev.ts)) + '</td>' +
+        '<td data-label="Actor">' + esc(ev.actor_name) + '</td>' +
+        '<td data-label="Role">' + esc(displayRole(ev.actor_role)) + '</td>' +
+        '<td data-label="Action"><code>' + esc(ev.method) + '</code></td>' +
+        '<td data-label="Site">' + esc(ev.domain || '—') + '</td>' +
+        '<td data-label="Status"><span class="badge ' + (ev.status === 'ok' ? 'ok' : 'err') + '">' + esc(ev.status) + '</span></td>' +
+        '<td data-label="Detail">' + esc(ev.detail || '') + '</td>' +
+        '</tr>'
       ).join('') || '<tr><td colspan="7" class="muted">No matching activity recorded.</td></tr>';
     }
 
@@ -1935,8 +2186,13 @@ export function renderConsoleHtml(baseUrl) {
       $('auth-card').classList.add('hidden');
       $('dash').classList.remove('hidden');
       $('logout-btn').classList.remove('hidden');
+      $('mobile-bottom-nav')?.classList.remove('hidden');
+      if (window.innerWidth <= 780 && !document.body.classList.contains('mobile-tabbed')) {
+        setMobileSection('access');
+      }
       $('ws-title').textContent = (data.workspace?.name || 'Workspace') + ' (' + (data.workspace?.id || workspaceId) + ')';
       $('ws-meta').textContent = 'Signed in as: ' + (data.viewer?.name || 'User') + ' · role: ' + role;
+      rememberWorkspace(data.workspace?.id || workspaceId, data.workspace?.name || 'Workspace', sessionToken);
 
       applyPermissionsUI(data);
       renderAccessTable(data);
@@ -1944,6 +2200,33 @@ export function renderConsoleHtml(baseUrl) {
       renderPoliciesTable(data);
       await loadAuditPage(false);
     }
+
+    $('copy-mcp-url-btn')?.addEventListener('click', (ev) => {
+      copyText('${baseUrl}/mcp', ev.currentTarget, '📋 MCP URL');
+    });
+
+    $('ws-switcher')?.addEventListener('change', async (ev) => {
+      const target = ev.target.value;
+      if (target === '__add__') {
+        doLogout(true);
+        return;
+      }
+      const match = readSavedWorkspaces().find((w) => w.workspaceId === target);
+      if (!match || !match.token) return;
+      sessionToken = match.token;
+      workspaceId = match.workspaceId;
+      saveSession(sessionToken);
+      try {
+        await loadDashboard();
+        showBanner('ok', 'Switched to workspace "' + match.workspaceName + '".', 3000);
+      } catch (err) {
+        showBanner('err', 'Could not switch workspace: ' + err.message);
+      }
+    });
+
+    document.querySelectorAll('#mobile-bottom-nav button').forEach((btn) => {
+      btn.addEventListener('click', () => setMobileSection(btn.dataset.mobileTab));
+    });
 
     $('status-banner-close').addEventListener('click', hideBanner);
     $('close-token-banner-btn').addEventListener('click', () => $('new-token-banner').classList.add('hidden'));

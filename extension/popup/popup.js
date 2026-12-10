@@ -11,7 +11,26 @@ let activeView = 'sites';
 let latestOverview = null;
 let adminLoading = false;
 let allowlistGrid = null;
+let accessGrid = null;
+let browsersGrid = null;
 let auditGrid = null;
+let auditServerMode = false;
+let editingAccessKey = null;
+let editingBrowserId = null;
+
+function fmtLocalTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(11, 19);
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function fmtLocalDateTime(iso) {
+  if (!iso) return 'Never seen';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).replace('T', ' ').slice(0, 16);
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
 
 function sendBg(msg) {
   return chrome.runtime.sendMessage(msg);
@@ -136,12 +155,14 @@ async function relayApi(path, opts = {}) {
   return data;
 }
 
-function ensureAuditGrid() {
+function ensureAuditGrid(serverMode = false) {
   const listEl = el('admin-audit-list');
   if (!listEl) return null;
-  if (auditGrid) return auditGrid;
+  if (auditGrid && auditServerMode === serverMode) return auditGrid;
+  auditServerMode = serverMode;
   auditGrid = createDataGrid(listEl, {
     compact: true,
+    serverMode,
     exportPrefix: 'browser-bridge-activity',
     searchPlaceholder: 'Search activity by action, site, actor…',
     emptyText: 'No matching activity recorded.',
@@ -160,6 +181,7 @@ function ensureAuditGrid() {
       { key: 'status', value: 'ok', label: 'OK' },
       { key: 'status', value: 'error', label: 'Errors' },
     ],
+    onQueryChange: serverMode ? (q) => { loadServerAuditPage(q).catch(() => {}); } : null,
     getRowId: (row, idx) => String(row.id ?? `${row.ts || ''}-${idx}`),
     renderRow: (ev) => {
       const row = document.createElement('div');
@@ -171,8 +193,9 @@ function ensureAuditGrid() {
       title.textContent = `${ev.method || 'event'}${ev.domain ? ` · ${ev.domain}` : ''}`;
       const sub = document.createElement('div');
       sub.className = 'muted small';
-      const tsStr = ev.ts ? String(ev.ts).slice(11, 19) : '';
+      const tsStr = fmtLocalTime(ev.ts);
       sub.textContent = `${tsStr ? `${tsStr} · ` : ''}${ev.actor || 'local'}${ev.detail ? ` · ${ev.detail}` : ''}`.trim();
+      if (ev.ts) sub.title = ev.ts;
       left.append(title, sub);
       const badge = document.createElement('span');
       badge.className = `badge ${ev.status === 'ok' ? 'badge-green' : 'badge-red'}`;
@@ -184,11 +207,49 @@ function ensureAuditGrid() {
   return auditGrid;
 }
 
-function renderAuditItems(items) {
-  const countEl = el('admin-audit-count');
-  if (countEl) countEl.textContent = String(items.length);
-  const grid = ensureAuditGrid();
-  if (grid) grid.setRows(items);
+async function loadServerAuditPage(query = {}) {
+  const relay = latestState?.cloudRelay || {};
+  const wsId = relay.workspaceId || '';
+  if (!wsId || !tokenMatchesWorkspace(relay.ownerToken, wsId, 'usr')) {
+    renderLocalAuditFallback(latestState);
+    return;
+  }
+  const pageSize = Number(query.pageSize) || 5;
+  const page = Math.max(1, Number(query.page) || 1);
+  const qs = new URLSearchParams({
+    limit: String(pageSize),
+    offset: String((page - 1) * pageSize),
+  });
+  if (query.search) qs.set('search', query.search);
+  const f = query.filters || {};
+  if (f.status === 'ok') qs.set('status', 'ok');
+  else if (f.status === 'error') qs.set('status', 'errors');
+  if (f.domain) qs.set('domain', typeof f.domain === 'object' ? (f.domain.value || '') : f.domain);
+  if (f.ts?.lastMinutes) qs.set('lastMinutes', String(f.ts.lastMinutes));
+  if (query.sorts?.[0]?.key) {
+    qs.set('sortBy', query.sorts[0].key === 'actor' ? 'actor_name' : query.sorts[0].key);
+    qs.set('sortDir', query.sorts[0].dir || 'desc');
+  }
+  try {
+    const res = await relayApi(`/api/v1/workspaces/${encodeURIComponent(wsId)}/audit?${qs.toString()}`);
+    const total = Number(res.total ?? (res.events || []).length);
+    const normalized = (res.events || []).map((ev) => ({
+      id: ev.id,
+      ts: ev.ts || '',
+      method: ev.method || 'event',
+      domain: ev.domain || '',
+      actor: `${ev.actor_name || 'actor'}${ev.actor_role ? ` (${ev.actor_role === 'analyst' ? 'viewer' : ev.actor_role})` : ''}`,
+      status: ev.status === 'ok' ? 'ok' : 'error',
+      statusLabel: ev.status || 'ok',
+      detail: ev.detail || '',
+    }));
+    const countEl = el('admin-audit-count');
+    if (countEl) countEl.textContent = String(total);
+    const grid = ensureAuditGrid(true);
+    if (grid) grid.setRows(normalized, { serverTotal: total, page });
+  } catch {
+    renderLocalAuditFallback(latestState);
+  }
 }
 
 function renderLocalAuditFallback(state) {
@@ -203,7 +264,10 @@ function renderLocalAuditFallback(state) {
     statusLabel: ev.status || 'ok',
     detail: ev.detail || '',
   }));
-  renderAuditItems(normalized);
+  const countEl = el('admin-audit-count');
+  if (countEl) countEl.textContent = String(normalized.length);
+  const grid = ensureAuditGrid(false);
+  if (grid) grid.setRows(normalized);
 }
 
 function renderWorkspaceOverview(data) {
@@ -211,160 +275,505 @@ function renderWorkspaceOverview(data) {
   const relay = latestState?.cloudRelay || {};
   const wsId = relay.workspaceId || data?.workspace?.id || '';
   const isAdmin = Boolean(data?.permissions ? data.permissions.isAdmin : true);
+  const myId = data?.viewer?.agentId || '';
+  const myBrowserId = relay.browserId || '';
 
   if (data?.workspace?.name && el('admin-ws-name')) {
     el('admin-ws-name').textContent = data.workspace.name;
   }
   el('admin-rename-toggle-btn')?.classList.toggle('hidden', !isAdmin);
 
-  // Unified Access & Keys (Members + Agents in one clean list)
+  // 1. Unified Access & Keys (powered by @agentmine/data-grid with full Edit / Rotate / Reactivate / Bulk parity)
   const agentsCard = el('admin-agents-card');
   const agentsList = el('admin-agents-list');
-  const myId = data?.viewer?.agentId || '';
   const members = Array.isArray(data?.members) ? data.members : [];
   const agents = Array.isArray(data?.agents) ? data.agents : [];
   const unifiedAccess = [
     ...members.map((m) => ({
+      key: `member:${m.id}`,
       entity: 'member',
       id: m.id,
       name: m.name || 'Owner',
       role: m.role === 'analyst' ? 'viewer' : (m.role || 'admin'),
       allowedDomains: null,
+      domainsText: 'all allowed sites',
+      status: m.revoked_at ? 'revoked' : 'active',
       revokedAt: m.revoked_at || null,
+      isSelf: m.id === myId,
     })),
     ...agents.map((a) => ({
+      key: `agent:${a.id}`,
       entity: 'agent',
       id: a.id,
       name: a.name || 'Access Key',
       role: a.role === 'analyst' ? 'viewer' : (a.role || 'operator'),
       allowedDomains: a.allowedDomains || null,
+      domainsText: a.allowedDomains?.length ? a.allowedDomains.join(', ') : 'all allowed sites',
+      status: a.revokedAt ? 'revoked' : 'active',
       revokedAt: a.revokedAt || null,
+      isSelf: a.id === myId,
     })),
   ];
 
   if (agentsCard && agentsList) {
     agentsCard.classList.remove('hidden');
     el('admin-agents-count').textContent = String(unifiedAccess.length);
-    agentsList.textContent = '';
-    if (unifiedAccess.length === 0) {
-      const empty = document.createElement('p');
-      empty.className = 'muted small';
-      empty.textContent = 'No access keys yet.';
-      agentsList.appendChild(empty);
-    } else {
-      for (const item of unifiedAccess) {
-        const isSelf = item.id === myId;
-        const row = document.createElement('div');
-        row.className = 'admin-row';
-
-        const main = document.createElement('div');
-        main.className = 'admin-row-main';
-        const title = document.createElement('div');
-        title.className = 'admin-row-title';
-        title.textContent = item.name;
-        if (isSelf) {
-          const you = document.createElement('span');
-          you.className = 'badge badge-green';
-          you.style.marginLeft = '6px';
-          you.textContent = 'you';
-          title.appendChild(you);
-        }
-        if (item.revokedAt) {
-          const rev = document.createElement('span');
-          rev.className = 'badge badge-red';
-          rev.style.marginLeft = '6px';
-          rev.textContent = 'revoked';
-          title.appendChild(rev);
-        }
-        const sub = document.createElement('div');
-        sub.className = 'admin-row-sub';
-        const doms = item.allowedDomains?.length ? item.allowedDomains.join(', ') : 'all allowed sites';
-        sub.textContent = `${item.role} · ${doms}`;
-        main.append(title, sub);
-        row.appendChild(main);
-
-        if (isAdmin && !isSelf) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn btn-danger';
-          btn.style.cssText = 'padding:4px 8px;font-size:11px;flex-shrink:0;';
-          btn.textContent = item.revokedAt ? 'Delete' : 'Revoke';
-          btn.addEventListener('click', async () => {
-            btn.disabled = true;
-            try {
-              const suffix = item.revokedAt ? '?permanent=1' : '';
-              const path = item.entity === 'member' ? 'members' : 'agents';
-              await relayApi(
-                `/api/v1/workspaces/${encodeURIComponent(wsId)}/${path}/${encodeURIComponent(item.id)}${suffix}`,
-                { method: 'DELETE' }
-              );
-              setAdminMsg(item.revokedAt ? 'Access key deleted.' : 'Access key revoked.');
+    if (!accessGrid) {
+      accessGrid = createDataGrid(agentsList, {
+        compact: true,
+        exportPrefix: 'workspace-access-keys',
+        searchPlaceholder: 'Search keys by name, role, site…',
+        emptyText: 'No access keys yet.',
+        defaultPageSize: 5,
+        pageSizes: [5, 10, 25],
+        columns: [
+          { key: 'name', label: 'Name', type: 'text' },
+          {
+            key: 'role',
+            label: 'Role',
+            type: 'enum',
+            groupable: true,
+            options: [
+              { value: 'owner', label: 'Owner' },
+              { value: 'admin', label: 'Admin' },
+              { value: 'operator', label: 'Operator' },
+              { value: 'viewer', label: 'Viewer' },
+            ],
+          },
+          {
+            key: 'status',
+            label: 'Status',
+            type: 'enum',
+            groupable: true,
+            options: [{ value: 'active', label: 'Active' }, { value: 'revoked', label: 'Revoked' }],
+          },
+          { key: 'domainsText', label: 'Sites', type: 'text' },
+        ],
+        quickFilters: [
+          { key: 'role', value: '', label: 'All' },
+          { key: 'role', value: 'owner', label: 'Owner' },
+          { key: 'role', value: 'admin', label: 'Admin' },
+          { key: 'role', value: 'operator', label: 'Operator' },
+          { key: 'role', value: 'viewer', label: 'Viewer' },
+        ],
+        canSelectRow: (row) => !row.isSelf,
+        bulkActions: [
+          {
+            label: 'Revoke',
+            confirm: true,
+            onClick: async (selected) => {
+              const curWs = latestState?.cloudRelay?.workspaceId || '';
+              for (const item of selected) {
+                const path = item.entity === 'member' ? 'members' : 'agents';
+                await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/${path}/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+              }
+              setAdminMsg(`Revoked ${selected.length} access key(s).`);
               await loadWorkspaceOverview();
-            } catch (err) {
-              setAdminMsg(err.message, true);
-              btn.disabled = false;
+            },
+          },
+          {
+            label: 'Delete',
+            danger: true,
+            onClick: async (selected) => {
+              const curWs = latestState?.cloudRelay?.workspaceId || '';
+              for (const item of selected) {
+                const path = item.entity === 'member' ? 'members' : 'agents';
+                await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/${path}/${encodeURIComponent(item.id)}?permanent=1`, { method: 'DELETE' });
+              }
+              setAdminMsg(`Deleted ${selected.length} access key(s).`);
+              await loadWorkspaceOverview();
+            },
+          },
+        ],
+        getRowId: (r) => r.key,
+        renderRow: (item, { isSelected, selectable, toggleSelect }) => {
+          const curWs = latestState?.cloudRelay?.workspaceId || '';
+          const canAdmin = Boolean(latestOverview?.permissions ? latestOverview.permissions.isAdmin : true);
+          const isEditing = canAdmin && editingAccessKey === item.key;
+
+          const wrap = document.createElement('div');
+          const row = document.createElement('div');
+          row.className = 'admin-row';
+
+          if (canAdmin && selectable) {
+            const chk = document.createElement('input');
+            chk.type = 'checkbox';
+            chk.className = 'ag-chk';
+            chk.checked = isSelected;
+            chk.addEventListener('change', () => toggleSelect(chk.checked));
+            row.appendChild(chk);
+          }
+
+          const main = document.createElement('div');
+          main.className = 'admin-row-main';
+          const title = document.createElement('div');
+          title.className = 'admin-row-title';
+          title.textContent = item.name;
+          if (item.isSelf) {
+            const you = document.createElement('span');
+            you.className = 'badge badge-green';
+            you.style.marginLeft = '6px';
+            you.textContent = 'you';
+            title.appendChild(you);
+          }
+          if (item.revokedAt) {
+            const rev = document.createElement('span');
+            rev.className = 'badge badge-red';
+            rev.style.marginLeft = '6px';
+            rev.textContent = 'revoked';
+            title.appendChild(rev);
+          }
+          const sub = document.createElement('div');
+          sub.className = 'admin-row-sub';
+          sub.textContent = `${item.role} · ${item.domainsText}`;
+          main.append(title, sub);
+          row.appendChild(main);
+
+          if (canAdmin) {
+            const acts = document.createElement('div');
+            acts.style.cssText = 'display:flex;gap:4px;flex-shrink:0;';
+
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'btn btn-secondary';
+            editBtn.style.cssText = 'padding:4px 7px;font-size:11px;';
+            editBtn.textContent = isEditing ? 'Close' : '✏️';
+            editBtn.title = 'Edit key';
+            editBtn.addEventListener('click', () => {
+              editingAccessKey = isEditing ? null : item.key;
+              accessGrid.refresh();
+            });
+            acts.appendChild(editBtn);
+
+            if (!item.isSelf) {
+              if (item.revokedAt) {
+                const reBtn = document.createElement('button');
+                reBtn.type = 'button';
+                reBtn.className = 'btn btn-approve';
+                reBtn.style.cssText = 'padding:4px 7px;font-size:11px;';
+                reBtn.textContent = 'Restore';
+                reBtn.addEventListener('click', async () => {
+                  reBtn.disabled = true;
+                  const path = item.entity === 'member' ? 'members' : 'agents';
+                  await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/${path}/${encodeURIComponent(item.id)}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ reactivate: true }),
+                  });
+                  setAdminMsg('Access key restored.');
+                  await loadWorkspaceOverview();
+                });
+                acts.appendChild(reBtn);
+              }
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'btn btn-danger';
+              btn.style.cssText = 'padding:4px 7px;font-size:11px;';
+              btn.textContent = item.revokedAt ? 'Delete' : 'Revoke';
+              btn.addEventListener('click', async () => {
+                btn.disabled = true;
+                try {
+                  const suffix = item.revokedAt ? '?permanent=1' : '';
+                  const path = item.entity === 'member' ? 'members' : 'agents';
+                  await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/${path}/${encodeURIComponent(item.id)}${suffix}`, { method: 'DELETE' });
+                  editingAccessKey = null;
+                  setAdminMsg(item.revokedAt ? 'Access key deleted.' : 'Access key revoked.');
+                  await loadWorkspaceOverview();
+                } catch (err) {
+                  setAdminMsg(err.message, true);
+                  btn.disabled = false;
+                }
+              });
+              acts.appendChild(btn);
             }
-          });
-          row.appendChild(btn);
-        }
-        agentsList.appendChild(row);
-      }
+            row.appendChild(acts);
+          }
+          wrap.appendChild(row);
+
+          if (isEditing) {
+            const box = document.createElement('div');
+            box.className = 'inline-edit-box';
+            const nameInp = document.createElement('input');
+            nameInp.value = item.name;
+            nameInp.placeholder = 'Name';
+            const roleSel = document.createElement('select');
+            const roleOpts = item.entity === 'member' ? ['owner', 'admin', 'operator', 'viewer'] : ['viewer', 'operator', 'admin'];
+            for (const r of roleOpts) {
+              const o = document.createElement('option');
+              o.value = r;
+              o.textContent = r;
+              if (item.role === r) o.selected = true;
+              roleSel.appendChild(o);
+            }
+            box.append(nameInp, roleSel);
+            let domInp = null;
+            if (item.entity === 'agent') {
+              domInp = document.createElement('input');
+              domInp.value = (item.allowedDomains || []).join(', ');
+              domInp.placeholder = 'Allowed sites (blank = all)';
+              box.appendChild(domInp);
+            }
+            const btnRow = document.createElement('div');
+            btnRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'btn btn-primary';
+            saveBtn.style.cssText = 'padding:4px 8px;font-size:11px;';
+            saveBtn.textContent = '💾 Save';
+            saveBtn.addEventListener('click', async () => {
+              saveBtn.disabled = true;
+              try {
+                const path = item.entity === 'member' ? 'members' : 'agents';
+                const payload = { name: nameInp.value.trim(), role: roleSel.value };
+                if (domInp) {
+                  payload.allowedDomains = domInp.value.split(',').map((s) => s.trim()).filter((s) => s && s !== '*');
+                }
+                await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/${path}/${encodeURIComponent(item.id)}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify(payload),
+                });
+                editingAccessKey = null;
+                setAdminMsg(`Updated "${payload.name}" (${payload.role}).`);
+                await loadWorkspaceOverview();
+              } catch (err) {
+                setAdminMsg(err.message, true);
+                saveBtn.disabled = false;
+              }
+            });
+
+            const rotBtn = document.createElement('button');
+            rotBtn.type = 'button';
+            rotBtn.className = 'btn btn-secondary';
+            rotBtn.style.cssText = 'padding:4px 8px;font-size:11px;';
+            rotBtn.textContent = '🔄 Rotate Key';
+            rotBtn.addEventListener('click', async () => {
+              rotBtn.disabled = true;
+              try {
+                const path = item.entity === 'member' ? 'members' : 'agents';
+                const res = await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/${path}/${encodeURIComponent(item.id)}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ rotateToken: true }),
+                });
+                const newTok = res?.member?.token || res?.agent?.token || '';
+                if (newTok) {
+                  el('admin-new-token-val').textContent = newTok;
+                  el('admin-new-token-card').classList.remove('hidden');
+                }
+                editingAccessKey = null;
+                setAdminMsg('Key rotated — save the new key shown above.');
+                await loadWorkspaceOverview();
+              } catch (err) {
+                setAdminMsg(err.message, true);
+                rotBtn.disabled = false;
+              }
+            });
+
+            btnRow.append(saveBtn, rotBtn);
+            box.appendChild(btnRow);
+            wrap.appendChild(box);
+          }
+
+          return wrap;
+        },
+      });
     }
+    accessGrid.setRows(unifiedAccess);
   }
 
-  // Browsers
+  // 2. Connected Browsers (powered by @agentmine/data-grid with "this browser" badge + inline Rename/Revoke/Restore/Delete)
   const browsersCard = el('admin-browsers-card');
   const browsersList = el('admin-browsers-list');
-  const browsers = Array.isArray(data?.browsers) ? data.browsers : [];
+  const browsers = (Array.isArray(data?.browsers) ? data.browsers : []).map((b) => ({
+    ...b,
+    status: b.revoked_at ? 'revoked' : b.online ? 'online' : 'offline',
+    isCurrent: Boolean(myBrowserId && b.id === myBrowserId),
+  }));
   if (browsersCard && browsersList) {
     browsersCard.classList.remove('hidden');
     el('admin-browsers-count').textContent = String(browsers.length);
-    browsersList.textContent = '';
-    if (browsers.length === 0) {
-      const empty = document.createElement('p');
-      empty.className = 'muted small';
-      empty.textContent = 'No paired browsers yet.';
-      browsersList.appendChild(empty);
-    } else {
-      for (const b of browsers) {
-        const row = document.createElement('div');
-        row.className = 'admin-row';
-        const main = document.createElement('div');
-        main.className = 'admin-row-main';
-        const title = document.createElement('div');
-        title.className = 'admin-row-title';
-        title.textContent = b.name || 'Browser';
-        const sub = document.createElement('div');
-        sub.className = 'admin-row-sub';
-        sub.textContent = b.last_seen_at ? `Last seen ${b.last_seen_at.replace('T', ' ').slice(0, 16)}` : 'Never seen';
-        main.append(title, sub);
+    if (!browsersGrid) {
+      browsersGrid = createDataGrid(browsersList, {
+        compact: true,
+        exportPrefix: 'workspace-browsers',
+        searchPlaceholder: 'Search browsers…',
+        emptyText: 'No paired browsers yet.',
+        defaultPageSize: 5,
+        pageSizes: [5, 10, 25],
+        columns: [
+          { key: 'name', label: 'Browser', type: 'text' },
+          {
+            key: 'status',
+            label: 'Status',
+            type: 'enum',
+            groupable: true,
+            options: [{ value: 'online', label: 'Online' }, { value: 'offline', label: 'Offline' }, { value: 'revoked', label: 'Revoked' }],
+          },
+          { key: 'last_seen_at', label: 'Last Seen', type: 'date' },
+        ],
+        quickFilters: [
+          { key: 'status', value: '', label: 'All' },
+          { key: 'status', value: 'online', label: 'Online' },
+          { key: 'status', value: 'offline', label: 'Offline' },
+        ],
+        bulkActions: [
+          {
+            label: 'Revoke',
+            confirm: true,
+            onClick: async (selected) => {
+              const curWs = latestState?.cloudRelay?.workspaceId || '';
+              for (const b of selected) {
+                await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' });
+              }
+              setAdminMsg(`Revoked ${selected.length} browser(s).`);
+              await loadWorkspaceOverview();
+            },
+          },
+          {
+            label: 'Delete',
+            danger: true,
+            onClick: async (selected) => {
+              const curWs = latestState?.cloudRelay?.workspaceId || '';
+              for (const b of selected) {
+                await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/browsers/${encodeURIComponent(b.id)}?permanent=1`, { method: 'DELETE' });
+              }
+              setAdminMsg(`Deleted ${selected.length} browser(s).`);
+              await loadWorkspaceOverview();
+            },
+          },
+        ],
+        getRowId: (b) => b.id,
+        renderRow: (b, { isSelected, toggleSelect }) => {
+          const curWs = latestState?.cloudRelay?.workspaceId || '';
+          const canAdmin = Boolean(latestOverview?.permissions ? latestOverview.permissions.isAdmin : true);
+          const isEditing = canAdmin && editingBrowserId === b.id;
 
-        const badge = document.createElement('span');
-        badge.className = `badge ${b.revoked_at ? 'badge-red' : b.online ? 'badge-green' : 'badge-neutral'}`;
-        badge.textContent = b.revoked_at ? 'revoked' : b.online ? 'ONLINE' : 'offline';
-        row.append(main, badge);
-        browsersList.appendChild(row);
-      }
+          const wrap = document.createElement('div');
+          const row = document.createElement('div');
+          row.className = 'admin-row';
+
+          if (canAdmin) {
+            const chk = document.createElement('input');
+            chk.type = 'checkbox';
+            chk.className = 'ag-chk';
+            chk.checked = isSelected;
+            chk.addEventListener('change', () => toggleSelect(chk.checked));
+            row.appendChild(chk);
+          }
+
+          const main = document.createElement('div');
+          main.className = 'admin-row-main';
+          const title = document.createElement('div');
+          title.className = 'admin-row-title';
+          title.textContent = b.name || 'Browser';
+          if (b.isCurrent) {
+            const cur = document.createElement('span');
+            cur.className = 'badge badge-info';
+            cur.style.marginLeft = '6px';
+            cur.textContent = 'this browser';
+            title.appendChild(cur);
+          }
+          const sub = document.createElement('div');
+          sub.className = 'admin-row-sub';
+          sub.textContent = b.last_seen_at ? `Last seen ${fmtLocalDateTime(b.last_seen_at)}` : 'Never seen';
+          if (b.last_seen_at) sub.title = b.last_seen_at;
+          main.append(title, sub);
+          row.appendChild(main);
+
+          const right = document.createElement('div');
+          right.style.cssText = 'display:flex;align-items:center;gap:4px;flex-shrink:0;';
+          const badge = document.createElement('span');
+          badge.className = `badge ${b.revoked_at ? 'badge-red' : b.online ? 'badge-green' : 'badge-neutral'}`;
+          badge.textContent = b.revoked_at ? 'revoked' : b.online ? 'ONLINE' : 'offline';
+          right.appendChild(badge);
+
+          if (canAdmin) {
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'btn btn-secondary';
+            editBtn.style.cssText = 'padding:3px 6px;font-size:11px;';
+            editBtn.textContent = isEditing ? 'Close' : '✏️';
+            editBtn.title = 'Rename or manage browser';
+            editBtn.addEventListener('click', () => {
+              editingBrowserId = isEditing ? null : b.id;
+              browsersGrid.refresh();
+            });
+            right.appendChild(editBtn);
+          }
+          row.appendChild(right);
+          wrap.appendChild(row);
+
+          if (isEditing) {
+            const box = document.createElement('div');
+            box.className = 'inline-edit-box';
+            const inp = document.createElement('input');
+            inp.value = b.name || '';
+            inp.placeholder = 'Browser name';
+            const btns = document.createElement('div');
+            btns.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'btn btn-primary';
+            saveBtn.style.cssText = 'padding:4px 8px;font-size:11px;';
+            saveBtn.textContent = '💾 Save';
+            saveBtn.addEventListener('click', async () => {
+              saveBtn.disabled = true;
+              await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/browsers/${encodeURIComponent(b.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ name: inp.value.trim() }),
+              });
+              editingBrowserId = null;
+              setAdminMsg(`Browser renamed to "${inp.value.trim()}".`);
+              await loadWorkspaceOverview();
+            });
+            btns.appendChild(saveBtn);
+
+            if (b.revoked_at) {
+              const resBtn = document.createElement('button');
+              resBtn.type = 'button';
+              resBtn.className = 'btn btn-approve';
+              resBtn.style.cssText = 'padding:4px 8px;font-size:11px;';
+              resBtn.textContent = 'Restore';
+              resBtn.addEventListener('click', async () => {
+                resBtn.disabled = true;
+                await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/browsers/${encodeURIComponent(b.id)}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ reactivate: true }),
+                });
+                editingBrowserId = null;
+                setAdminMsg('Browser restored.');
+                await loadWorkspaceOverview();
+              });
+              btns.appendChild(resBtn);
+            }
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn btn-danger';
+            delBtn.style.cssText = 'padding:4px 8px;font-size:11px;';
+            delBtn.textContent = b.revoked_at ? 'Delete' : 'Revoke';
+            delBtn.addEventListener('click', async () => {
+              delBtn.disabled = true;
+              const suffix = b.revoked_at ? '?permanent=1' : '';
+              await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/browsers/${encodeURIComponent(b.id)}${suffix}`, { method: 'DELETE' });
+              editingBrowserId = null;
+              setAdminMsg(b.revoked_at ? 'Browser deleted.' : 'Browser revoked.');
+              await loadWorkspaceOverview();
+            });
+            btns.appendChild(delBtn);
+
+            box.append(inp, btns);
+            wrap.appendChild(box);
+          }
+
+          return wrap;
+        },
+      });
     }
+    browsersGrid.setRows(browsers);
   }
 
-  // Audit Log (powered by @agentmine/data-grid with search, filters, sort, grouping & pagination)
-  const audit = Array.isArray(data?.audit) ? data.audit : [];
-  if (audit.length === 0) {
-    renderLocalAuditFallback(latestState);
-  } else {
-    const normalized = audit.map((ev) => ({
-      id: ev.id,
-      ts: ev.ts || '',
-      method: ev.method || 'event',
-      domain: ev.domain || '',
-      actor: `${ev.actor_name || 'actor'}${ev.actor_role ? ` (${ev.actor_role === 'analyst' ? 'viewer' : ev.actor_role})` : ''}`,
-      status: ev.status === 'ok' ? 'ok' : 'error',
-      statusLabel: ev.status || 'ok',
-      detail: ev.detail || '',
-    }));
-    renderAuditItems(normalized);
-  }
+  // 3. Server-side paginated Activity Log
+  loadServerAuditPage({ page: 1, pageSize: auditGrid?.getState()?.pageSize || 5 }).catch(() => {});
 }
 
 async function loadWorkspaceOverview() {
@@ -396,7 +805,7 @@ async function loadWorkspaceOverview() {
 function render(state) {
   latestState = state;
 
-  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.4.0';
+  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.5.0';
   const verBadge = el('ext-version-badge');
   if (verBadge) verBadge.textContent = `v${extVer}`;
   const footerHint = el('footer-hint');
@@ -522,7 +931,33 @@ function render(state) {
     }
   }
 
-  // Connected Apps
+  // Saved Workspaces Switcher (1-to-many workspaces)
+  const savedBox = el('saved-ws-switcher-box');
+  const savedSel = el('saved-ws-select');
+  const savedList = Array.isArray(state.savedWorkspaces) ? state.savedWorkspaces : [];
+  if (savedBox && savedSel) {
+    if (savedList.length > 0) {
+      savedBox.classList.remove('hidden');
+      savedSel.textContent = '';
+      if (!isCloudConfigured) {
+        const ph = document.createElement('option');
+        ph.value = '';
+        ph.textContent = `Switch to a saved workspace (${savedList.length})…`;
+        savedSel.appendChild(ph);
+      }
+      for (const w of savedList) {
+        const opt = document.createElement('option');
+        opt.value = w.workspaceId;
+        opt.textContent = `${w.workspaceName} (${w.workspaceId.slice(0, 9)}…)${w.hasOwnerToken ? ' 👑' : ''}`;
+        if (w.active) opt.selected = true;
+        savedSel.appendChild(opt);
+      }
+    } else {
+      savedBox.classList.add('hidden');
+    }
+  }
+
+  // Connected Apps (with 1-tap Revoke OR Revoke + Remove Sites)
   const appsSec = el('connected-apps-section');
   const appsList = el('connected-apps-list');
   const apps = Array.isArray(state.connectedApps) ? state.connectedApps : [];
@@ -533,7 +968,10 @@ function render(state) {
     for (const app of apps) {
       const row = document.createElement('div');
       row.className = 'approval-item';
-      row.style.cssText = 'display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;';
+      row.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:8px 10px;';
+
+      const topRow = document.createElement('div');
+      topRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
 
       const info = document.createElement('div');
       info.style.minWidth = '0';
@@ -547,25 +985,54 @@ function render(state) {
       sub.textContent = `${(app.domains || []).length} site(s) · ${app.role || 'operator'}`;
       info.append(title, sub);
 
+      const actBtns = document.createElement('div');
+      actBtns.style.cssText = 'display:flex;gap:4px;flex-shrink:0;';
+
       const revBtn = document.createElement('button');
       revBtn.type = 'button';
       revBtn.className = 'btn btn-danger';
-      revBtn.style.cssText = 'font-size:11px;padding:4px 8px;flex-shrink:0;';
+      revBtn.style.cssText = 'font-size:11px;padding:4px 7px;';
       revBtn.textContent = 'Revoke';
+      revBtn.title = 'Revoke app access (keep allowed sites)';
       revBtn.addEventListener('click', async () => {
         revBtn.disabled = true;
-        await sendBg({ type: 'abb_revoke_connected_app', appId: app.id });
+        await sendBg({ type: 'abb_revoke_connected_app', appId: app.id, removeDomains: false });
         await refresh();
       });
+      actBtns.appendChild(revBtn);
 
-      row.append(info, revBtn);
+      if ((app.domains || []).length > 0) {
+        const revSitesBtn = document.createElement('button');
+        revSitesBtn.type = 'button';
+        revSitesBtn.className = 'btn btn-secondary';
+        revSitesBtn.style.cssText = 'font-size:10.5px;padding:4px 7px;';
+        revSitesBtn.textContent = `Revoke + ${app.domains.length} sites`;
+        revSitesBtn.title = 'Revoke app and also remove the sites it added';
+        revSitesBtn.addEventListener('click', async () => {
+          revSitesBtn.disabled = true;
+          await sendBg({ type: 'abb_revoke_connected_app', appId: app.id, removeDomains: true });
+          await refresh();
+        });
+        actBtns.appendChild(revSitesBtn);
+      }
+
+      topRow.append(info, actBtns);
+      row.appendChild(topRow);
       appsList.appendChild(row);
     }
   }
 
-  // Global pause button
+  // Global pause & Stop All smart idle/active styling
+  const activeCount = Object.values(state.activeTabs || {}).filter((t) => t.status === 'active').length;
+  const ctrlBar = el('control-bar');
+  if (ctrlBar) {
+    ctrlBar.classList.toggle('idle', activeCount === 0 && !state.globalPaused);
+    ctrlBar.classList.toggle('has-active', activeCount > 0);
+  }
   const pauseBtn = el('global-pause-btn');
-  pauseBtn.textContent = state.globalPaused ? '▶ Resume' : '⏸ Pause';
+  pauseBtn.textContent = state.globalPaused ? '▶ Resume Automation' : '⏸ Pause';
+  const stopBtn = el('stop-all-btn');
+  if (stopBtn) stopBtn.textContent = activeCount > 0 ? `🛑 Stop All (${activeCount} active)` : '🛑 Stop All';
 
   // Pending 1-click approvals
   const approvalsSec = el('approvals-section');
@@ -722,7 +1189,7 @@ function render(state) {
     }
   }
 
-  // Allowlist entries (powered by @agentmine/data-grid: search, filter, sort, group, paginate, bulk update/delete)
+  // Allowlist entries (powered by @agentmine/data-grid: search, filter, multi-sort, group by Mode/App, paginate, per-site switch + bulk update/delete)
   const listEl = el('allowlist-list');
   const entries = Object.entries(state.allowlist || {})
     .sort((a, b) => a[0].localeCompare(b[0]))
@@ -730,6 +1197,7 @@ function render(state) {
       host,
       enabled: Boolean(cfg.enabled),
       level: cfg.level || 'confirm',
+      addedBy: cfg.addedBy || (cfg.syncedFromAdmin ? 'Cloud Sync' : 'Manual'),
       syncedFromAdmin: Boolean(cfg.syncedFromAdmin),
       updatedAt: cfg.updatedAt ? new Date(cfg.updatedAt).toISOString() : '',
     }));
@@ -756,6 +1224,7 @@ function render(state) {
             { value: 'blocked', label: 'Blocked' },
           ],
         },
+        { key: 'addedBy', label: 'Added By', type: 'text', groupable: true },
         { key: 'enabled', label: 'Active', type: 'boolean' },
       ],
       quickFilters: [
@@ -782,6 +1251,7 @@ function render(state) {
         {
           label: 'Delete',
           danger: true,
+          confirm: true,
           onClick: async (selectedRows) => {
             await sendBg({ type: 'abb_bulk_domains', action: 'delete', domains: selectedRows.map((r) => r.host) });
             await refresh();
@@ -804,7 +1274,25 @@ function render(state) {
         const name = document.createElement('span');
         name.className = 'domain-host';
         name.textContent = item.syncedFromAdmin ? `${item.host} ☁` : item.host;
-        if (!item.enabled) name.style.opacity = '0.55';
+        name.title = item.syncedFromAdmin
+          ? `${item.host} — Synced with Cloud Workspace`
+          : item.addedBy && item.addedBy !== 'Manual'
+            ? `${item.host} — Added by ${item.addedBy}`
+            : item.host;
+        if (!item.enabled) name.style.opacity = '0.5';
+
+        const activeToggle = document.createElement('label');
+        activeToggle.className = 'site-switch';
+        activeToggle.title = item.enabled ? 'Active (click to pause this site)' : 'Paused (click to re-enable)';
+        const enChk = document.createElement('input');
+        enChk.type = 'checkbox';
+        enChk.checked = item.enabled;
+        enChk.setAttribute('aria-label', `Enable ${item.host}`);
+        enChk.addEventListener('change', async () => {
+          await sendBg({ type: 'abb_set_domain', domain: item.host, enabled: enChk.checked, level: item.level });
+          await refresh();
+        });
+        activeToggle.appendChild(enChk);
 
         const sel = document.createElement('select');
         sel.className = 'row-select';
@@ -833,7 +1321,7 @@ function render(state) {
           await refresh();
         });
 
-        row.append(selChk, name, sel, del);
+        row.append(selChk, name, activeToggle, sel, del);
         return row;
       },
     });
@@ -856,7 +1344,7 @@ async function refresh() {
 const params = new URLSearchParams(window.location.search);
 const isFullTab = params.get('tab') === '1' || params.get('popout') === '1';
 if (isFullTab) {
-  document.body.classList.add('popout-mode');
+  document.body.classList.add('popout-mode', 'tab-mode');
   el('popout-btn')?.classList.add('hidden');
 }
 if (params.get('view') === 'admin') {
@@ -1042,15 +1530,15 @@ el('cloud-copy-admin-btn')?.addEventListener('click', async (ev) => {
   const relay = latestState?.cloudRelay || {};
   const token = tokenMatchesWorkspace(relay.ownerToken, relay.workspaceId, 'usr') ? relay.ownerToken : '';
   if (!token) {
-    setAdminMsg('No Admin Key available for this workspace.', true);
+    setAdminMsg('No Owner Key available for this workspace.', true);
     return;
   }
   await copyWithFeedback({
     text: token,
     btn: ev.currentTarget,
-    defaultLabel: '📋 Copy Admin Key',
-    successMessage: '✓ Admin Key copied (abb_usr_...). Paste it in the Team Web Console or another browser to manage this workspace. Keep it private.',
-    previewTitle: '👑 Admin Key (Keep Private)',
+    defaultLabel: '📋 Copy Owner Key',
+    successMessage: '✓ Owner Key copied. Paste it in the Workspace Console or another browser to manage this workspace. Keep it private.',
+    previewTitle: '👑 Owner Key (Keep Private)',
   });
 });
 
@@ -1058,15 +1546,15 @@ el('cloud-copy-token-btn')?.addEventListener('click', async (ev) => {
   const relay = latestState?.cloudRelay || {};
   const token = tokenMatchesWorkspace(relay.defaultAgentToken, relay.workspaceId, 'agt') ? relay.defaultAgentToken : '';
   if (!token) {
-    setAdminMsg('No default Agent Key available. Create a scoped agent below.', true);
+    setAdminMsg('No default Viewer Key available. Create a key below.', true);
     return;
   }
   await copyWithFeedback({
     text: token,
     btn: ev.currentTarget,
-    defaultLabel: '🤖 Copy Agent Key',
-    successMessage: '✓ Agent Key copied (abb_agt_...). Paste it into an AI app or API client to let it control your allowed sites.',
-    previewTitle: '🤖 Agent Key',
+    defaultLabel: '🔑 Copy Viewer Key',
+    successMessage: '✓ Viewer Key copied. Paste it into an AI app or API client for read-only access to your allowed sites.',
+    previewTitle: '🔑 Viewer Key',
   });
 });
 
@@ -1075,7 +1563,7 @@ el('cloud-copy-mcp-btn')?.addEventListener('click', async (ev) => {
   const origin = (relay.relayOrigin || 'https://bridge.agentmine.org').replace(/\/$/, '');
   const validAgent = tokenMatchesWorkspace(relay.defaultAgentToken, relay.workspaceId, 'agt') ? relay.defaultAgentToken : '';
   const validOwner = tokenMatchesWorkspace(relay.ownerToken, relay.workspaceId, 'usr') ? relay.ownerToken : '';
-  const token = validAgent || validOwner || '<YOUR_AGENT_TOKEN>';
+  const token = validAgent || validOwner || '<YOUR_ACCESS_KEY>';
   const cfg = JSON.stringify(
     {
       mcpServers: {
@@ -1105,11 +1593,73 @@ el('cloud-console-btn')?.addEventListener('click', async () => {
   await chrome.tabs.create({ url: `${origin}/console${hash}` });
 });
 
-el('cloud-disconnect-btn')?.addEventListener('click', async () => {
+el('saved-ws-select')?.addEventListener('change', async (ev) => {
+  const wsId = ev.target.value;
+  if (!wsId) return;
+  el('disconnect-guard-box')?.classList.add('hidden');
   latestOverview = null;
   setAdminMsg('');
-  await sendBg({ type: 'abb_cloud_disconnect' });
+  const res = await sendBg({ type: 'abb_cloud_switch_workspace', workspaceId: wsId });
+  if (!res?.ok) {
+    setAdminMsg(res?.error || 'Could not switch workspace.', true);
+    return;
+  }
   await refresh();
+  await loadWorkspaceOverview();
+});
+
+el('saved-ws-add-btn')?.addEventListener('click', async () => {
+  el('disconnect-guard-box')?.classList.add('hidden');
+  latestOverview = null;
+  setAdminMsg('');
+  await sendBg({ type: 'abb_cloud_disconnect', forget: false });
+  await refresh();
+});
+
+el('cloud-disconnect-btn')?.addEventListener('click', async () => {
+  const relay = latestState?.cloudRelay || {};
+  const hasOwner = tokenMatchesWorkspace(relay.ownerToken, relay.workspaceId, 'usr');
+  if (hasOwner && el('disconnect-guard-box')) {
+    el('disconnect-guard-box').classList.remove('hidden');
+    return;
+  }
+  latestOverview = null;
+  setAdminMsg('');
+  await sendBg({ type: 'abb_cloud_disconnect', forget: true });
+  await refresh();
+});
+
+el('disc-copy-owner-btn')?.addEventListener('click', async (ev) => {
+  const relay = latestState?.cloudRelay || {};
+  const token = tokenMatchesWorkspace(relay.ownerToken, relay.workspaceId, 'usr') ? relay.ownerToken : '';
+  if (!token) return;
+  await copyWithFeedback({
+    text: token,
+    btn: ev.currentTarget,
+    defaultLabel: '📋 Copy Owner Key',
+    successMessage: '✓ Owner Key copied safely! You can now disconnect or forget this workspace.',
+    previewTitle: '👑 Owner Key (Keep Private)',
+  });
+});
+
+el('disc-keep-btn')?.addEventListener('click', async () => {
+  el('disconnect-guard-box')?.classList.add('hidden');
+  latestOverview = null;
+  setAdminMsg('');
+  await sendBg({ type: 'abb_cloud_disconnect', forget: false });
+  await refresh();
+});
+
+el('disc-forget-btn')?.addEventListener('click', async () => {
+  el('disconnect-guard-box')?.classList.add('hidden');
+  latestOverview = null;
+  setAdminMsg('');
+  await sendBg({ type: 'abb_cloud_disconnect', forget: true });
+  await refresh();
+});
+
+el('disc-cancel-btn')?.addEventListener('click', () => {
+  el('disconnect-guard-box')?.classList.add('hidden');
 });
 
 el('current-enable-toggle').addEventListener('change', async (e) => {
