@@ -2375,6 +2375,8 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     }
   });
   if (isExt) {
+    const isFullTab = new URLSearchParams(window.location.search).get("tab") === "1";
+    if (isFullTab) $("popout-btn")?.classList.add("hidden");
     $("popout-btn")?.addEventListener("click", () => {
       chrome.tabs?.create?.({ url: chrome.runtime.getURL("popup/popup.html?tab=1") });
     });

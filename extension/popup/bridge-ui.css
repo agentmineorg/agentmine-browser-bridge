@@ -432,11 +432,15 @@ pre {
 .top-right {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
 }
 .top-left {
   flex: 1;
+  overflow: hidden;
+}
+.top-right {
+  flex-shrink: 0;
 }
 .back-link {
   display: inline-flex;
@@ -1262,6 +1266,22 @@ th.sortable:hover {
 .mobile-nav {
   display: none;
 }
+body.mode-extension .desktop-only {
+  display: none !important;
+}
+body.mode-extension .ws-summary-card {
+  display: none !important;
+}
+body.mode-extension.has-session .brand-title {
+  display: none;
+}
+body.mode-extension .ws-switcher {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12.5px;
+  padding: 4px 6px;
+}
 body.mode-extension .mobile-nav {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1329,7 +1349,9 @@ body.mode-extension.mobile-tabbed .console-grid-2 {
     display: none;
   }
   .ws-switcher {
-    max-width: calc(100vw - 165px);
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
     font-size: 12.5px;
     padding: 4px 6px;
     border-color: transparent;

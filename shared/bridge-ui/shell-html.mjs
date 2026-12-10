@@ -46,6 +46,11 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
       <button type="button" id="copy-mcp-url-btn" class="sm ok-btn desktop-only" title="Copy remote MCP endpoint URL">${svgIcon('copy', 14, 'ic')} MCP URL</button>
       <button type="button" id="logout-btn" class="danger sm desktop-only hidden">${svgIcon('logOut', 14, 'ic')} ${isExt ? 'Disconnect' : 'Sign Out'}</button>
       <button type="button" id="top-refresh-btn" class="icon-trigger ${isExt ? '' : 'hidden'}" aria-label="Refresh workspace" title="Refresh workspace">${svgIcon('refresh', 16, 'ic')}</button>
+      ${
+        isExt
+          ? `<button type="button" id="popout-btn" class="icon-trigger" aria-label="Open in new tab" title="Open in new tab">${svgIcon('externalLink', 16, 'ic')}</button>`
+          : ''
+      }
       <button type="button" id="ui-menu-btn" class="icon-trigger" aria-expanded="false" aria-controls="ui-menu-popover" aria-label="Workspace and appearance menu" title="Workspace, Keys, Theme, Skin & Hand Mode">${svgIcon('sliders', 17, 'ic')}</button>
     </div>
   </header>
@@ -75,8 +80,7 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
       ${
         isExt
           ? `<div class="pop-actions">
-               <button type="button" id="popout-btn" class="sm">Full Tab</button>
-               <button type="button" id="cloud-console-btn" class="sm">Web Dashboard</button>
+               <button type="button" id="cloud-console-btn" class="sm">${svgIcon('externalLink', 13, 'ic')} Web Dashboard</button>
              </div>`
           : ''
       }
