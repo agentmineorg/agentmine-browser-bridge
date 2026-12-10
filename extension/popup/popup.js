@@ -512,6 +512,44 @@ for (const btn of document.querySelectorAll('#current-risk-group .risk-btn')) {
   });
 }
 
+const GOOGLE_AI_ULTRA_DOMAINS = [
+  'flow.google.com',
+  'labs.google',
+  'aistudio.google.com',
+  'one.google.com',
+  'developers.google.com',
+  'gemini.google.com',
+  'notebooklm.google.com',
+  'docs.google.com',
+  'jules.google.com',
+];
+
+el('enable-ultra-bundle-btn')?.addEventListener('click', async () => {
+  const btn = el('enable-ultra-bundle-btn');
+  const errEl = el('add-domain-error');
+  errEl.classList.add('hidden');
+  btn.disabled = true;
+  btn.textContent = '⏳ Enabling 9 Google AI domains…';
+  try {
+    for (const domain of GOOGLE_AI_ULTRA_DOMAINS) {
+      await sendBg({
+        type: 'abb_set_domain',
+        domain,
+        enabled: true,
+        level: 'autonomous',
+      });
+    }
+    await refresh();
+    btn.textContent = '✅ Google AI Ultra Bundle Enabled (9/9)';
+  } catch (err) {
+    errEl.textContent = err?.message || 'Could not enable Google AI Ultra domains.';
+    errEl.classList.remove('hidden');
+    btn.textContent = '💎 Enable Google AI Ultra Bundle (9 domains)';
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 el('add-domain-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = el('add-domain-input');

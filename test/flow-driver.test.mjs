@@ -359,4 +359,17 @@ test('Ultra auto-discovery parsers detect tier, account identity, storage, Flow 
   assert.equal(probed.ai_studio.balanceUsd, 140);
   assert.equal(probed.ai_studio.claimPromptDetected, true);
   assert.equal(probed.google_one.storageTotalTb, 30);
+
+  // Real localized COP AI Studio Billing screen with expiry date ("Fecha de vencimiento:29 nov 2027")
+  const copParsed = parseAiStudioBillingFromNodes([
+    { refId: 'x1', role: 'link', name: 'COP 71.03 k créditos de Google Cloud aptos' },
+    { refId: 'x2', role: 'text', name: 'Google Developer Program premi...' },
+    { refId: 'x3', role: 'text', name: 'Fecha de vencimiento:29 nov 2027' },
+    { refId: 'x4', role: 'text', name: 'COP71,031.29 of COP126,539.00 disponible' },
+  ]);
+  assert.equal(copParsed.currency, 'COP');
+  assert.equal(copParsed.balanceAmount, 71031.29);
+  assert.equal(copParsed.grantTotalAmount, 126539);
+  assert.equal(copParsed.hasDeveloperProgramCredit, true);
+  assert.ok(copParsed.expiresAt?.startsWith('2027-11-29'));
 });

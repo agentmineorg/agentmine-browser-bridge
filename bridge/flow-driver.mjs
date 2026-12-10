@@ -6,6 +6,17 @@ import { createFlowRecipeHealer } from './flow-recipe-healer.mjs';
 export const DEFAULT_CLOUD_RELAY_ORIGIN = 'https://bridge.agentmine.org';
 export const DEFAULT_FLOW_URL = 'https://flow.google.com/';
 export const FLOW_DOMAINS = ['flow.google.com', 'labs.google'];
+export const GOOGLE_AI_ULTRA_DOMAINS = [
+  'flow.google.com',
+  'labs.google',
+  'aistudio.google.com',
+  'one.google.com',
+  'developers.google.com',
+  'gemini.google.com',
+  'notebooklm.google.com',
+  'docs.google.com',
+  'jules.google.com',
+];
 
 const flowBrowserLocks = new Map();
 
@@ -270,18 +281,73 @@ export function parseGoogleOnePlanFromNodes(nodes = []) {
   };
 }
 
+const MONTH_MAP = Object.freeze({
+  jan: 0, ene: 0, feb: 1, mar: 2, apr: 3, abr: 3, may: 4, jun: 5,
+  jul: 6, aug: 7, ago: 7, sep: 8, set: 8, oct: 9, nov: 10, dec: 11, dic: 11,
+});
+
+function parseLocalizedNumber(raw, suffix = '') {
+  const cleaned = String(raw || '').trim().replace(/\s+/g, '');
+  if (!cleaned) return null;
+  // Handle "71,031.29" or "71.031,29" or "71.03"
+  let numStr = cleaned;
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) {
+    numStr = cleaned.replace(/,/g, '');
+  } else if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)) {
+    numStr = cleaned.replace(/\./g, '').replace(',', '.');
+  } else if (cleaned.includes(',') && !cleaned.includes('.')) {
+    const parts = cleaned.split(',');
+    numStr = parts[parts.length - 1].length === 3 ? cleaned.replace(/,/g, '') : cleaned.replace(',', '.');
+  }
+  const base = Number(numStr);
+  if (!Number.isFinite(base)) return null;
+  const mult = /^k$/i.test(String(suffix || '').trim()) ? 1000 : 1;
+  return Number((base * mult).toFixed(2));
+}
+
+function parseExpiryDateFromText(text) {
+  // Matches "Fecha de vencimiento: 29 nov 2027" or "Expires: Nov 29, 2027" or "29 Nov 2027"
+  const dmy = /(?:vencimiento|expir\w*)[^0-9a-zA-Z]{0,6}(\d{1,2})\s+([a-z]{3,9})\.?\s+(?:de\s+)?(\d{4})/i.exec(text);
+  if (dmy) {
+    const mon = MONTH_MAP[dmy[2].slice(0, 3).toLowerCase()];
+    if (mon !== undefined) {
+      const dt = new Date(Date.UTC(Number(dmy[3]), mon, Number(dmy[1]), 12, 0, 0));
+      if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+    }
+  }
+  const mdy = /(?:vencimiento|expir\w*)[^0-9a-zA-Z]{0,6}([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/i.exec(text);
+  if (mdy) {
+    const mon = MONTH_MAP[mdy[1].slice(0, 3).toLowerCase()];
+    if (mon !== undefined) {
+      const dt = new Date(Date.UTC(Number(mdy[3]), mon, Number(mdy[2]), 12, 0, 0));
+      if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+    }
+  }
+  return null;
+}
+
 export function parseAiStudioBillingFromNodes(nodes = []) {
   let balanceUsd = null;
+  let balanceAmount = null;
+  let grantTotalAmount = null;
+  let currency = 'USD';
   let balanceRaw = '';
+  let prepaidAmount = null;
+  let expiresAt = null;
   let claimPromptDetected = false;
   let claimRefId = null;
   let claimLabel = '';
   let detectedMonthlyGrantUsd = null;
+  let hasDeveloperProgramCredit = false;
 
   for (const n of nodes || []) {
     const text = [n?.name, n?.text, n?.label].filter(Boolean).join(' ').trim();
     if (!text) continue;
     const role = String(n?.role || '').toLowerCase();
+
+    if (/google\s*developer\s*program/i.test(text)) {
+      hasDeveloperProgramCredit = true;
+    }
 
     if (/claim\s*(?:your\s*)?(?:monthly\s*)?(?:api\s*)?credits?|redeem\s*(?:your\s*)?(?:monthly\s*)?credits?|reclama(?:r)?\s*(?:tus\s*)?cr[eé]ditos/i.test(text)) {
       claimPromptDetected = true;
@@ -296,14 +362,59 @@ export function parseAiStudioBillingFromNodes(nodes = []) {
       detectedMonthlyGrantUsd = Number(grantMatch[1]);
     }
 
-    const isBalanceContext = /credit|balance|remaining|available|saldo|disponible|promotional|grant/i.test(text);
+    const parsedExp = parseExpiryDateFromText(text);
+    if (parsedExp && !expiresAt) {
+      expiresAt = parsedExp;
+    }
+
+    // Exact "COP71,031.29 of COP126,539.00 disponible" or "$40.00 of $80.00 remaining"
+    const ofMatch = /\b(USD|COP|EUR|MXN|GBP|CAD|BRL|\$)\s*([\d.,]+)\s*(?:of|de|\/)\s*(?:USD|COP|EUR|MXN|GBP|CAD|BRL|\$)?\s*([\d.,]+)/i.exec(text);
+    if (ofMatch && /disponible|available|remaining|credit|cr[eé]dito/i.test(text)) {
+      const cur = ofMatch[1] === '$' ? 'USD' : ofMatch[1].toUpperCase();
+      const rem = parseLocalizedNumber(ofMatch[2]);
+      const tot = parseLocalizedNumber(ofMatch[3]);
+      if (rem !== null) {
+        currency = cur;
+        balanceAmount = rem;
+        grantTotalAmount = tot;
+        balanceRaw = text.slice(0, 140);
+        if (cur === 'USD') balanceUsd = rem;
+      }
+      continue;
+    }
+
+    // Compact "COP 71.03 k créditos de Google Cloud aptos"
+    const compactCloud = /\b(USD|COP|EUR|MXN|GBP|CAD|BRL)\s*([\d.,]+)\s*(k)?\s*(?:cr[eé]ditos?|credits?)/i.exec(text);
+    if (compactCloud && /google\s*cloud|aptos|eligible|promotional/i.test(text) && balanceAmount === null) {
+      const cur = compactCloud[1].toUpperCase();
+      const val = parseLocalizedNumber(compactCloud[2], compactCloud[3] || '');
+      if (val !== null) {
+        currency = cur;
+        balanceAmount = val;
+        balanceRaw = text.slice(0, 140);
+        if (cur === 'USD') balanceUsd = val;
+      }
+      continue;
+    }
+
+    // Standard USD balance "$80.00" or "$140.00"
+    const isBalanceContext = /credit|cr[eé]dito|balance|remaining|available|saldo|disponible|promotional|grant/i.test(text);
     if (isBalanceContext) {
       for (const usdMatch of text.matchAll(/\$\s*(\d{1,4}(?:,\d{3})*(?:\.\d{1,2})?)(?!\s*(?:\/\s*mo|per\s*month|monthly|al\s*mes))/gi)) {
         const val = Number(usdMatch[1].replace(/,/g, ''));
         if (Number.isFinite(val) && (balanceUsd === null || val > balanceUsd)) {
           balanceUsd = val;
-          balanceRaw = text.slice(0, 120);
+          if (currency === 'USD' || balanceAmount === null) {
+            currency = 'USD';
+            balanceAmount = val;
+            balanceRaw = text.slice(0, 140);
+          }
         }
+      }
+      const curBal = /\b(COP|EUR|MXN|GBP|CAD|BRL)\s*([\d.,]+)\b/i.exec(text);
+      if (curBal && /cr[eé]dito\s+disponible|available\s+credit/i.test(text)) {
+        const val = parseLocalizedNumber(curBal[2]);
+        if (val !== null) prepaidAmount = val;
       }
     }
   }
@@ -320,7 +431,13 @@ export function parseAiStudioBillingFromNodes(nodes = []) {
 
   return {
     balanceUsd,
+    balanceAmount,
+    grantTotalAmount,
+    prepaidAmount,
+    currency,
     balanceRaw,
+    expiresAt,
+    hasDeveloperProgramCredit,
     claimPromptDetected,
     claimRefId,
     claimLabel,
@@ -428,16 +545,16 @@ export async function provisionQuickFlowPairing({
   saveCredentials = null,
   relayOrigin = DEFAULT_CLOUD_RELAY_ORIGIN,
   appName = 'AgentMine Flow Studio',
-  browserName = 'Mi Navegador (Chrome)',
-  allowDomains = FLOW_DOMAINS,
+  browserName = 'My Browser (Chrome)',
+  allowDomains = GOOGLE_AI_ULTRA_DOMAINS,
   openUrl = DEFAULT_FLOW_URL,
   fetchImpl = globalThis.fetch,
 } = {}) {
   const cleanOrigin = /^https?:\/\//i.test(String(relayOrigin || '').trim())
     ? String(relayOrigin).trim().replace(/\/+$/, '')
     : DEFAULT_CLOUD_RELAY_ORIGIN;
-  const cleanBrowserName = String(browserName || 'Mi Navegador (Chrome)').trim().slice(0, 80);
-  const domains = Array.isArray(allowDomains) && allowDomains.length > 0 ? allowDomains : FLOW_DOMAINS;
+  const cleanBrowserName = String(browserName || 'My Browser (Chrome)').trim().slice(0, 80);
+  const domains = Array.isArray(allowDomains) && allowDomains.length > 0 ? allowDomains : GOOGLE_AI_ULTRA_DOMAINS;
 
   const existingOwner = parseRelayToken(storedValues.owner_token || '');
   const existingAgent = parseRelayToken(storedValues.api_key || '');
@@ -767,13 +884,29 @@ export function createGoogleFlowDriver({
         flow_music: { credits: null, rawText: '' },
         ai_studio: {
           balanceUsd: null,
+          balanceAmount: null,
+          grantTotalAmount: null,
+          prepaidAmount: null,
+          currency: 'USD',
           balanceRaw: '',
+          expiresAt: null,
           claimPromptDetected: false,
           claimLabel: '',
           detectedMonthlyGrantUsd: null,
         },
         google_one: { storageUsedTb: null, storageTotalTb: null, storageRaw: '' },
+        missing_domains: [],
         needs_human_steps: [],
+      };
+
+      const recordMissingDomainIfBlocked = (errMsg, targetUrl) => {
+        const s = String(errMsg || '');
+        if (/inactivo por defecto|not enabled|allowlist/i.test(s)) {
+          try {
+            const host = new URL(targetUrl).hostname.toLowerCase();
+            if (!result.missing_domains.includes(host)) result.missing_domains.push(host);
+          } catch {}
+        }
       };
 
       const mergeIdentity = (id) => {
@@ -789,14 +922,16 @@ export function createGoogleFlowDriver({
             const ensured = await callBridge('browser_ensure_tab', { url: targetUrl }, 18_000);
             targetTabId = ensured?.tabId ?? ensured?.id ?? null;
             if (targetTabId != null) await sleep(1600);
-          } catch {
+          } catch (err) {
+            recordMissingDomainIfBlocked(err?.message, targetUrl);
             return null;
           }
         }
         if (targetTabId == null) return null;
         try {
           return { tabId: targetTabId, snap: await snapshotTab(targetTabId) };
-        } catch {
+        } catch (err) {
+          recordMissingDomainIfBlocked(err?.message, targetUrl);
           return null;
         }
       };
@@ -815,7 +950,7 @@ export function createGoogleFlowDriver({
         }
       }
 
-      // 2. AI Studio Billing ($10/$40/$100 monthly developer credit + unclaimed prompt)
+      // 2. AI Studio Billing (multi-currency balance, expiry date & unclaimed monthly credit banner)
       const aiSnap = await safeEnsureAndSnap(surfaces.ai_studio, 'https://aistudio.google.com/billing');
       if (aiSnap?.snap) {
         if (aiSnap.snap.humanChallenge?.detected) {
@@ -824,7 +959,12 @@ export function createGoogleFlowDriver({
           const parsedAi = parseAiStudioBillingFromNodes(aiSnap.snap.nodes);
           result.ai_studio = {
             balanceUsd: parsedAi.balanceUsd,
+            balanceAmount: parsedAi.balanceAmount,
+            grantTotalAmount: parsedAi.grantTotalAmount,
+            prepaidAmount: parsedAi.prepaidAmount,
+            currency: parsedAi.currency,
             balanceRaw: parsedAi.balanceRaw,
+            expiresAt: parsedAi.expiresAt,
             claimPromptDetected: parsedAi.claimPromptDetected,
             claimLabel: parsedAi.claimLabel,
             detectedMonthlyGrantUsd: parsedAi.detectedMonthlyGrantUsd,
@@ -873,11 +1013,21 @@ export function createGoogleFlowDriver({
           targetTabId = ensured?.tabId ?? ensured?.id ?? null;
           if (targetTabId != null) await sleep(1800);
         } catch (err) {
-          return { ok: false, claimed: false, status: 'needs_human_step', reason: sanitizeBridgeErrorMessage(err.message) };
+          const msg = sanitizeBridgeErrorMessage(err.message);
+          const needsPermission = /inactivo por defecto|not enabled|allowlist/i.test(msg);
+          return {
+            ok: false,
+            claimed: false,
+            status: needsPermission ? 'needs_domain_permission' : 'needs_human_step',
+            missing_domains: needsPermission ? ['aistudio.google.com', 'one.google.com', 'developers.google.com'] : [],
+            reason: needsPermission
+              ? 'Approve the Google AI Ultra domain bundle (1 click) so Flow Studio can read AI Studio Billing & Google One automatically.'
+              : msg,
+          };
         }
       }
       if (targetTabId == null) {
-        return { ok: false, claimed: false, status: 'needs_human_step', reason: 'Open aistudio.google.com/billing in Chrome to check and claim your monthly credit.' };
+        return { ok: false, claimed: false, status: 'needs_human_step', reason: 'Open aistudio.google.com/billing in Chrome to check your live monthly credit.' };
       }
       const beforeSnap = await snapshotTab(targetTabId);
       if (beforeSnap.humanChallenge?.detected) {
@@ -890,9 +1040,14 @@ export function createGoogleFlowDriver({
           claimed: false,
           already_claimed_or_no_banner: true,
           balanceUsd: before.balanceUsd,
+          balanceAmount: before.balanceAmount,
+          grantTotalAmount: before.grantTotalAmount,
+          prepaidAmount: before.prepaidAmount,
+          currency: before.currency,
           balanceRaw: before.balanceRaw,
+          expiresAt: before.expiresAt,
           detectedMonthlyGrantUsd: before.detectedMonthlyGrantUsd,
-          message: 'No unclaimed monthly credit button is currently visible in AI Studio.',
+          message: 'Verified live AI Studio Billing: no unclaimed monthly credit button is currently pending.',
         };
       }
       await callBridge('browser_act', { tabId: targetTabId, action: 'click', refId: before.claimRefId }, 15_000);
@@ -904,7 +1059,11 @@ export function createGoogleFlowDriver({
         claimed: true,
         balanceBeforeUsd: before.balanceUsd,
         balanceAfterUsd: after.balanceUsd,
+        balanceAmount: after.balanceAmount,
+        grantTotalAmount: after.grantTotalAmount,
+        currency: after.currency,
         balanceRaw: after.balanceRaw,
+        expiresAt: after.expiresAt || before.expiresAt,
         detectedMonthlyGrantUsd: after.detectedMonthlyGrantUsd || before.detectedMonthlyGrantUsd,
         claimLabel: before.claimLabel,
         message: 'Triggered monthly AI Studio credit claim flow.',

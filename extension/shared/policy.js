@@ -121,7 +121,7 @@ export function evaluateDomainPolicy(rawUrl, allowlist = {}) {
       level: RISK_LEVELS.BLOCKED,
       origin: parsed.origin,
       hostname: host,
-      reason: `Dominio "${host}" inactivo por defecto. Actívalo en el popup de Autonomous Browser Bridge.`,
+      reason: `Domain "${host}" is not enabled yet. Click "Approve Ultra Domains" in the app or enable it in the Browser Bridge popup.`,
     };
   }
 
