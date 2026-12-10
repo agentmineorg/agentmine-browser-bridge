@@ -1209,6 +1209,10 @@ function connectCloudRelay() {
     cloudLastError = null;
 
     ws.addEventListener('open', () => {
+      if (cloudWs !== ws) {
+        try { ws.close(1000, 'superseded'); } catch {}
+        return;
+      }
       cloudConnected = true;
       cloudLastError = null;
       cloudReconnectAttempts = 0;
@@ -1218,9 +1222,9 @@ function connectCloudRelay() {
       // both the Service Worker and WebSocket alive while Cloudflare DO auto-responds 'pong' in hibernation.
       if (cloudHeartbeatTimer) clearInterval(cloudHeartbeatTimer);
       cloudHeartbeatTimer = setInterval(() => {
-        if (cloudWs && cloudWs.readyState === WebSocket.OPEN) {
+        if (cloudWs === ws && ws.readyState === WebSocket.OPEN) {
           try {
-            cloudWs.send('ping');
+            ws.send('ping');
           } catch {
             // Close handler will reconnect
           }
@@ -1234,6 +1238,7 @@ function connectCloudRelay() {
     });
 
     ws.addEventListener('message', async (ev) => {
+      if (cloudWs !== ws) return;
       const raw = typeof ev.data === 'string' ? ev.data : '';
       if (!raw || raw === 'pong') return;
       let msg;
@@ -1280,7 +1285,10 @@ function connectCloudRelay() {
       }
     });
 
-    ws.addEventListener('close', () => {
+    ws.addEventListener('close', (ev) => {
+      // CRITICAL: Ignore async close events from a superseded/stale socket so it NEVER
+      // clobbers a newer open socket or starts an infinite 10-second reconnect ping-pong loop!
+      if (cloudWs !== ws) return;
       const wasConnected = cloudConnected;
       if (cloudHeartbeatTimer) {
         clearInterval(cloudHeartbeatTimer);
@@ -1288,11 +1296,17 @@ function connectCloudRelay() {
       }
       cloudWs = null;
       cloudConnected = false;
+      const replaced = ev?.reason === 'replaced_by_new_connection';
+      if (replaced) {
+        cloudLastError = 'Another browser or extension instance is using this same browser key.';
+      }
       updateBadge();
-      if (wasConnected) broadcastPopupUpdate();
+      if (wasConnected || replaced) broadcastPopupUpdate();
       if (state.cloudRelay?.enabled && state.cloudRelay?.browserToken) {
         if (cloudReconnectTimer) clearTimeout(cloudReconnectTimer);
-        const delayMs = Math.min(60_000, 8_000 * Math.pow(2, Math.min(cloudReconnectAttempts, 3)));
+        const delayMs = replaced
+          ? 120_000
+          : Math.min(60_000, 8_000 * Math.pow(2, Math.min(cloudReconnectAttempts, 3)));
         cloudReconnectAttempts += 1;
         cloudReconnectTimer = setTimeout(() => {
           cloudReconnectTimer = null;
@@ -1302,6 +1316,7 @@ function connectCloudRelay() {
     });
 
     ws.addEventListener('error', () => {
+      if (cloudWs !== ws) return;
       const nextErr = 'Could not connect to Cloud Relay.';
       if (cloudLastError !== nextErr) {
         cloudLastError = nextErr;

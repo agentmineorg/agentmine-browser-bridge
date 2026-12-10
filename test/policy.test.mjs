@@ -143,6 +143,11 @@ test('Layer-1 Mobile Memory Guard: zero wildcard content scripts, mobile native-
   assert.match(sw, /IS_MOBILE_RUNTIME/, 'Service worker must detect mobile runtimes to avoid native host loops');
   assert.match(sw, /nativeHostUnavailable/, 'Service worker must stop retrying missing native messaging hosts');
   assert.match(sw, /chrome\.alarms\?\.clear\(RELAY_ALARM_NAME\)/, 'Disconnect must clear keepalive alarm');
+  assert.match(sw, /if \(cloudWs !== ws\) return;/, 'WebSocket handlers must ignore superseded sockets to prevent 10s reconnect loops');
+  assert.match(sw, /replaced_by_new_connection/, 'Service worker must back off on replaced_by_new_connection');
+
+  const relayDo = fs.readFileSync(path.join(root, 'site', 'src', 'relay-do.js'), 'utf8');
+  assert.match(relayDo, /15 \* 60 \* 1000/, 'Relay DO must deduplicate routine browser_connected events');
 
   const appJs = fs.readFileSync(path.join(root, 'shared', 'bridge-ui', 'app.mjs'), 'utf8');
   assert.match(appJs, /document\.hidden/, 'Extension UI must pause state-change refreshes while tab is hidden');

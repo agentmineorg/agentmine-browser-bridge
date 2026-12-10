@@ -640,14 +640,23 @@ export class WorkspaceRelayDO {
       })
     );
 
-    this._recordAudit({
-      actor: { agentId: auth.browser.id, name: browserLabel, role: 'browser' },
-      source: 'extension_ws',
-      method: 'browser_connected',
-      browserId: auth.browser.id,
-      status: 'ok',
-      detail: 'WebSocket relay connected',
-    });
+    // Deduplicate routine reconnects so Activity Log stays clean and readable:
+    // only record browser_connected when a browser connects for the first time or after >= 15 min idle.
+    const recentConn = this._sqlOne(
+      "SELECT ts FROM audit_events WHERE method = 'browser_connected' AND browser_id = ? ORDER BY id DESC LIMIT 1",
+      auth.browser.id
+    );
+    const recentAgeMs = recentConn?.ts ? Date.now() - Date.parse(recentConn.ts) : Number.POSITIVE_INFINITY;
+    if (!Number.isFinite(recentAgeMs) || recentAgeMs >= 15 * 60 * 1000) {
+      this._recordAudit({
+        actor: { agentId: auth.browser.id, name: browserLabel, role: 'browser' },
+        source: 'extension_ws',
+        method: 'browser_connected',
+        browserId: auth.browser.id,
+        status: 'ok',
+        detail: 'WebSocket relay connected',
+      });
+    }
 
     return new Response(null, { status: 101, webSocket: client });
   }
