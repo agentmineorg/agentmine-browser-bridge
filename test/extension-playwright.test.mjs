@@ -682,6 +682,14 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     await popup.waitForFunction(() => /MCP JSON config copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
     assert.match(await popup.textContent('#admin-status-msg'), /MCP JSON config copied/i);
 
+    // 3c. Clicking the header status pill toggles the Connection Details drawer cleanly
+    assert.equal(await popup.isHidden('#connection-drawer'), true, 'Connection drawer starts hidden');
+    await popup.click('#status-pill-btn');
+    assert.equal(await popup.isVisible('#connection-drawer'), true, 'Tapping status pill opens Connection Details drawer');
+    assert.equal(await popup.isVisible('#reconnect-btn'), true, 'Explicit Reconnect button is inside drawer');
+    await popup.click('#status-pill-btn');
+    assert.equal(await popup.isHidden('#connection-drawer'), true, 'Tapping status pill again closes Connection Details drawer');
+
     // 4. Click Disconnect -> must wipe ownerToken/browserToken/workspaceId cleanly
     await popup.click('#cloud-disconnect-btn');
     await popup.waitForSelector('#cloud-disconnected-box:not(.hidden)');

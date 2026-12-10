@@ -13,21 +13,35 @@
         <div>
           <h1 style="display:flex;align-items:center;gap:6px;">
             Browser Bridge
-            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.3.3</span>
+            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.3.4</span>
           </h1>
           <p class="subtitle">Default-Deny AI Bridge</p>
         </div>
       </div>
-      <div class="native-status">
-        <span id="cloud-dot" class="dot dot-off" title="Cloud Relay"></span>
-        <span id="cloud-label">Cloud</span>
-        <span style="opacity:0.35;">|</span>
-        <span id="native-dot" class="dot dot-off"></span>
-        <span id="native-label">Standby</span>
-        <button id="popout-btn" class="icon-btn" title="Open in a full browser tab">↗</button>
-        <button id="reconnect-btn" class="icon-btn" title="Refresh connection">↻</button>
+      <div class="header-actions">
+        <button type="button" id="status-pill-btn" class="status-pill-btn" aria-expanded="false" aria-controls="connection-drawer" title="Tap for connection details">
+          <span id="status-pill-dot" class="dot dot-muted"></span>
+          <span id="status-pill-label">Offline</span>
+          <span class="status-pill-caret">▾</span>
+        </button>
+        <button type="button" id="popout-btn" class="icon-btn" title="Open in a full browser tab">↗</button>
       </div>
     </header>
+
+    <section id="connection-drawer" class="conn-drawer hidden" aria-label="Connection details">
+      <div class="conn-row">
+        <span class="conn-row-left"><span id="cloud-dot" class="dot dot-muted"></span>Cloud Relay</span>
+        <span id="cloud-label" class="conn-row-val">Not connected</span>
+      </div>
+      <div class="conn-row">
+        <span class="conn-row-left"><span id="native-dot" class="dot dot-muted"></span>Local Desktop</span>
+        <span id="native-label" class="conn-row-val">Desktop-only (optional)</span>
+      </div>
+      <div class="conn-drawer-actions">
+        <button type="button" id="reconnect-btn" class="btn btn-secondary" style="flex:1;font-size:11px;padding:5px 8px;">↻ Reconnect</button>
+        <button type="button" id="drawer-manage-cloud-btn" class="btn btn-secondary" style="flex:1;font-size:11px;padding:5px 8px;">☁️ Manage Cloud</button>
+      </div>
+    </section>
 
     <section class="control-bar">
       <button id="global-pause-btn" class="btn btn-secondary">⏸ Pause</button>

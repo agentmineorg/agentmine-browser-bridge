@@ -1347,6 +1347,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             nativeConnected,
             nativeLastError,
             cloudConnected,
+            cloudConnecting: Boolean(cloudWs && cloudWs.readyState === WebSocket.CONNECTING),
             cloudLastError,
             cloudRelay: {
               enabled: Boolean(state.cloudRelay.enabled),

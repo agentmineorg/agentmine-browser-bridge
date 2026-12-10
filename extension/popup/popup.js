@@ -351,7 +351,7 @@ async function loadWorkspaceOverview() {
 function render(state) {
   latestState = state;
 
-  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.3.3';
+  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.3.4';
   const verBadge = el('ext-version-badge');
   if (verBadge) verBadge.textContent = `v${extVer}`;
   const footerHint = el('footer-hint');
@@ -380,35 +380,72 @@ function render(state) {
     }
   }
 
-  // Cloud Relay & Local Native Host status
+  // Unified Header Status Pill + Expandable Connection Drawer
+  const relayCfg = state.cloudRelay || {};
+  const isCloudConfigured = Boolean(relayCfg.enabled && relayCfg.hasBrowserToken);
+  const isCloudReconnecting = Boolean(isCloudConfigured && !state.cloudConnected);
+  const relayHost = (() => {
+    try {
+      return new URL(relayCfg.relayOrigin || 'https://bridge.agentmine.org').host;
+    } catch {
+      return 'bridge.agentmine.org';
+    }
+  })();
+
+  const pillDot = el('status-pill-dot');
+  const pillLabel = el('status-pill-label');
+  if (pillDot && pillLabel) {
+    if (state.cloudConnected && state.nativeConnected) {
+      pillDot.className = 'dot dot-on';
+      pillLabel.textContent = 'Cloud + Local';
+    } else if (state.cloudConnected) {
+      pillDot.className = 'dot dot-on';
+      pillLabel.textContent = 'Cloud ON';
+    } else if (state.nativeConnected) {
+      pillDot.className = 'dot dot-on';
+      pillLabel.textContent = 'Local ON';
+    } else if (isCloudReconnecting) {
+      pillDot.className = 'dot dot-warn';
+      pillLabel.textContent = 'Reconnecting…';
+    } else {
+      pillDot.className = 'dot dot-muted';
+      pillLabel.textContent = 'Offline';
+    }
+  }
+
   const cloudDot = el('cloud-dot');
   const cloudLabel = el('cloud-label');
   if (cloudDot && cloudLabel) {
-    cloudDot.className = `dot ${state.cloudConnected ? 'dot-on' : 'dot-off'}`;
-    cloudLabel.textContent = state.cloudConnected ? 'Cloud ON' : 'Cloud';
-    cloudLabel.title = state.cloudLastError || state.cloudRelay?.relayOrigin || 'bridge.agentmine.org';
+    if (state.cloudConnected) {
+      cloudDot.className = 'dot dot-on';
+      cloudLabel.textContent = `Connected · ${relayHost}`;
+    } else if (isCloudReconnecting) {
+      cloudDot.className = 'dot dot-warn';
+      cloudLabel.textContent = state.cloudConnecting ? `Reconnecting to ${relayHost}…` : `Waiting to sync with ${relayHost}…`;
+    } else {
+      cloudDot.className = 'dot dot-muted';
+      cloudLabel.textContent = 'Not connected';
+    }
+    cloudLabel.title = state.cloudLastError || relayCfg.relayOrigin || 'bridge.agentmine.org';
   }
 
   const dot = el('native-dot');
   const label = el('native-label');
-  if (state.nativeConnected) {
-    dot.className = 'dot dot-on';
-    label.textContent = 'Local ON';
-  } else if (state.cloudConnected) {
-    dot.className = 'dot dot-muted';
-    label.textContent = 'Local off';
-  } else {
-    dot.className = 'dot dot-off';
-    label.textContent = 'Standby';
+  if (dot && label) {
+    if (state.nativeConnected) {
+      dot.className = 'dot dot-on';
+      label.textContent = 'Connected';
+    } else {
+      dot.className = 'dot dot-muted';
+      label.textContent = state.cloudConnected ? 'Desktop-only (optional)' : 'Not installed (optional)';
+    }
+    label.title = state.nativeLastError || state.hostName || 'Local Native Host';
   }
-  label.title = state.nativeLastError || state.hostName || 'Local Native Host';
 
   // Cloud Workspace controls (inside unified Admin view)
   const cloudBadge = el('cloud-badge');
   const cloudDisc = el('cloud-disconnected-box');
   const cloudConn = el('cloud-connected-box');
-  const relayCfg = state.cloudRelay || {};
-  const isCloudConfigured = Boolean(relayCfg.enabled && relayCfg.hasBrowserToken);
 
   if (cloudBadge && cloudDisc && cloudConn) {
     if (isCloudConfigured) {
@@ -1070,9 +1107,40 @@ el('stop-all-btn').addEventListener('click', async () => {
   await refresh();
 });
 
-el('reconnect-btn').addEventListener('click', async () => {
-  await sendBg({ type: 'abb_reconnect_native' });
-  setTimeout(refresh, 300);
+el('status-pill-btn')?.addEventListener('click', () => {
+  const drawer = el('connection-drawer');
+  const btn = el('status-pill-btn');
+  if (!drawer || !btn) return;
+  const willOpen = drawer.classList.contains('hidden');
+  drawer.classList.toggle('hidden', !willOpen);
+  btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+});
+
+el('drawer-manage-cloud-btn')?.addEventListener('click', () => {
+  el('connection-drawer')?.classList.add('hidden');
+  el('status-pill-btn')?.setAttribute('aria-expanded', 'false');
+  setView('admin');
+});
+
+el('reconnect-btn')?.addEventListener('click', async (ev) => {
+  const btn = ev.currentTarget;
+  btn.disabled = true;
+  btn.textContent = 'Reconnecting…';
+  try {
+    await sendBg({ type: 'abb_reconnect_native' });
+    await refresh();
+    setTimeout(() => {
+      refresh().catch(() => {});
+      btn.textContent = '✓ Refreshed';
+      setTimeout(() => {
+        btn.disabled = false;
+        btn.textContent = '↻ Reconnect';
+      }, 1200);
+    }, 450);
+  } catch {
+    btn.disabled = false;
+    btn.textContent = '↻ Reconnect';
+  }
 });
 
 chrome.runtime.onMessage.addListener((msg) => {

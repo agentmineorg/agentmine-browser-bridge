@@ -178,26 +178,98 @@ h2 {
   color: var(--muted);
 }
 
-.native-status {
+.header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.status-pill-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 4px 8px;
+  padding: 5px 10px;
   font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.status-pill-btn:hover,
+.status-pill-btn[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.status-pill-caret {
+  font-size: 10px;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.status-pill-btn[aria-expanded='true'] .status-pill-caret {
+  transform: rotate(180deg);
+}
+
+.conn-drawer {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.conn-row-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.conn-row-val {
+  color: var(--muted);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conn-drawer-actions {
+  display: flex;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
 }
 
 .dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .dot-on {
   background: var(--green);
   box-shadow: 0 0 8px var(--green);
+}
+
+.dot-warn {
+  background: var(--yellow);
+  box-shadow: 0 0 8px var(--yellow);
 }
 
 .dot-off {
@@ -206,7 +278,7 @@ h2 {
 
 .dot-muted {
   background: var(--muted);
-  opacity: 0.6;
+  opacity: 0.65;
 }
 
 .icon-btn {
