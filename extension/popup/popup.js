@@ -49,13 +49,63 @@ function setAdminMsg(text, isError = false) {
   if (!text) {
     msgEl.textContent = '';
     msgEl.dataset.isError = '0';
+    msgEl.classList.remove('status-callout-err');
     msgEl.classList.add('hidden');
     return;
   }
   msgEl.textContent = text;
   msgEl.dataset.isError = isError ? '1' : '0';
-  msgEl.style.color = isError ? '#fca5a5' : '#86efac';
+  msgEl.classList.toggle('status-callout-err', Boolean(isError));
   msgEl.classList.remove('hidden');
+}
+
+async function copyTextReliable(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
+async function copyWithFeedback({ text, btn, defaultLabel, successMessage, previewTitle }) {
+  const copied = await copyTextReliable(text);
+  if (copied) {
+    setAdminMsg(successMessage, false);
+    if (btn) {
+      btn.textContent = '✓ Copied!';
+      clearTimeout(btn._copyResetTimer);
+      btn._copyResetTimer = setTimeout(() => {
+        btn.textContent = defaultLabel;
+      }, 1800);
+    }
+    return true;
+  }
+  // Fallback: reveal value in the inline box so the user can manually select & copy
+  const card = el('admin-new-token-card');
+  const titleEl = card?.querySelector('h2');
+  const valEl = el('admin-new-token-val');
+  if (card && valEl) {
+    if (titleEl && previewTitle) titleEl.textContent = previewTitle;
+    valEl.textContent = text;
+    card.classList.remove('hidden');
+  }
+  setAdminMsg('Clipboard access was blocked by the browser — select and copy the value shown below.', true);
+  return false;
 }
 
 function setView(viewName) {
@@ -301,7 +351,7 @@ async function loadWorkspaceOverview() {
 function render(state) {
   latestState = state;
 
-  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.3.2';
+  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.3.3';
   const verBadge = el('ext-version-badge');
   if (verBadge) verBadge.textContent = `v${extVer}`;
   const footerHint = el('footer-hint');
@@ -374,6 +424,7 @@ function render(state) {
       }
       el('admin-rename-toggle-btn')?.classList.toggle('hidden', !hasValidOwner);
       if (!hasValidOwner) el('admin-rename-form')?.classList.add('hidden');
+      el('cloud-copy-hint')?.classList.toggle('hidden', !(hasValidOwner || hasValidAgent));
       el('cloud-copy-admin-btn')?.classList.toggle('hidden', !hasValidOwner);
       el('cloud-copy-token-btn')?.classList.toggle('hidden', !hasValidAgent);
       el('cloud-copy-mcp-btn')?.classList.toggle('hidden', !(hasValidAgent || hasValidOwner));
@@ -773,11 +824,13 @@ el('admin-close-token-btn')?.addEventListener('click', () => {
 el('admin-copy-new-token-btn')?.addEventListener('click', async (ev) => {
   const token = el('admin-new-token-val')?.textContent || '';
   if (!token) return;
-  try {
-    await navigator.clipboard.writeText(token);
-    ev.currentTarget.textContent = '✓ Copied';
-    setTimeout(() => { ev.currentTarget.textContent = '📋 Copy Token'; }, 1400);
-  } catch {}
+  await copyWithFeedback({
+    text: token,
+    btn: ev.currentTarget,
+    defaultLabel: '📋 Copy Token',
+    successMessage: '✓ Token copied to clipboard. Paste it into your AI app or MCP client.',
+    previewTitle: '🔑 Token (Manual Copy)',
+  });
 });
 
 el('cloud-create-btn')?.addEventListener('click', async (ev) => {
@@ -858,30 +911,42 @@ el('admin-unlock-form')?.addEventListener('submit', async (e) => {
 
 el('cloud-copy-admin-btn')?.addEventListener('click', async (ev) => {
   const relay = latestState?.cloudRelay || {};
-  const token = relay.ownerToken || '';
-  if (!token) return;
-  try {
-    await navigator.clipboard.writeText(token);
-    ev.currentTarget.textContent = '✓ Copied';
-    setTimeout(() => { ev.currentTarget.textContent = '👑 Admin'; }, 1400);
-  } catch {}
+  const token = tokenMatchesWorkspace(relay.ownerToken, relay.workspaceId, 'usr') ? relay.ownerToken : '';
+  if (!token) {
+    setAdminMsg('No Admin Key available for this workspace.', true);
+    return;
+  }
+  await copyWithFeedback({
+    text: token,
+    btn: ev.currentTarget,
+    defaultLabel: '📋 Copy Admin Key',
+    successMessage: '✓ Admin Key copied (abb_usr_...). Paste it in the Team Web Console or another browser to manage this workspace. Keep it private.',
+    previewTitle: '👑 Admin Key (Keep Private)',
+  });
 });
 
 el('cloud-copy-token-btn')?.addEventListener('click', async (ev) => {
   const relay = latestState?.cloudRelay || {};
-  const token = relay.defaultAgentToken || '';
-  if (!token) return;
-  try {
-    await navigator.clipboard.writeText(token);
-    ev.currentTarget.textContent = '✓ Copied';
-    setTimeout(() => { ev.currentTarget.textContent = '🤖 Agent'; }, 1400);
-  } catch {}
+  const token = tokenMatchesWorkspace(relay.defaultAgentToken, relay.workspaceId, 'agt') ? relay.defaultAgentToken : '';
+  if (!token) {
+    setAdminMsg('No default Agent Key available. Create a scoped agent below.', true);
+    return;
+  }
+  await copyWithFeedback({
+    text: token,
+    btn: ev.currentTarget,
+    defaultLabel: '🤖 Copy Agent Key',
+    successMessage: '✓ Agent Key copied (abb_agt_...). Paste it into an AI app or API client to let it control your allowed sites.',
+    previewTitle: '🤖 Agent Key',
+  });
 });
 
 el('cloud-copy-mcp-btn')?.addEventListener('click', async (ev) => {
   const relay = latestState?.cloudRelay || {};
   const origin = (relay.relayOrigin || 'https://bridge.agentmine.org').replace(/\/$/, '');
-  const token = relay.defaultAgentToken || relay.ownerToken || '<YOUR_AGENT_TOKEN>';
+  const validAgent = tokenMatchesWorkspace(relay.defaultAgentToken, relay.workspaceId, 'agt') ? relay.defaultAgentToken : '';
+  const validOwner = tokenMatchesWorkspace(relay.ownerToken, relay.workspaceId, 'usr') ? relay.ownerToken : '';
+  const token = validAgent || validOwner || '<YOUR_AGENT_TOKEN>';
   const cfg = JSON.stringify(
     {
       mcpServers: {
@@ -894,11 +959,13 @@ el('cloud-copy-mcp-btn')?.addEventListener('click', async (ev) => {
     null,
     2
   );
-  try {
-    await navigator.clipboard.writeText(cfg);
-    ev.currentTarget.textContent = '✓ Copied';
-    setTimeout(() => { ev.currentTarget.textContent = '📋 MCP JSON'; }, 1400);
-  } catch {}
+  await copyWithFeedback({
+    text: cfg,
+    btn: ev.currentTarget,
+    defaultLabel: '🔌 Copy MCP Config',
+    successMessage: '✓ MCP JSON config copied. Paste it into Cursor, Claude Desktop, or Antigravity MCP settings to connect remotely.',
+    previewTitle: '🔌 MCP JSON Config',
+  });
 });
 
 el('cloud-console-btn')?.addEventListener('click', async () => {

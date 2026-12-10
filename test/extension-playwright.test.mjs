@@ -673,6 +673,15 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     assert.equal(await popup.isVisible('#admin-agents-card'), true, 'Agents card should load after unlock');
     assert.equal(await popup.isHidden('#admin-unlock-box'), true, 'Unlock box should hide once unlocked');
 
+    // 3b. Clicking Copy Admin Key & Copy MCP Config must display clear user-facing status feedback (never silent!)
+    await popup.click('#cloud-copy-admin-btn');
+    await popup.waitForFunction(() => /Admin Key copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
+    assert.match(await popup.textContent('#admin-status-msg'), /Admin Key copied/i);
+
+    await popup.click('#cloud-copy-mcp-btn');
+    await popup.waitForFunction(() => /MCP JSON config copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
+    assert.match(await popup.textContent('#admin-status-msg'), /MCP JSON config copied/i);
+
     // 4. Click Disconnect -> must wipe ownerToken/browserToken/workspaceId cleanly
     await popup.click('#cloud-disconnect-btn');
     await popup.waitForSelector('#cloud-disconnected-box:not(.hidden)');
