@@ -29,15 +29,31 @@ function el(id) {
   return document.getElementById(id);
 }
 
+function extractTokenWorkspaceId(rawToken, expectedKind = null) {
+  const raw = String(rawToken || '').trim();
+  const match = /^abb_(usr|agt|ext)_(ws_[a-f0-9]{8,32})_([a-f0-9]{24,80})$/i.exec(raw);
+  if (!match) return '';
+  if (expectedKind && match[1].toLowerCase() !== expectedKind) return '';
+  return match[2].toLowerCase();
+}
+
+function tokenMatchesWorkspace(rawToken, workspaceId, expectedKind = null) {
+  const ws = String(workspaceId || '').trim().toLowerCase();
+  const tokWs = extractTokenWorkspaceId(rawToken, expectedKind);
+  return Boolean(tokWs && (!ws || tokWs === ws));
+}
+
 function setAdminMsg(text, isError = false) {
   const msgEl = el('admin-status-msg');
   if (!msgEl) return;
   if (!text) {
     msgEl.textContent = '';
+    msgEl.dataset.isError = '0';
     msgEl.classList.add('hidden');
     return;
   }
   msgEl.textContent = text;
+  msgEl.dataset.isError = isError ? '1' : '0';
   msgEl.style.color = isError ? '#fca5a5' : '#86efac';
   msgEl.classList.remove('hidden');
 }
@@ -59,8 +75,13 @@ function setView(viewName) {
 async function relayApi(path, opts = {}) {
   const relay = latestState?.cloudRelay || {};
   const origin = (relay.relayOrigin || 'https://bridge.agentmine.org').replace(/\/$/, '');
-  const token = relay.ownerToken || relay.defaultAgentToken || '';
-  if (!token) throw new Error('Connect a Cloud Workspace first.');
+  const wsId = relay.workspaceId || '';
+  const token = tokenMatchesWorkspace(relay.ownerToken, wsId, 'usr')
+    ? relay.ownerToken
+    : tokenMatchesWorkspace(relay.defaultAgentToken, wsId, 'agt')
+      ? relay.defaultAgentToken
+      : '';
+  if (!token) throw new Error('Connect a Cloud Workspace with an Admin token first.');
   const headers = Object.assign(
     { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     opts.headers || {}
@@ -254,9 +275,12 @@ function renderWorkspaceOverview(data) {
 async function loadWorkspaceOverview() {
   const relay = latestState?.cloudRelay || {};
   const isCloudConfigured = Boolean(relay.enabled && relay.hasBrowserToken && relay.workspaceId);
-  if (!isCloudConfigured || !relay.ownerToken) {
+  const hasValidOwner = tokenMatchesWorkspace(relay.ownerToken, relay.workspaceId, 'usr');
+  if (!isCloudConfigured || !hasValidOwner) {
+    latestOverview = null;
     el('admin-agents-card')?.classList.add('hidden');
     el('admin-browsers-card')?.classList.add('hidden');
+    if (el('admin-status-msg')?.dataset.isError === '1') setAdminMsg('');
     renderLocalAuditFallback(latestState);
     return;
   }
@@ -264,6 +288,7 @@ async function loadWorkspaceOverview() {
   adminLoading = true;
   try {
     const data = await relayApi(`/api/v1/workspaces/${encodeURIComponent(relay.workspaceId)}/overview`);
+    if (el('admin-status-msg')?.dataset.isError === '1') setAdminMsg('');
     renderWorkspaceOverview(data);
   } catch (err) {
     setAdminMsg(`Could not load workspace details: ${err.message}`, true);
@@ -276,7 +301,7 @@ async function loadWorkspaceOverview() {
 function render(state) {
   latestState = state;
 
-  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.3.1';
+  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.3.2';
   const verBadge = el('ext-version-badge');
   if (verBadge) verBadge.textContent = `v${extVer}`;
   const footerHint = el('footer-hint');
@@ -337,16 +362,22 @@ function render(state) {
 
   if (cloudBadge && cloudDisc && cloudConn) {
     if (isCloudConfigured) {
+      const hasValidOwner = tokenMatchesWorkspace(relayCfg.ownerToken, relayCfg.workspaceId, 'usr');
+      const hasValidAgent = tokenMatchesWorkspace(relayCfg.defaultAgentToken, relayCfg.workspaceId, 'agt');
       cloudDisc.classList.add('hidden');
       cloudConn.classList.remove('hidden');
       cloudBadge.textContent = state.cloudConnected ? 'ON' : 'Sync';
       cloudBadge.className = `badge ${state.cloudConnected ? 'badge-green' : 'badge-warn'}`;
       el('cloud-ws-id').textContent = relayCfg.workspaceId || 'Connected';
       if (!latestOverview?.workspace?.name && el('admin-ws-name')) {
-        el('admin-ws-name').textContent = relayCfg.workspaceName || 'My Browser';
+        el('admin-ws-name').textContent = relayCfg.workspaceName || 'Cloud Workspace';
       }
-      el('cloud-copy-admin-btn')?.classList.toggle('hidden', !relayCfg.ownerToken);
-      el('cloud-copy-token-btn')?.classList.toggle('hidden', !relayCfg.defaultAgentToken);
+      el('admin-rename-toggle-btn')?.classList.toggle('hidden', !hasValidOwner);
+      if (!hasValidOwner) el('admin-rename-form')?.classList.add('hidden');
+      el('cloud-copy-admin-btn')?.classList.toggle('hidden', !hasValidOwner);
+      el('cloud-copy-token-btn')?.classList.toggle('hidden', !hasValidAgent);
+      el('cloud-copy-mcp-btn')?.classList.toggle('hidden', !(hasValidAgent || hasValidOwner));
+      el('admin-unlock-box')?.classList.toggle('hidden', hasValidOwner);
     } else {
       cloudDisc.classList.remove('hidden');
       cloudConn.classList.add('hidden');
@@ -354,6 +385,7 @@ function render(state) {
       cloudBadge.className = 'badge badge-off';
       el('admin-agents-card')?.classList.add('hidden');
       el('admin-browsers-card')?.classList.add('hidden');
+      el('admin-unlock-box')?.classList.add('hidden');
     }
   }
 
@@ -765,6 +797,8 @@ el('cloud-create-btn')?.addEventListener('click', async (ev) => {
       errEl.textContent = res?.error || 'Could not create workspace on bridge.agentmine.org.';
       errEl.classList.remove('hidden');
     } else {
+      latestOverview = null;
+      setAdminMsg('');
       await refresh();
       await loadWorkspaceOverview();
     }
@@ -784,15 +818,42 @@ el('cloud-pair-form')?.addEventListener('submit', async (e) => {
   const tokenInput = el('cloud-token-input');
   const token = tokenInput.value.trim();
   if (!token) return;
-  const res = await sendBg({ type: 'abb_cloud_connect', browserToken: token });
+  const res = await sendBg({
+    type: 'abb_cloud_connect',
+    browserToken: token,
+    browserName: navigator.userAgent.includes('Brave') ? 'Brave Browser' : 'Chrome Browser',
+  });
   if (!res?.ok) {
     errEl.textContent = res?.error || 'Invalid token.';
     errEl.classList.remove('hidden');
     return;
   }
   tokenInput.value = '';
+  latestOverview = null;
+  setAdminMsg('');
   await refresh();
   await loadWorkspaceOverview();
+});
+
+el('admin-unlock-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = el('admin-unlock-input');
+  const token = input?.value.trim() || '';
+  if (!token) return;
+  setAdminMsg('');
+  const res = await sendBg({ type: 'abb_cloud_set_owner_token', ownerToken: token });
+  if (!res?.ok) {
+    setAdminMsg(res?.error || 'Invalid Admin Token.', true);
+    return;
+  }
+  input.value = '';
+  setAdminMsg('Admin controls unlocked for this workspace.');
+  await refresh();
+  if (res.overview) {
+    renderWorkspaceOverview(res.overview);
+  } else {
+    await loadWorkspaceOverview();
+  }
 });
 
 el('cloud-copy-admin-btn')?.addEventListener('click', async (ev) => {
@@ -843,12 +904,14 @@ el('cloud-copy-mcp-btn')?.addEventListener('click', async (ev) => {
 el('cloud-console-btn')?.addEventListener('click', async () => {
   const relay = latestState?.cloudRelay || {};
   const origin = (relay.relayOrigin || 'https://bridge.agentmine.org').replace(/\/$/, '');
-  const hash = relay.ownerToken ? `#token=${encodeURIComponent(relay.ownerToken)}` : '';
+  const validOwner = tokenMatchesWorkspace(relay.ownerToken, relay.workspaceId, 'usr') ? relay.ownerToken : '';
+  const hash = validOwner ? `#token=${encodeURIComponent(validOwner)}` : '';
   await chrome.tabs.create({ url: `${origin}/console${hash}` });
 });
 
 el('cloud-disconnect-btn')?.addEventListener('click', async () => {
   latestOverview = null;
+  setAdminMsg('');
   await sendBg({ type: 'abb_cloud_disconnect' });
   await refresh();
 });

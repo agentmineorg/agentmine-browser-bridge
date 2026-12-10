@@ -211,23 +211,23 @@ export class WorkspaceRelayDO {
 
   async _authenticate(request, expectedWorkspaceId = null) {
     const raw = extractBearerToken(request);
-    if (!raw) throw makeError('Falta token de autorización (Authorization: Bearer ...).', 'UNAUTHORIZED', 401);
+    if (!raw) throw makeError('Missing authorization token (Authorization: Bearer ...).', 'UNAUTHORIZED', 401);
     const parsed = parseScopedToken(raw);
-    if (!parsed) throw makeError('Formato de token inválido.', 'UNAUTHORIZED', 401);
+    if (!parsed) throw makeError('Invalid token format.', 'UNAUTHORIZED', 401);
     if (expectedWorkspaceId && parsed.workspaceId !== expectedWorkspaceId.toLowerCase()) {
-      throw makeError('El token no pertenece a este workspace.', 'FORBIDDEN', 403);
+      throw makeError('This token does not belong to this workspace.', 'FORBIDDEN', 403);
     }
 
     const tokenHash = await sha256Hex(parsed.raw);
     const meta = this._getMeta();
-    if (!meta) throw makeError('Workspace no encontrado.', 'NOT_FOUND', 404);
+    if (!meta) throw makeError('Workspace not found.', 'NOT_FOUND', 404);
 
     if (parsed.kind === TOKEN_KINDS.USER) {
       const row = this._sqlOne(
         'SELECT id, name, email, role, token_prefix FROM members WHERE token_hash = ? AND revoked_at IS NULL',
         tokenHash
       );
-      if (!row) throw makeError('Token de miembro inválido o revocado.', 'UNAUTHORIZED', 401);
+      if (!row) throw makeError('Invalid or revoked member token.', 'UNAUTHORIZED', 401);
       return {
         kind: TOKEN_KINDS.USER,
         workspaceId: meta.id,
@@ -247,7 +247,7 @@ export class WorkspaceRelayDO {
          FROM agents WHERE token_hash = ? AND revoked_at IS NULL`,
         tokenHash
       );
-      if (!row) throw makeError('Token de agente inválido o revocado.', 'UNAUTHORIZED', 401);
+      if (!row) throw makeError('Invalid or revoked agent token.', 'UNAUTHORIZED', 401);
       this.ctx.storage.sql.exec('UPDATE agents SET last_used_at = ? WHERE id = ?', new Date().toISOString(), row.id);
       return {
         kind: TOKEN_KINDS.AGENT,
@@ -269,7 +269,7 @@ export class WorkspaceRelayDO {
         'SELECT id, name, token_prefix FROM browsers WHERE token_hash = ? AND revoked_at IS NULL',
         tokenHash
       );
-      if (!row) throw makeError('Token de navegador inválido o revocado.', 'UNAUTHORIZED', 401);
+      if (!row) throw makeError('Invalid or revoked browser token.', 'UNAUTHORIZED', 401);
       this.ctx.storage.sql.exec('UPDATE browsers SET last_seen_at = ? WHERE id = ?', new Date().toISOString(), row.id);
       return {
         kind: TOKEN_KINDS.EXTENSION,
@@ -278,19 +278,19 @@ export class WorkspaceRelayDO {
       };
     }
 
-    throw makeError('Tipo de token no soportado.', 'UNAUTHORIZED', 401);
+    throw makeError('Unsupported token type.', 'UNAUTHORIZED', 401);
   }
 
   _requireAdmin(auth) {
     if (auth.kind !== TOKEN_KINDS.USER && auth.kind !== TOKEN_KINDS.AGENT) {
-      throw makeError('Se requiere cuenta de administrador (token abb_usr_...).', 'FORBIDDEN', 403);
+      throw makeError('Admin account required (abb_usr_... token).', 'FORBIDDEN', 403);
     }
     if (![MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, AGENT_ROLES.ADMIN, AGENT_ROLES.OWNER].includes(auth.principal.role)) {
       const hint =
         auth.kind === TOKEN_KINDS.AGENT
-          ? ' Estás usando un token de agente (abb_agt_...); inicia sesión con tu token Owner/Admin (abb_usr_...).'
-          : ' Inicia sesión con un usuario con rol owner o admin.';
-      throw makeError(`Tu rol actual ("${auth.principal.role}") no tiene privilegios de administrador.${hint}`, 'FORBIDDEN', 403);
+          ? ' You are using an agent token (abb_agt_...); sign in with your Owner/Admin token (abb_usr_...).'
+          : ' Sign in with an owner or admin account.';
+      throw makeError(`Your current role ("${auth.principal.role}") does not have admin privileges.${hint}`, 'FORBIDDEN', 403);
     }
   }
 
@@ -298,7 +298,7 @@ export class WorkspaceRelayDO {
     const connected = this._listConnectedBrowserSockets();
     if (connected.length === 0) {
       throw makeError(
-        'No hay ningún navegador conectado a este workspace. Abre la extensión Browser Bridge y activa Cloud Relay.',
+        'No browser is connected to this workspace. Open the Browser Bridge extension and enable Cloud Relay.',
         'NO_BROWSER_CONNECTED',
         503
       );
@@ -307,14 +307,14 @@ export class WorkspaceRelayDO {
       ? connected.find((c) => c.browserId === browserId)
       : connected[0];
     if (!target) {
-      throw makeError(`Navegador "${browserId}" no está conectado actualmente.`, 'BROWSER_OFFLINE', 404);
+      throw makeError(`Browser "${browserId}" is not currently connected.`, 'BROWSER_OFFLINE', 404);
     }
 
     const reqId = crypto.randomUUID();
     return await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingRpc.delete(reqId);
-        reject(makeError(`Tiempo de espera agotado (${Math.round(timeoutMs / 1000)}s) esperando respuesta del navegador.`, 'RPC_TIMEOUT', 504));
+        reject(makeError(`Timed out (${Math.round(timeoutMs / 1000)}s) waiting for browser response.`, 'RPC_TIMEOUT', 504));
       }, timeoutMs);
 
       this.pendingRpc.set(reqId, { resolve, reject, timer, browserId: target.browserId });
@@ -333,7 +333,7 @@ export class WorkspaceRelayDO {
       } catch (err) {
         clearTimeout(timer);
         this.pendingRpc.delete(reqId);
-        reject(makeError(`Error enviando RPC al navegador: ${err.message}`, 'BROWSER_SEND_ERROR', 502));
+        reject(makeError(`Error sending RPC to browser: ${err.message}`, 'BROWSER_SEND_ERROR', 502));
       }
     });
   }
@@ -383,7 +383,7 @@ export class WorkspaceRelayDO {
 
     // Edge-level hard block for payment/account-deletion actions
     if (toolName === 'browser_act' && args?.value && BLOCKED_ACTION_TEXT_RE.test(String(args.value))) {
-      const msg = 'Acción bloqueada permanentemente por política de pagos/borrado de cuenta.';
+      const msg = 'Action permanently blocked by payment/account-deletion safety policy.';
       this._recordAudit({ actor: principal, method: toolName, browserId, tabId: args?.tabId ?? null, status: 'blocked', detail: msg });
       throw makeError(msg, 'ACTION_BLOCKED', 403);
     }
@@ -404,7 +404,7 @@ export class WorkspaceRelayDO {
         url = snap?.url || snap?.source?.url || '';
       }
       if (!postText && !title) {
-        throw makeError('Proporciona "text" o un "tabId" permitido con contenido legible.', 'INVALID_INPUT', 400);
+        throw makeError('Provide "text" or an allowlisted "tabId" with readable content.', 'INVALID_INPUT', 400);
       }
       const analysis = analyzeLocalPostNuance({ text: postText, title, url, tone: args?.tone || 'empathetic' });
       this._recordAudit({
@@ -417,7 +417,7 @@ export class WorkspaceRelayDO {
         detail: 'read-only nuance analysis',
       });
       return {
-        summary: `[CONTRA-RUIDO · READ-ONLY]\n• Parte válida: ${analysis.whats_true}\n• Matiz faltante: ${analysis.whats_missing}\n• Borrador empático: ${analysis.empathetic_reply}`,
+        summary: `[NUANCE CHECK · READ-ONLY]\n• What is valid: ${analysis.whats_true}\n• Missing nuance: ${analysis.whats_missing}\n• Empathetic draft: ${analysis.empathetic_reply}`,
         data: analysis,
       };
     }
@@ -580,7 +580,7 @@ export class WorkspaceRelayDO {
     try {
       auth = await this._authenticate(request, workspaceId);
       if (auth.kind !== TOKEN_KINDS.EXTENSION) {
-        return jsonRes({ ok: false, error: 'Se requiere un token de navegador (abb_ext_...).' }, 403);
+        return jsonRes({ ok: false, error: 'A browser token (abb_ext_...) is required.' }, 403);
       }
     } catch (err) {
       return jsonRes({ ok: false, code: err.code || 'UNAUTHORIZED', error: err.message }, err.status || 401);
@@ -627,10 +627,12 @@ export class WorkspaceRelayDO {
     }
 
     // Send initial hello + synced workspace policies
+    const wsMeta = this._getMeta();
     server.send(
       JSON.stringify({
         type: 'relay_ready',
         workspaceId,
+        workspaceName: wsMeta?.name || '',
         browserId: auth.browser.id,
         browserName: browserLabel,
         policies: this._getPoliciesMap(),
@@ -688,7 +690,7 @@ export class WorkspaceRelayDO {
       if (waiter.browserId === att.browserId) {
         clearTimeout(waiter.timer);
         this.pendingRpc.delete(id);
-        waiter.reject(makeError('El navegador cerró la conexión WebSocket.', 'BROWSER_DISCONNECTED', 503));
+        waiter.reject(makeError('The browser closed the WebSocket connection.', 'BROWSER_DISCONNECTED', 503));
       }
     }
   }
@@ -745,7 +747,7 @@ export class WorkspaceRelayDO {
       if (/^\/api\/v1\/workspaces\/[^/]+\/overview$/.test(pathname) && request.method === 'GET') {
         if (auth.kind === TOKEN_KINDS.EXTENSION) {
           throw makeError(
-            'Los tokens de navegador (abb_ext_...) sirven para vincular la extensión, no para entrar a la Consola Admin. Usa tu token de Owner/Admin (abb_usr_...).',
+            'Browser tokens (abb_ext_...) are for linking the extension, not signing into the Admin Console. Use your Owner/Admin token (abb_usr_...).',
             'FORBIDDEN',
             403
           );
@@ -802,7 +804,7 @@ export class WorkspaceRelayDO {
         this._requireAdmin(auth);
         const body = await request.json().catch(() => ({}));
         const name = String(body.name || '').trim().slice(0, 80);
-        if (!name) throw makeError('El nombre del workspace no puede estar vacío.', 'INVALID_INPUT', 400);
+        if (!name) throw makeError('Workspace name cannot be empty.', 'INVALID_INPUT', 400);
         const now = new Date().toISOString();
         this.ctx.storage.sql.exec('UPDATE workspace_meta SET name = ?, updated_at = ?', name, now);
         this._recordAudit({
@@ -821,7 +823,7 @@ export class WorkspaceRelayDO {
         const body = await request.json();
         const role = String(body.role || MEMBER_ROLES.ADMIN).toLowerCase();
         if (!Object.values(MEMBER_ROLES).includes(role)) {
-          throw makeError(`Rol de miembro inválido: ${role}`, 'INVALID_ROLE', 400);
+          throw makeError(`Invalid member role: ${role}`, 'INVALID_ROLE', 400);
         }
         const id = `usr_${randomHex(6)}`;
         const name = String(body.name || 'Team Member').trim().slice(0, 80);
@@ -855,13 +857,13 @@ export class WorkspaceRelayDO {
         this._requireAdmin(auth);
         const memberId = memberMatch[1];
         const existing = this._sqlOne('SELECT * FROM members WHERE id = ?', memberId);
-        if (!existing) throw makeError('Miembro no encontrado.', 'NOT_FOUND', 404);
+        if (!existing) throw makeError('Member not found.', 'NOT_FOUND', 404);
         const body = await request.json().catch(() => ({}));
         const nextName = body.name !== undefined ? String(body.name).trim().slice(0, 80) : existing.name;
-        if (!nextName) throw makeError('El nombre del miembro no puede estar vacío.', 'INVALID_INPUT', 400);
+        if (!nextName) throw makeError('Member name cannot be empty.', 'INVALID_INPUT', 400);
         const nextRole = body.role !== undefined ? String(body.role).toLowerCase() : existing.role;
         if (!Object.values(MEMBER_ROLES).includes(nextRole)) {
-          throw makeError(`Rol de miembro inválido: ${nextRole}`, 'INVALID_ROLE', 400);
+          throw makeError(`Invalid member role: ${nextRole}`, 'INVALID_ROLE', 400);
         }
         if (existing.role === MEMBER_ROLES.OWNER && nextRole !== MEMBER_ROLES.OWNER && !existing.revoked_at) {
           const otherOwners = this._sqlAll(
@@ -870,7 +872,7 @@ export class WorkspaceRelayDO {
             memberId
           );
           if (otherOwners.length === 0) {
-            throw makeError('Debe quedar al menos un Owner activo en el workspace.', 'LAST_OWNER', 400);
+            throw makeError('At least one active Owner must remain in the workspace.', 'LAST_OWNER', 400);
           }
         }
         const nextRevokedAt = body.reactivate === true || body.rotateToken === true ? null : existing.revoked_at;
@@ -891,7 +893,7 @@ export class WorkspaceRelayDO {
           nextRevokedAt,
           memberId
         );
-        const detail = `${nextName} (${nextRole})${body.rotateToken ? ' [token rotado]' : body.reactivate ? ' [reactivado]' : ''}`;
+        const detail = `${nextName} (${nextRole})${body.rotateToken ? ' [token rotated]' : body.reactivate ? ' [reactivated]' : ''}`;
         this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'member_updated', status: 'ok', detail });
         const out = { id: memberId, name: nextName, role: nextRole, tokenPrefix: nextPrefix, revokedAt: nextRevokedAt };
         if (newToken) out.token = newToken;
@@ -902,10 +904,10 @@ export class WorkspaceRelayDO {
         this._requireAdmin(auth);
         const memberId = memberMatch[1];
         if (memberId === auth.principal.agentId) {
-          throw makeError('No puedes revocar ni eliminar tu propio token activo.', 'CANNOT_SELF_REVOKE', 400);
+          throw makeError('You cannot revoke or delete your own active token.', 'CANNOT_SELF_REVOKE', 400);
         }
         const existing = this._sqlOne('SELECT * FROM members WHERE id = ?', memberId);
-        if (!existing) throw makeError('Miembro no encontrado.', 'NOT_FOUND', 404);
+        if (!existing) throw makeError('Member not found.', 'NOT_FOUND', 404);
         if (existing.role === MEMBER_ROLES.OWNER && !existing.revoked_at) {
           const otherOwners = this._sqlAll(
             'SELECT id FROM members WHERE role = ? AND revoked_at IS NULL AND id != ?',
@@ -913,7 +915,7 @@ export class WorkspaceRelayDO {
             memberId
           );
           if (otherOwners.length === 0) {
-            throw makeError('Debe quedar al menos un Owner activo en el workspace.', 'LAST_OWNER', 400);
+            throw makeError('At least one active Owner must remain in the workspace.', 'LAST_OWNER', 400);
           }
         }
         const permanent = url.searchParams.get('permanent') === '1' || url.searchParams.get('permanent') === 'true';
@@ -933,7 +935,7 @@ export class WorkspaceRelayDO {
         const body = await request.json();
         const role = String(body.role || AGENT_ROLES.ANALYST).toLowerCase();
         if (!Object.values(AGENT_ROLES).includes(role)) {
-          throw makeError(`Rol de agente inválido: ${role}`, 'INVALID_ROLE', 400);
+          throw makeError(`Invalid agent role: ${role}`, 'INVALID_ROLE', 400);
         }
         const id = `agt_${randomHex(6)}`;
         const name = String(body.name || `Agent (${role})`).trim().slice(0, 80);
@@ -986,13 +988,13 @@ export class WorkspaceRelayDO {
         this._requireAdmin(auth);
         const agentId = agentMatch[1];
         const existing = this._sqlOne('SELECT * FROM agents WHERE id = ?', agentId);
-        if (!existing) throw makeError('Agente no encontrado.', 'NOT_FOUND', 404);
+        if (!existing) throw makeError('Agent not found.', 'NOT_FOUND', 404);
         const body = await request.json().catch(() => ({}));
         const nextName = body.name !== undefined ? String(body.name).trim().slice(0, 80) : existing.name;
-        if (!nextName) throw makeError('El nombre del agente no puede estar vacío.', 'INVALID_INPUT', 400);
+        if (!nextName) throw makeError('Agent name cannot be empty.', 'INVALID_INPUT', 400);
         const nextRole = body.role !== undefined ? String(body.role).toLowerCase() : existing.role;
         if (!Object.values(AGENT_ROLES).includes(nextRole)) {
-          throw makeError(`Rol de agente inválido: ${nextRole}`, 'INVALID_ROLE', 400);
+          throw makeError(`Invalid agent role: ${nextRole}`, 'INVALID_ROLE', 400);
         }
         let nextCapsJson = existing.capabilities_json;
         if (body.capabilities !== undefined) {
@@ -1032,7 +1034,7 @@ export class WorkspaceRelayDO {
         );
         const domsOut = nextDomainsJson ? JSON.parse(nextDomainsJson) : null;
         const capsOut = nextCapsJson ? JSON.parse(nextCapsJson) : null;
-        const detail = `${nextName} (${nextRole}, ${domsOut ? domsOut.join(',') : '*'})${body.rotateToken ? ' [token rotado]' : body.reactivate ? ' [reactivado]' : ''}`;
+        const detail = `${nextName} (${nextRole}, ${domsOut ? domsOut.join(',') : '*'})${body.rotateToken ? ' [token rotated]' : body.reactivate ? ' [reactivated]' : ''}`;
         this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'agent_updated', status: 'ok', detail });
         const agentOut = {
           id: agentId,
@@ -1058,7 +1060,7 @@ export class WorkspaceRelayDO {
         this._requireAdmin(auth);
         const agentId = agentMatch[1];
         const existing = this._sqlOne('SELECT * FROM agents WHERE id = ?', agentId);
-        if (!existing) throw makeError('Agente no encontrado.', 'NOT_FOUND', 404);
+        if (!existing) throw makeError('Agent not found.', 'NOT_FOUND', 404);
         const permanent = url.searchParams.get('permanent') === '1' || url.searchParams.get('permanent') === 'true';
         if (permanent) {
           this.ctx.storage.sql.exec('DELETE FROM agents WHERE id = ?', agentId);
@@ -1074,7 +1076,7 @@ export class WorkspaceRelayDO {
       if (/^\/api\/v1\/workspaces\/[^/]+\/browsers(?:\/pairing)?$/.test(pathname) && request.method === 'POST') {
         if (![MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, MEMBER_ROLES.OPERATOR].includes(auth.principal.role)) {
           throw makeError(
-            `Tu rol actual ("${auth.principal.role}") no puede vincular navegadores. Se requiere rol owner, admin u operator (token abb_usr_...).`,
+            `Your current role ("${auth.principal.role}") cannot link browsers. Owner, admin, or operator role required (abb_usr_... token).`,
             'FORBIDDEN',
             403
           );
@@ -1123,10 +1125,10 @@ export class WorkspaceRelayDO {
         this._requireAdmin(auth);
         const browserId = browserMatch[1];
         const existing = this._sqlOne('SELECT * FROM browsers WHERE id = ?', browserId);
-        if (!existing) throw makeError('Navegador no encontrado.', 'NOT_FOUND', 404);
+        if (!existing) throw makeError('Browser not found.', 'NOT_FOUND', 404);
         const body = await request.json().catch(() => ({}));
         const nextName = body.name !== undefined ? String(body.name).trim().slice(0, 80) : existing.name;
-        if (!nextName) throw makeError('El nombre del navegador no puede estar vacío.', 'INVALID_INPUT', 400);
+        if (!nextName) throw makeError('Browser name cannot be empty.', 'INVALID_INPUT', 400);
         const nextRevokedAt = body.reactivate === true || body.rotateToken === true ? null : existing.revoked_at;
         let newToken = null;
         let nextHash = existing.token_hash;
@@ -1153,7 +1155,7 @@ export class WorkspaceRelayDO {
           nextRevokedAt,
           browserId
         );
-        const detail = `${nextName}${body.rotateToken ? ' [token rotado]' : body.reactivate ? ' [reactivado]' : ''}`;
+        const detail = `${nextName}${body.rotateToken ? ' [token rotated]' : body.reactivate ? ' [reactivated]' : ''}`;
         this._recordAudit({ actor: auth.principal, source: 'control_plane', method: 'browser_updated', browserId, status: 'ok', detail });
         const browserOut = { id: browserId, name: nextName, tokenPrefix: nextPrefix, revokedAt: nextRevokedAt };
         if (newToken) {
@@ -1168,7 +1170,7 @@ export class WorkspaceRelayDO {
         this._requireAdmin(auth);
         const browserId = browserMatch[1];
         const existing = this._sqlOne('SELECT * FROM browsers WHERE id = ?', browserId);
-        if (!existing) throw makeError('Navegador no encontrado.', 'NOT_FOUND', 404);
+        if (!existing) throw makeError('Browser not found.', 'NOT_FOUND', 404);
         if (typeof this.ctx?.getWebSockets === 'function') {
           for (const ws of this.ctx.getWebSockets(`browser:${browserId}`)) {
             try {
@@ -1198,7 +1200,7 @@ export class WorkspaceRelayDO {
         const updated = [];
         for (const [rawDomain, cfg] of Object.entries(entries)) {
           const host = normalizeDomainKey(rawDomain);
-          if (!host) throw makeError(`Dominio inválido: ${rawDomain}`, 'INVALID_DOMAIN', 400);
+          if (!host) throw makeError(`Invalid domain: ${rawDomain}`, 'INVALID_DOMAIN', 400);
           const hard = isOriginBlocked(`https://${host}`);
           if (hard.blocked) throw makeError(hard.reason, 'ORIGIN_BLOCKED', 403);
 
@@ -1238,7 +1240,7 @@ export class WorkspaceRelayDO {
         this._requireAdmin(auth);
         const rawDomain = decodeURIComponent(putSinglePolicy[1]);
         const host = normalizeDomainKey(rawDomain);
-        if (!host) throw makeError(`Dominio inválido: ${rawDomain}`, 'INVALID_DOMAIN', 400);
+        if (!host) throw makeError(`Invalid domain: ${rawDomain}`, 'INVALID_DOMAIN', 400);
         const hard = isOriginBlocked(`https://${host}`);
         if (hard.blocked) throw makeError(hard.reason, 'ORIGIN_BLOCKED', 403);
         const cfg = await request.json().catch(() => ({}));
@@ -1273,7 +1275,7 @@ export class WorkspaceRelayDO {
         this._requireAdmin(auth);
         const rawDomain = decodeURIComponent(delPolicy[1]);
         const host = normalizeDomainKey(rawDomain);
-        if (!host) throw makeError(`Dominio inválido: ${rawDomain}`, 'INVALID_DOMAIN', 400);
+        if (!host) throw makeError(`Invalid domain: ${rawDomain}`, 'INVALID_DOMAIN', 400);
         this.ctx.storage.sql.exec('DELETE FROM policies WHERE domain = ?', host);
         this._recordAudit({
           actor: auth.principal,

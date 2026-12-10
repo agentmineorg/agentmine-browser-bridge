@@ -538,3 +538,45 @@ test('Built-in AI Side Panel tool-calling loop executes with principal RBAC iden
   assert.equal(capturedPrincipals[0].role, 'analyst');
   assert.equal(capturedPrincipals[0].source, 'sidepanel_ai');
 });
+
+test('WorkspaceRelayDO returns US English errors for cross-workspace token mismatch', async () => {
+  const env = createFakeDoEnv();
+
+  const resA = await worker.fetch(
+    new Request('https://bridge.agentmine.org/api/v1/workspaces', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Workspace A', ownerName: 'Owner A', browserName: 'Browser A' }),
+    }),
+    env
+  );
+  const wsA = await resA.json();
+  assert.equal(resA.status, 201);
+
+  const resB = await worker.fetch(
+    new Request('https://bridge.agentmine.org/api/v1/workspaces', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Workspace B', ownerName: 'Owner B', browserName: 'Browser B' }),
+    }),
+    env
+  );
+  const wsB = await resB.json();
+  assert.equal(resB.status, 201);
+
+  // Calling Workspace B overview with Workspace A's owner token must return 403 in English
+  const mismatchRes = await worker.fetch(
+    new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsB.workspace.id}/overview`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${wsA.owner.token}`,
+      },
+    }),
+    env
+  );
+  const mismatchBody = await mismatchRes.json();
+  assert.equal(mismatchRes.status, 403);
+  assert.equal(mismatchBody.code, 'FORBIDDEN');
+  assert.match(mismatchBody.error, /does not belong to this workspace/i);
+  assert.doesNotMatch(mismatchBody.error, /pertenece/i);
+});

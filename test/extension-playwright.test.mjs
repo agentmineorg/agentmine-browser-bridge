@@ -186,7 +186,7 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     await popupPage.click('#add-domain-form button[type="submit"]');
     await popupPage.waitForSelector('#add-domain-error:not(.hidden)');
     const errTxt = await popupPage.textContent('#add-domain-error');
-    assert.match(errTxt, /bloqueado/i);
+    assert.match(errTxt, /blocked/i);
 
     // 6. Add 127.0.0.1 as Autónomo in popup UI
     await popupPage.fill('#add-domain-input', '127.0.0.1');
@@ -577,6 +577,130 @@ test('Real MV3 Extension <-> Real WorkspaceRelayDO: 1-click Vincular aquí (firs
       relay.requestsLog.some((r) => r.method === 'POST' && /\/browsers$/.test(r.url) && r.status === 201),
       `Expected POST /browsers 201 in trace: ${JSON.stringify(relay.requestsLog)}`
     );
+  } finally {
+    await context.close();
+    await relay.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, clean Disconnect, and inline Admin Unlock', async () => {
+  const executablePath = findChromiumExecutable();
+  const relay = await startRealRelayHttpServer();
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abb-pw-mismatch-'));
+  const context = await chromium.launchPersistentContext(userDataDir, {
+    executablePath,
+    headless: false,
+    args: [
+      '--headless=new',
+      `--disable-extensions-except=${EXTENSION_DIR}`,
+      `--load-extension=${EXTENSION_DIR}`,
+      '--no-sandbox',
+      '--disable-gpu',
+    ],
+  });
+
+  try {
+    let [sw] = context.serviceWorkers();
+    if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 15_000 });
+    const extId = new URL(sw.url()).host;
+
+    // Create two distinct workspaces on the real local WorkspaceRelayDO
+    const wsA = await (await fetch(`${relay.origin}/api/v1/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Old Workspace A', ownerName: 'Owner A', browserName: 'Browser A' }),
+    })).json();
+    const wsB = await (await fetch(`${relay.origin}/api/v1/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Target Workspace B', ownerName: 'Owner B', browserName: 'Browser B' }),
+    })).json();
+
+    const popup = await context.newPage();
+    await popup.goto(`chrome-extension://${extId}/popup/popup.html`, { waitUntil: 'domcontentloaded' });
+
+    // 1. Seed a corrupted pre-v1.3.2 storage state: browserToken for wsB, stale ownerToken & defaultAgentToken for wsA
+    await popup.evaluate(async ({ origin, wsA, wsB }) => {
+      await chrome.storage.local.set({
+        abb_state_v1: {
+          allowlist: {},
+          globalPaused: false,
+          cloudRelay: {
+            enabled: true,
+            relayOrigin: origin,
+            workspaceId: wsB.workspace.id,
+            workspaceName: 'My Browser Workspace',
+            browserId: wsB.browser.id,
+            browserName: 'Android Chrome',
+            browserToken: wsB.browser.token,
+            ownerToken: wsA.owner.token,
+            defaultAgentToken: wsA.defaultAgent.token,
+          },
+          connectedApps: [],
+          auditLog: [],
+        },
+      });
+    }, { origin: relay.origin, wsA, wsB });
+
+    // Reload popup and switch to Admin & Relay tab -> MUST self-heal with zero 403 error!
+    await popup.reload({ waitUntil: 'domcontentloaded' });
+    await popup.click('button.mode-tab[data-view="admin"]');
+    await popup.waitForTimeout(300);
+
+    const statusMsg = await popup.textContent('#admin-status-msg');
+    assert.equal((statusMsg || '').trim(), '', `Expected zero error after self-healing stale token, got: "${statusMsg}"`);
+    assert.equal(await popup.isHidden('#cloud-copy-admin-btn'), true, 'Stale Admin button must be hidden');
+    assert.equal(await popup.isHidden('#cloud-copy-token-btn'), true, 'Stale Agent button must be hidden');
+    assert.equal(await popup.isVisible('#admin-unlock-box'), true, 'Inline Admin Unlock box must be shown for browser-only link');
+
+    // Verify ZERO 403 cross-workspace requests were sent
+    const forbiddenReqs = relay.requestsLog.filter((r) => r.status === 403);
+    assert.deepEqual(forbiddenReqs, [], `Expected zero 403 requests, saw: ${JSON.stringify(forbiddenReqs)}`);
+
+    // 2. Try unlocking with wsA's ownerToken -> clean English mismatch error
+    await popup.fill('#admin-unlock-input', wsA.owner.token);
+    await popup.click('#admin-unlock-form button[type="submit"]');
+    await popup.waitForFunction(() => (document.getElementById('admin-status-msg')?.textContent || '').includes('belongs to workspace'));
+    const wrongWsMsg = await popup.textContent('#admin-status-msg');
+    assert.match(wrongWsMsg, /belongs to workspace/i);
+
+    // 3. Unlock with wsB's real ownerToken -> loads Target Workspace B overview cleanly!
+    await popup.fill('#admin-unlock-input', wsB.owner.token);
+    await popup.click('#admin-unlock-form button[type="submit"]');
+    await popup.waitForFunction(() => (document.getElementById('admin-ws-name')?.textContent || '').includes('Target Workspace B'));
+    assert.equal(await popup.isVisible('#cloud-copy-admin-btn'), true, 'Admin button should now be visible');
+    assert.equal(await popup.isVisible('#admin-agents-card'), true, 'Agents card should load after unlock');
+    assert.equal(await popup.isHidden('#admin-unlock-box'), true, 'Unlock box should hide once unlocked');
+
+    // 4. Click Disconnect -> must wipe ownerToken/browserToken/workspaceId cleanly
+    await popup.click('#cloud-disconnect-btn');
+    await popup.waitForSelector('#cloud-disconnected-box:not(.hidden)');
+    const afterDisc = await popup.evaluate(async () => {
+      const res = await chrome.storage.local.get('abb_state_v1');
+      return res?.abb_state_v1?.cloudRelay;
+    });
+    assert.equal(afterDisc.enabled, false);
+    assert.equal(afterDisc.ownerToken, '');
+    assert.equal(afterDisc.browserToken, '');
+    assert.equal(afterDisc.workspaceId, '');
+
+    // 5. Re-link via abb_approve_app_pairing to wsB after having wsA -> must NOT retain wsA's ownerToken
+    await popup.evaluate(async ({ origin, wsA, wsB }) => {
+      await chrome.runtime.sendMessage({ type: 'abb_cloud_connect', relayOrigin: origin, browserToken: wsA.owner.token });
+      await chrome.runtime.sendMessage({
+        type: 'abb_approve_app_pairing',
+        relayOrigin: origin,
+        browserToken: wsB.browser.token,
+        allowDomains: ['flow.google.com'],
+        requesterOrigin: 'https://shorts.agentmine.org',
+      });
+    }, { origin: relay.origin, wsA, wsB });
+    await popup.reload({ waitUntil: 'domcontentloaded' });
+    await popup.click('button.mode-tab[data-view="admin"]');
+    await popup.waitForTimeout(300);
+    assert.equal((await popup.textContent('#admin-status-msg') || '').trim(), '', 'No cross-workspace error after app pairing switch');
+    assert.equal(await popup.textContent('#cloud-ws-id'), wsB.workspace.id);
   } finally {
     await context.close();
     await relay.close();

@@ -193,7 +193,7 @@
         return {
           detected: true,
           type: 'captcha',
-          message: 'Se detectó una verificación CAPTCHA/anti-bot. Completa el desafío manualmente y reanuda.',
+          message: 'CAPTCHA/anti-bot verification detected. Complete the challenge manually and resume.',
         };
       }
     }
@@ -205,7 +205,7 @@
       return {
         detected: true,
         type: '2fa',
-        message: 'Se detectó un paso de verificación en dos pasos (2FA/OTP). Ingrésalo manualmente y reanuda.',
+        message: 'Two-factor verification (2FA/OTP) detected. Enter it manually and resume.',
       };
     }
 
@@ -214,7 +214,7 @@
       return {
         detected: true,
         type: 'login',
-        message: 'Se detectó un formulario de inicio de sesión. Inicia sesión manualmente y reanuda.',
+        message: 'Login form detected. Sign in manually and resume.',
       };
     }
 
@@ -550,7 +550,7 @@
       checkNow();
 
       timer = setTimeout(() => {
-        finish({ ok: false, status: 'timeout', error: `No apareció ningún video nuevo en ${Math.round(maxWait / 1000)}s.` });
+        finish({ ok: false, status: 'timeout', error: `No new video appeared within ${Math.round(maxWait / 1000)}s.` });
       }, maxWait);
     });
   }
@@ -753,7 +753,7 @@
   async function setSliderValue(el, rawValue) {
     const targetNum = Number(String(rawValue ?? '').replace(/[^\d.-]/g, ''));
     if (!Number.isFinite(targetNum)) {
-      throw new Error(`Valor numérico inválido para slider: "${rawValue}"`);
+      throw new Error(`Invalid numeric value for slider: "${rawValue}"`);
     }
     const minVal = Number(el.getAttribute('aria-valuemin') ?? el.getAttribute('min') ?? 0);
     const maxVal = Number(el.getAttribute('aria-valuemax') ?? el.getAttribute('max') ?? 100);
@@ -871,12 +871,12 @@
 
     const el = refMap.get(refId);
     if (!el || !el.isConnected) {
-      throw new Error(`Elemento "${refId}" no encontrado o expiró. Toma un nuevo browser_snapshot_a11y.`);
+      throw new Error(`Element "${refId}" not found or expired. Take a new browser_snapshot_a11y.`);
     }
 
     const label = getAccessibleName(el);
     if (BLOCKED_TEXT_RE.test(label)) {
-      throw new Error(`Acción bloqueada permanentemente sobre "${label}".`);
+      throw new Error(`Action permanently blocked on "${label}".`);
     }
 
     el.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -903,7 +903,7 @@
           (o) => o.value === want || o.textContent.trim().toLowerCase() === want.toLowerCase()
         );
         if (!opt) {
-          throw new Error(`Opción "${want}" no encontrada en select ${refId}.`);
+          throw new Error(`Option "${want}" not found in select ${refId}.`);
         }
         el.value = opt.value;
         el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -914,7 +914,7 @@
       return { ok: true, status: 'clicked_combobox', refId };
     }
 
-    throw new Error(`Acción no soportada: ${action}`);
+    throw new Error(`Unsupported action: ${action}`);
   }
 
   function resolveSecretElement(refId, cssSelector) {
@@ -1158,7 +1158,7 @@
     }
 
     if (!mediaUrl) {
-      return { ok: false, error: 'No se encontró ningún video (<video> o enlace de descarga) listo en esta pestaña.' };
+      return { ok: false, error: 'No ready video (<video> or download link) found in this tab.' };
     }
 
     // For blob: URLs (which only the page origin can read), or same-origin URLs, try reading bytes here
@@ -1169,10 +1169,10 @@
       }
       const buf = await resp.arrayBuffer();
       if (buf.byteLength === 0) {
-        return { ok: false, error: 'El video capturado está vacío (0 bytes).' };
+        return { ok: false, error: 'Captured video is empty (0 bytes).' };
       }
       if (buf.byteLength > maxBytes) {
-        return { ok: false, error: `El video (${Math.round(buf.byteLength / 1048576)} MB) excede el límite permitido.` };
+        return { ok: false, error: `Video (${Math.round(buf.byteLength / 1048576)} MB) exceeds the allowed size limit.` };
       }
       return {
         ok: true,
@@ -1361,7 +1361,7 @@
 
       if (allowDomains.length === 0 || (!isGrantMode && !browserToken.startsWith('abb_ext_'))) {
         window.postMessage(
-          { type: 'ABB_PAIR_RESULT', requestId, ok: false, error: 'Solicitud de vinculación inválida.' },
+          { type: 'ABB_PAIR_RESULT', requestId, ok: false, error: 'Invalid pairing request.' },
           window.location.origin
         );
         return;
@@ -1434,7 +1434,7 @@
             type: 'ABB_PAIR_RESULT',
             requestId,
             ok: false,
-            error: err?.message || 'Error activando la vinculación en la extensión.',
+            error: err?.message || 'Error activating pairing in the extension.',
           },
           window.location.origin
         );

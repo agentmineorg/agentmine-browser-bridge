@@ -59,6 +59,48 @@ const pendingDownloads = new Map(); // key -> { tabId, filename, resolve, reject
 const tabLocks = new Map(); // tabId -> { agentId, name, role, acquiredAt, expiresAt }
 const activeMediaProgress = new Map(); // progressId -> { tabId, progressUrl, progressToken, principal, lastPct }
 
+function extractTokenWorkspaceId(rawToken, expectedKind = null) {
+  const raw = String(rawToken || '').trim();
+  const match = /^abb_(usr|agt|ext)_(ws_[a-f0-9]{8,32})_([a-f0-9]{24,80})$/i.exec(raw);
+  if (!match) return '';
+  if (expectedKind && match[1].toLowerCase() !== expectedKind) return '';
+  return match[2].toLowerCase();
+}
+
+function sanitizeCloudRelayState(relay) {
+  if (!relay || typeof relay !== 'object') return false;
+  let changed = false;
+  const browserWs = extractTokenWorkspaceId(relay.browserToken, 'ext');
+  const currentWs = String(relay.workspaceId || '').trim().toLowerCase();
+  const activeWs = browserWs || currentWs;
+
+  if (activeWs !== (relay.workspaceId || '')) {
+    relay.workspaceId = activeWs;
+    changed = true;
+  }
+
+  if (relay.ownerToken) {
+    const ownerWs = extractTokenWorkspaceId(relay.ownerToken, 'usr');
+    if (!ownerWs || (activeWs && ownerWs !== activeWs)) {
+      relay.ownerToken = '';
+      if (activeWs && ownerWs && ownerWs !== activeWs && relay.workspaceName === 'My Browser Workspace') {
+        relay.workspaceName = '';
+      }
+      changed = true;
+    }
+  }
+
+  if (relay.defaultAgentToken) {
+    const agentWs = extractTokenWorkspaceId(relay.defaultAgentToken, 'agt');
+    if (!agentWs || (activeWs && agentWs !== activeWs)) {
+      relay.defaultAgentToken = '';
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
 async function loadState() {
   try {
     const res = await chrome.storage.local.get(STORAGE_KEY);
@@ -72,6 +114,9 @@ async function loadState() {
           ...saved.cloudRelay,
           relayOrigin: saved.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN,
         };
+        if (sanitizeCloudRelayState(state.cloudRelay)) {
+          await saveState();
+        }
       }
       if (Array.isArray(saved.connectedApps)) {
         state.connectedApps = saved.connectedApps.slice(0, 50);
@@ -166,7 +211,7 @@ function acquireTabLock(tabId, principal) {
   const existing = tabLocks.get(tabId);
   if (existing && existing.agentId !== p.agentId) {
     const err = new Error(
-      `La pestaña ${tabId} está siendo controlada actualmente por "${existing.name}" (${existing.role}). Espera o libera el bloqueo.`
+      `Tab ${tabId} is currently controlled by "${existing.name}" (${existing.role}). Wait or release the lock.`
     );
     err.code = 'TAB_LOCKED_BY_OTHER_AGENT';
     throw err;
@@ -314,7 +359,7 @@ function createApprovalRequest({
       updateBadge();
       if (tabId) syncTabOverlay(tabId);
       broadcastPopupUpdate();
-      resolve({ approved: false, reason: 'Tiempo de espera de confirmación agotado.' });
+      resolve({ approved: false, reason: 'Confirmation timed out.' });
     }, timeoutMs);
 
     pendingApprovals.set(id, { item, resolve, timer });
@@ -438,7 +483,7 @@ async function handleRpc(method, params = {}) {
       const targetUrl = params.url || params.origin;
       const policy = evaluateDomainPolicy(targetUrl, state.allowlist);
       if (!policy.allowed) {
-        const err = new Error(policy.reason || 'Dominio destino no está en la allowlist.');
+        const err = new Error(policy.reason || 'Target domain is not on the allowlist.');
         err.code = policy.hardBlocked ? 'ORIGIN_BLOCKED' : 'DOMAIN_NOT_ALLOWLISTED';
         throw err;
       }
@@ -503,7 +548,7 @@ async function handleRpc(method, params = {}) {
         err.code = domAuth.code;
         throw err;
       }
-      setTabActive(tab.id, 'Leyendo árbol ARIA', principal);
+      setTabActive(tab.id, 'Reading ARIA tree', principal);
       const snap = await sendToTabContent(tab.id, {
         type: 'abb_snapshot_a11y',
         maxNodes: params.maxNodes || 180,
@@ -566,7 +611,7 @@ async function handleRpc(method, params = {}) {
         const label = targetMeta?.label || '';
         if (label && BLOCKED_ACTION_TEXT_RE.test(label)) {
           const err = new Error(
-            `Acción bloqueada permanentemente sobre "${label}" (pagos, transferencias o borrado de cuenta).`
+            `Action permanently blocked on "${label}" (payments, transfers, or account deletion).`
           );
           err.code = 'ACTION_BLOCKED';
           recordLocalAudit({ principal, method, tabId: tab.id, domain: policy.hostname, status: 'blocked', detail: err.message });
@@ -596,7 +641,7 @@ async function handleRpc(method, params = {}) {
         acquireTabLock(tab.id, principal);
       }
 
-      setTabActive(tab.id, `Acción: ${params.action}`, principal);
+      setTabActive(tab.id, `Action: ${params.action}`, principal);
 
       const needsConfirm =
         policy.level === RISK_LEVELS.CONFIRM ||
@@ -607,8 +652,8 @@ async function handleRpc(method, params = {}) {
         const decision = await createApprovalRequest({
           tabId: tab.id,
           kind: 'action',
-          title: 'Confirmación 1-clic requerida',
-          summary: `[${principal.name} · ${principal.role}] ${policy.hostname}: ejecutar "${params.action}" en "${targetLabel}"`,
+          title: '1-Click Confirmation Required',
+          summary: `[${principal.name} · ${principal.role}] ${policy.hostname}: run "${params.action}" on "${targetLabel}"`,
           principal,
         });
         if (!decision.approved) {
@@ -643,8 +688,8 @@ async function handleRpc(method, params = {}) {
       return await createApprovalRequest({
         tabId: params.tabId || null,
         kind: 'recipe_confirm',
-        title: 'Confirmación 1-clic',
-        summary: params.summary || 'Confirmar paso sensible de receta',
+        title: '1-Click Confirmation',
+        summary: params.summary || 'Confirm sensitive recipe step',
         principal,
       });
     }
@@ -665,7 +710,7 @@ async function handleRpc(method, params = {}) {
       return await new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           pendingDownloads.delete(key);
-          reject(new Error(`Tiempo de espera agotado (${params.timeoutSec || 120}s) esperando descarga.`));
+          reject(new Error(`Timed out (${params.timeoutSec || 120}s) waiting for download.`));
         }, timeoutMs);
 
         pendingDownloads.set(key, {
@@ -746,7 +791,7 @@ async function handleRpc(method, params = {}) {
 
       const uploadUrl = String(params.uploadUrl || '').trim();
       if (!/^https?:\/\//i.test(uploadUrl)) {
-        const err = new Error('uploadUrl debe ser una URL http:// o https:// válida.');
+        const err = new Error('uploadUrl must be a valid http:// or https:// URL.');
         err.code = 'INVALID_UPLOAD_URL';
         throw err;
       }
@@ -768,7 +813,7 @@ async function handleRpc(method, params = {}) {
         maxBytes,
       });
       if (!cap?.ok) {
-        const err = new Error(cap?.error || 'No se pudo capturar el video desde la pestaña.');
+        const err = new Error(cap?.error || 'Could not capture video from tab.');
         err.code = 'MEDIA_NOT_FOUND';
         throw err;
       }
@@ -789,12 +834,12 @@ async function handleRpc(method, params = {}) {
         }
         const buf = await mediaResp.arrayBuffer();
         if (buf.byteLength === 0) {
-          const err = new Error('El video descargado está vacío (0 bytes).');
+          const err = new Error('Downloaded video is empty (0 bytes).');
           err.code = 'MEDIA_EMPTY';
           throw err;
         }
         if (buf.byteLength > maxBytes) {
-          const err = new Error(`El video (${Math.round(buf.byteLength / 1048576)} MB) excede el límite.`);
+          const err = new Error(`Video (${Math.round(buf.byteLength / 1048576)} MB) exceeds the size limit.`);
           err.code = 'MEDIA_TOO_LARGE';
           throw err;
         }
@@ -866,7 +911,7 @@ async function handleRpc(method, params = {}) {
 
       if (!preview?.found) {
         const err = new Error(
-          `No se encontró el elemento secreto (${params.refId || params.cssSelector}) en ${policy.hostname}.`
+          `Secret element (${params.refId || params.cssSelector}) not found on ${policy.hostname}.`
         );
         err.code = 'SECRET_ELEMENT_NOT_FOUND';
         throw err;
@@ -875,8 +920,8 @@ async function handleRpc(method, params = {}) {
       const decision = await createApprovalRequest({
         tabId: tab.id,
         kind: 'capture_secret',
-        title: 'Guardar secreto en Secret Vault',
-        summary: `¿Guardar ${params.secretName} (${preview.masked}) desde ${policy.hostname} directo en Secret Vault? El valor real nunca se envía al LLM.`,
+        title: 'Save secret to Secret Vault',
+        summary: `Save ${params.secretName} (${preview.masked}) from ${policy.hostname} directly to Secret Vault? The raw value is never sent to the LLM.`,
         principal,
         secretName: params.secretName,
         maskedPreview: preview.masked,
@@ -887,7 +932,7 @@ async function handleRpc(method, params = {}) {
         return {
           approved: false,
           secretName: params.secretName,
-          reason: decision.reason || 'Aprobación rechazada por el usuario.',
+          reason: decision.reason || 'Approval declined by user.',
         };
       }
 
@@ -898,7 +943,7 @@ async function handleRpc(method, params = {}) {
       });
 
       if (!extracted?.found || !extracted.rawValue) {
-        const err = new Error('El valor del secreto ya no está disponible en el DOM tras la aprobación.');
+        const err = new Error('Secret value is no longer available in the DOM after approval.');
         err.code = 'SECRET_EMPTY';
         throw err;
       }
@@ -948,7 +993,7 @@ async function handleRpc(method, params = {}) {
           updateBadge();
           syncTabOverlay(tab.id);
           broadcastPopupUpdate();
-          resolve({ status: 'timeout', reason: 'El usuario no reanudó antes del timeout.' });
+          resolve({ status: 'timeout', reason: 'User did not resume before timeout.' });
         }, timeoutMs);
 
         pendingHumanSteps.set(stepId, { item, resolve, timer });
@@ -969,7 +1014,7 @@ async function handleRpc(method, params = {}) {
     }
 
     default: {
-      const err = new Error(`Método RPC desconocido: ${method}`);
+      const err = new Error(`Unknown RPC method: ${method}`);
       err.code = 'UNKNOWN_METHOD';
       throw err;
     }
@@ -1119,8 +1164,10 @@ function connectCloudRelay() {
 
       if (msg.type === 'relay_ready') {
         cloudConnected = true;
-        if (msg.workspaceId) state.cloudRelay.workspaceId = msg.workspaceId;
+        if (msg.workspaceId) state.cloudRelay.workspaceId = String(msg.workspaceId).toLowerCase();
+        if (msg.workspaceName) state.cloudRelay.workspaceName = String(msg.workspaceName);
         if (msg.browserId) state.cloudRelay.browserId = msg.browserId;
+        sanitizeCloudRelayState(state.cloudRelay);
         await saveState();
         if (msg.policies) await applySyncedAdminPolicies(msg.policies);
         updateBadge();
@@ -1170,12 +1217,12 @@ function connectCloudRelay() {
     });
 
     ws.addEventListener('error', () => {
-      cloudLastError = 'No se pudo conectar al Cloud Relay.';
+      cloudLastError = 'Could not connect to Cloud Relay.';
       broadcastPopupUpdate();
     });
   } catch (err) {
     cloudConnected = false;
-    cloudLastError = err?.message || 'Error conectando al Cloud Relay.';
+    cloudLastError = err?.message || 'Error connecting to Cloud Relay.';
     broadcastPopupUpdate();
   }
 }
@@ -1230,7 +1277,7 @@ function connectNativeHost() {
     });
 
     port.onDisconnect.addListener(() => {
-      const errMsg = chrome.runtime.lastError?.message || 'Native Host desconectado.';
+      const errMsg = chrome.runtime.lastError?.message || 'Native Host disconnected.';
       nativePort = null;
       nativeConnected = false;
       nativeLastError = errMsg;
@@ -1250,7 +1297,7 @@ function connectNativeHost() {
   } catch (err) {
     nativePort = null;
     nativeConnected = false;
-    nativeLastError = err?.message || 'No se pudo conectar al Native Host.';
+    nativeLastError = err?.message || 'Could not connect to Native Host.';
     broadcastPopupUpdate();
   }
 }
@@ -1336,7 +1383,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'abb_set_domain': {
         const host = normalizeDomainKey(msg.domain);
         if (!host) {
-          sendResponse({ ok: false, error: 'Dominio inválido.' });
+          sendResponse({ ok: false, error: 'Invalid domain.' });
           return;
         }
         const hard = isOriginBlocked(`https://${host}`);
@@ -1536,29 +1583,132 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       case 'abb_cloud_connect': {
         const relayOrigin = String(msg.relayOrigin || state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
-        const browserToken = String(msg.browserToken || '').trim();
-        if (!browserToken.startsWith('abb_ext_')) {
-          sendResponse({ ok: false, error: 'El token de navegador debe iniciar con "abb_ext_".' });
+        const rawToken = String(msg.browserToken || '').trim();
+        const browserName = String(msg.browserName || state.cloudRelay.browserName || 'Browser').slice(0, 80);
+
+        if (rawToken.startsWith('abb_usr_')) {
+          const wsId = extractTokenWorkspaceId(rawToken, 'usr');
+          if (!wsId) {
+            sendResponse({ ok: false, error: 'Invalid Admin Token format (expected abb_usr_ws_...).' });
+            return;
+          }
+          const brRes = await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(wsId)}/browsers`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${rawToken}`,
+            },
+            body: JSON.stringify({ name: browserName }),
+          });
+          const brData = await brRes.json().catch(() => ({}));
+          if (!brRes.ok || !brData?.ok || !brData?.browser?.token) {
+            sendResponse({ ok: false, error: brData?.error || `Could not link browser to workspace (HTTP ${brRes.status}).` });
+            return;
+          }
+          let workspaceName = '';
+          try {
+            const ovRes = await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(wsId)}/overview`, {
+              headers: { Authorization: `Bearer ${rawToken}` },
+            });
+            const ovData = await ovRes.json().catch(() => ({}));
+            if (ovRes.ok && ovData?.workspace?.name) workspaceName = ovData.workspace.name;
+          } catch {}
+          state.cloudRelay = {
+            enabled: true,
+            relayOrigin,
+            workspaceId: wsId,
+            workspaceName,
+            browserId: brData.browser.id || '',
+            browserName: brData.browser.name || browserName,
+            browserToken: brData.browser.token,
+            ownerToken: rawToken,
+            defaultAgentToken: '',
+          };
+          sanitizeCloudRelayState(state.cloudRelay);
+          await saveState();
+          disconnectCloudRelay();
+          connectCloudRelay();
+          broadcastPopupUpdate();
+          sendResponse({ ok: true, workspaceId: wsId });
           return;
         }
+
+        const wsId = extractTokenWorkspaceId(rawToken, 'ext');
+        if (!wsId) {
+          sendResponse({ ok: false, error: 'Invalid token. Paste a Browser Token (abb_ext_...) or Admin Token (abb_usr_...).' });
+          return;
+        }
+        const sameWorkspace = state.cloudRelay.workspaceId === wsId;
         state.cloudRelay = {
-          ...state.cloudRelay,
           enabled: true,
           relayOrigin,
-          browserToken,
-          browserName: String(msg.browserName || state.cloudRelay.browserName || 'Browser').slice(0, 80),
+          workspaceId: wsId,
+          workspaceName: sameWorkspace ? state.cloudRelay.workspaceName || '' : '',
+          browserId: sameWorkspace ? state.cloudRelay.browserId || '' : '',
+          browserName,
+          browserToken: rawToken,
+          ownerToken: sameWorkspace ? state.cloudRelay.ownerToken || '' : '',
+          defaultAgentToken: sameWorkspace ? state.cloudRelay.defaultAgentToken || '' : '',
         };
+        sanitizeCloudRelayState(state.cloudRelay);
         await saveState();
         disconnectCloudRelay();
         connectCloudRelay();
-        sendResponse({ ok: true });
+        broadcastPopupUpdate();
+        sendResponse({ ok: true, workspaceId: wsId });
+        return;
+      }
+
+      case 'abb_cloud_set_owner_token': {
+        const relayOrigin = String(state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+        const ownerToken = String(msg.ownerToken || '').trim();
+        const ownerWs = extractTokenWorkspaceId(ownerToken, 'usr');
+        if (!ownerWs) {
+          sendResponse({ ok: false, error: 'Invalid Admin Token format (expected abb_usr_ws_...).' });
+          return;
+        }
+        const currentWs = state.cloudRelay.workspaceId || extractTokenWorkspaceId(state.cloudRelay.browserToken, 'ext');
+        if (currentWs && ownerWs !== currentWs) {
+          sendResponse({
+            ok: false,
+            error: `That Admin Token belongs to workspace ${ownerWs}, but this browser is connected to ${currentWs}.`,
+          });
+          return;
+        }
+        const res = await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(ownerWs)}/overview`, {
+          headers: { Authorization: `Bearer ${ownerToken}` },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data?.ok === false) {
+          sendResponse({ ok: false, error: data?.error || `Could not verify Admin Token (HTTP ${res.status}).` });
+          return;
+        }
+        state.cloudRelay.workspaceId = ownerWs;
+        state.cloudRelay.ownerToken = ownerToken;
+        if (data?.workspace?.name) state.cloudRelay.workspaceName = data.workspace.name;
+        sanitizeCloudRelayState(state.cloudRelay);
+        await saveState();
+        broadcastPopupUpdate();
+        sendResponse({ ok: true, overview: data });
         return;
       }
 
       case 'abb_cloud_disconnect': {
-        state.cloudRelay.enabled = false;
+        state.cloudRelay = {
+          enabled: false,
+          relayOrigin: state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN,
+          workspaceId: '',
+          workspaceName: '',
+          browserId: '',
+          browserName: state.cloudRelay.browserName || 'My Browser',
+          browserToken: '',
+          ownerToken: '',
+          defaultAgentToken: '',
+        };
+        cloudLastError = null;
         await saveState();
         disconnectCloudRelay();
+        broadcastPopupUpdate();
         sendResponse({ ok: true });
         return;
       }
@@ -1649,7 +1799,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             });
             const brData = await brRes.json().catch(() => ({}));
             if (!brRes.ok || !brData?.ok || !brData?.browser?.token) {
-              sendResponse({ ok: false, error: brData?.error || `No se pudo vincular tu navegador al workspace (HTTP ${brRes.status}).` });
+              sendResponse({ ok: false, error: brData?.error || `Could not link browser to workspace (HTTP ${brRes.status}).` });
               return;
             }
             browserToken = brData.browser.token;
@@ -1705,7 +1855,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
         const agentData = await agentRes.json().catch(() => ({}));
         if (!agentRes.ok || !agentData?.ok || !agentData?.agent?.token) {
-          sendResponse({ ok: false, error: agentData?.error || `No se pudo autorizar el agente para ${appName} (HTTP ${agentRes.status}).` });
+          sendResponse({ ok: false, error: agentData?.error || `Could not authorize agent for ${appName} (HTTP ${agentRes.status}).` });
           return;
         }
 
@@ -1754,7 +1904,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           tabId: openedTabId,
           domain: allowedDomains.join(','),
           status: 'ok',
-          detail: `App autorizada en workspace personal ${workspaceId}`,
+          detail: `App authorized in personal workspace ${workspaceId}`,
         });
         broadcastPopupUpdate();
         sendResponse({
@@ -1787,11 +1937,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         state.connectedApps = (state.connectedApps || []).filter((a) => a.id !== appId);
         await saveState();
         recordLocalAudit({
-          principal: { agentId: 'user-popup', name: 'Dueño', role: 'owner', source: 'popup' },
+          principal: { agentId: 'user-popup', name: 'Owner', role: 'owner', source: 'popup' },
           method: 'app_access_revoked',
           domain: entry?.origin || '',
           status: 'ok',
-          detail: `Revocado acceso de ${entry?.appName || appId}`,
+          detail: `Revoked access for ${entry?.appName || appId}`,
         });
         broadcastPopupUpdate();
         sendResponse({ ok: true });
@@ -1801,12 +1951,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'abb_approve_app_pairing': {
         const relayOrigin = String(msg.relayOrigin || state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
         if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(relayOrigin)) {
-          sendResponse({ ok: false, error: 'relayOrigin inválido (debe ser https://).' });
+          sendResponse({ ok: false, error: 'Invalid relayOrigin (must be https://).' });
           return;
         }
         const browserToken = String(msg.browserToken || '').trim();
-        if (!browserToken.startsWith('abb_ext_')) {
-          sendResponse({ ok: false, error: 'Token de navegador inválido (abb_ext_...).' });
+        const nextWsId = extractTokenWorkspaceId(browserToken, 'ext');
+        if (!nextWsId) {
+          sendResponse({ ok: false, error: 'Invalid browser token (expected abb_ext_...).' });
           return;
         }
         const rawDomains = Array.isArray(msg.allowDomains) ? msg.allowDomains : [];
@@ -1816,7 +1967,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (!host) continue;
           const hard = isOriginBlocked(`https://${host}`);
           if (hard.blocked) {
-            sendResponse({ ok: false, error: `Dominio bloqueado permanentemente: ${host}` });
+            sendResponse({ ok: false, error: `Domain permanently blocked: ${host}` });
             return;
           }
           state.allowlist[host] = {
@@ -1827,19 +1978,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           allowedDomains.push(host);
         }
         if (allowedDomains.length === 0) {
-          sendResponse({ ok: false, error: 'Debes autorizar al menos un dominio válido.' });
+          sendResponse({ ok: false, error: 'You must authorize at least one valid domain.' });
           return;
         }
 
-        const wsMatch = /^abb_ext_(ws_[a-f0-9]+)_/i.exec(browserToken);
+        const sameWorkspace = state.cloudRelay.workspaceId === nextWsId;
         state.cloudRelay = {
-          ...state.cloudRelay,
           enabled: true,
           relayOrigin,
-          workspaceId: wsMatch ? wsMatch[1].toLowerCase() : state.cloudRelay.workspaceId,
-          browserToken,
+          workspaceId: nextWsId,
+          workspaceName: sameWorkspace ? state.cloudRelay.workspaceName || '' : '',
+          browserId: sameWorkspace ? state.cloudRelay.browserId || '' : '',
           browserName: String(msg.browserName || state.cloudRelay.browserName || 'Browser').slice(0, 80),
+          browserToken,
+          ownerToken: sameWorkspace ? state.cloudRelay.ownerToken || '' : '',
+          defaultAgentToken: sameWorkspace ? state.cloudRelay.defaultAgentToken || '' : '',
         };
+        sanitizeCloudRelayState(state.cloudRelay);
         await saveState();
         disconnectCloudRelay();
         connectCloudRelay();

@@ -184,7 +184,7 @@ export function authorizePrincipalAction({ principal, method, params = {}, hostn
       code: 'RBAC_CAPABILITY_DENIED',
       requiredCapability: required,
       principal: p,
-      reason: `El agente "${p.name}" (rol: ${p.role}) no tiene permiso "${required}" para ejecutar "${method}".`,
+      reason: `Agent "${p.name}" (role: ${p.role}) does not have permission "${required}" to run "${method}".`,
     };
   }
 
@@ -194,7 +194,7 @@ export function authorizePrincipalAction({ principal, method, params = {}, hostn
       code: 'RBAC_DOMAIN_DENIED',
       requiredCapability: required,
       principal: p,
-      reason: `El agente "${p.name}" (rol: ${p.role}) no está autorizado en el dominio "${hostname}".`,
+      reason: `Agent "${p.name}" (role: ${p.role}) is not authorized on domain "${hostname}".`,
     };
   }
 

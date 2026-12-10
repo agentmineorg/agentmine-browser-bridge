@@ -113,7 +113,7 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.fill('#agent-domains', 'x.com');
     await page.click('#create-agent-btn');
     await page.waitForFunction(() => document.querySelector('#agents-tbody')?.textContent.includes('X Publisher Bot'));
-    assert.match(await page.textContent('#agent-form-msg'), /creado/i);
+    assert.match(await page.textContent('#agent-form-msg'), /created/i);
 
     const newAgentId = await page.getAttribute('[data-edit-agent]', 'data-edit-agent');
     await page.click(`[data-edit-agent="${newAgentId}"]`);
@@ -126,14 +126,14 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.click(`[data-save-agent="${newAgentId}"]`);
     await page.waitForFunction(() => document.querySelector('#agents-tbody')?.textContent.includes('X Operator Pro'));
     assert.match(await page.textContent('#agents-tbody'), /operator/);
-    assert.match(await page.textContent('#agents-tbody'), /2 permisos custom/);
+    assert.match(await page.textContent('#agents-tbody'), /2 custom/i);
 
     // 3. Add new member and edit their role
     await page.fill('#member-name', 'Co-Admin Dos');
     await page.selectOption('#member-role', 'admin');
     await page.click('#create-member-btn');
     await page.waitForFunction(() => document.querySelector('#members-tbody')?.textContent.includes('Co-Admin Dos'));
-    assert.match(await page.textContent('#member-form-msg'), /agregado/i);
+    assert.match(await page.textContent('#member-form-msg'), /added/i);
 
     const memberIds = await page.$$eval('[data-edit-member]', (els) => els.map((e) => e.getAttribute('data-edit-member')));
     const coAdminId = memberIds[memberIds.length - 1];
@@ -147,7 +147,7 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.fill('#browser-name', 'Chrome Oficina');
     await page.click('#pair-browser-btn');
     await page.waitForFunction(() => document.querySelector('#browsers-tbody')?.textContent.includes('Chrome Oficina'));
-    assert.match(await page.textContent('#browser-form-msg'), /creado/i);
+    assert.match(await page.textContent('#browser-form-msg'), /created/i);
 
     const browserId = await page.getAttribute('[data-edit-browser]', 'data-edit-browser');
     await page.click(`[data-edit-browser="${browserId}"]`);
@@ -160,27 +160,27 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.selectOption('#policy-level', 'confirm');
     await page.click('#policy-submit-btn');
     await page.waitForFunction(() => document.querySelector('#policies-tbody')?.textContent.includes('x.com'));
-    assert.match(await page.textContent('#policy-form-msg'), /guardada/i);
+    assert.match(await page.textContent('#policy-form-msg'), /saved/i);
 
     await page.selectOption('[data-update-policy-level="x.com"]', 'autonomous');
     await page.waitForFunction(() => document.querySelector('#policy-form-msg')?.textContent.includes('autonomous'));
 
     await page.click('[data-delete-policy="x.com"]');
     await page.waitForFunction(() => !document.querySelector('#policies-tbody')?.textContent.includes('x.com'));
-    assert.match(await page.textContent('#policy-form-msg'), /eliminada/i);
+    assert.match(await page.textContent('#policy-form-msg'), /deleted/i);
 
     // 6. Attempt hard-blocked policy (paypal.com) -> must show visible error on screen (never silent!)
     await page.fill('#policy-domain', 'paypal.com');
     await page.click('#policy-submit-btn');
     await page.waitForFunction(() => document.querySelector('#policy-form-msg')?.className.includes('err'));
     assert.equal(await page.isVisible('#status-banner'), true);
-    assert.match(await page.textContent('#status-banner-text'), /No se pudo guardar/i);
+    assert.match(await page.textContent('#status-banner-text'), /Could not save/i);
 
     // 7. Revoke, reactivate, and permanently delete agent, member, and browser
     await page.click(`[data-revoke-agent="${newAgentId}"]`);
-    await page.waitForFunction(() => document.querySelector('#agents-tbody')?.textContent.includes('revocado'));
+    await page.waitForFunction(() => document.querySelector('#agents-tbody')?.textContent.includes('revoked'));
     await page.click(`[data-reactivate-agent="${newAgentId}"]`);
-    await page.waitForFunction(() => !document.querySelector('#agents-tbody')?.textContent.includes('revocado'));
+    await page.waitForFunction(() => !document.querySelector('#agents-tbody')?.textContent.includes('revoked'));
     await page.click(`[data-revoke-agent="${newAgentId}"]`);
     await page.waitForSelector(`[data-delete-agent="${newAgentId}"]`);
     await page.click(`[data-delete-agent="${newAgentId}"]`);
@@ -201,19 +201,19 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.waitForSelector('#dash:not(.hidden)');
     assert.match(await page.textContent('#ws-title'), /E2E Team Renamed/);
 
-    // 9. Logout and attempt login with browser token (abb_ext_...) -> clear Spanish error
+    // 9. Logout and attempt login with browser token (abb_ext_...) -> clear English error
     await page.click('#logout-btn');
     await page.waitForSelector('#auth-card:not(.hidden)');
     await page.fill('#login-token', browserToken);
     await page.click('#login-btn');
-    assert.match(await page.textContent('#auth-error'), /token de navegador/i);
+    assert.match(await page.textContent('#auth-error'), /browser token/i);
 
     // 10. Login with analyst agent token (abb_agt_...) -> prominent read-only banner + locked admin buttons
     await page.fill('#login-token', analystToken);
     await page.click('#login-btn');
     await page.waitForSelector('#dash:not(.hidden)');
     await page.waitForSelector('#role-warning-banner:not(.hidden)');
-    assert.match(await page.textContent('#role-warning-title'), /Token de Agente \(analyst\)/i);
+    assert.match(await page.textContent('#role-warning-title'), /Agent Token \(analyst\)/i);
     assert.equal(await page.isDisabled('#create-agent-btn'), true);
     assert.equal(await page.isDisabled('#create-member-btn'), true);
     assert.equal(await page.isDisabled('#pair-browser-btn'), true);

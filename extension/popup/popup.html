@@ -13,7 +13,7 @@
         <div>
           <h1 style="display:flex;align-items:center;gap:6px;">
             Browser Bridge
-            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.3.1</span>
+            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.3.2</span>
           </h1>
           <p class="subtitle">Default-Deny AI Bridge</p>
         </div>
@@ -144,7 +144,7 @@
             <input
               id="cloud-token-input"
               type="password"
-              placeholder="Or paste browser token (abb_ext_...)"
+              placeholder="Or paste browser (abb_ext_...) or admin (abb_usr_...) token"
               autocomplete="off"
             />
             <button type="submit" class="btn btn-secondary">Link</button>
@@ -155,10 +155,10 @@
         <div id="cloud-connected-box" class="stack hidden">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
             <div style="min-width:0;">
-              <div id="admin-ws-name" style="font-weight:700;font-size:13px;word-break:break-word;">My Browser</div>
+              <div id="admin-ws-name" style="font-weight:700;font-size:13px;word-break:break-word;">Cloud Workspace</div>
               <div class="muted small">ID: <code id="cloud-ws-id">—</code></div>
             </div>
-            <button type="button" id="admin-rename-toggle-btn" class="btn btn-secondary" style="padding:4px 8px;font-size:11px;">✏️ Rename</button>
+            <button type="button" id="admin-rename-toggle-btn" class="btn btn-secondary hidden" style="padding:4px 8px;font-size:11px;">✏️ Rename</button>
           </div>
 
           <form id="admin-rename-form" class="add-form hidden">
@@ -170,9 +170,25 @@
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" id="cloud-copy-admin-btn" class="btn btn-approve hidden" style="flex:1;font-size:11px;" title="Copy Admin Token (abb_usr_...)">👑 Admin</button>
             <button type="button" id="cloud-copy-token-btn" class="btn btn-secondary hidden" style="flex:1;font-size:11px;" title="Copy Agent Token (abb_agt_...)">🤖 Agent</button>
-            <button type="button" id="cloud-copy-mcp-btn" class="btn btn-secondary" style="flex:1;font-size:11px;">📋 MCP JSON</button>
+            <button type="button" id="cloud-copy-mcp-btn" class="btn btn-secondary hidden" style="flex:1;font-size:11px;">📋 MCP JSON</button>
             <button type="button" id="cloud-disconnect-btn" class="btn btn-danger" style="font-size:11px;">Disconnect</button>
           </div>
+
+          <div id="admin-unlock-box" class="stack hidden" style="padding-top:6px;border-top:1px solid rgba(148,163,184,0.16);">
+            <p class="muted small" style="margin:0;">
+              Linked as a browser node. Paste this workspace's Admin Token (<code>abb_usr_...</code>) to manage agents &amp; settings here, or disconnect to create your own personal workspace.
+            </p>
+            <form id="admin-unlock-form" class="add-form">
+              <input
+                id="admin-unlock-input"
+                type="password"
+                placeholder="Admin token (abb_usr_...)"
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn-secondary" style="font-size:11px;">Unlock</button>
+            </form>
+          </div>
+
           <p id="admin-status-msg" class="muted small hidden"></p>
         </div>
       </section>
