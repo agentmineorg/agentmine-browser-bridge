@@ -22,7 +22,69 @@ function normalizePrefs(input = {}) {
     hand: VALID_HANDS.includes(input.hand) ? input.hand : DEFAULT_PREFS.hand
   };
 }
+var UI_COOKIE_NAME = "am_ui";
+function readCookieUiPrefs(doc = globalThis.document) {
+  try {
+    const raw = String(doc?.cookie || "");
+    const m = /(?:^|;\s*)am_ui=([^;]+)/.exec(raw);
+    if (!m) return null;
+    const [theme, skin, hand] = decodeURIComponent(m[1]).split("|");
+    if (!VALID_THEMES.includes(theme) && !VALID_SKINS.includes(skin)) return null;
+    return normalizePrefs({ theme, skin, hand });
+  } catch {
+    return null;
+  }
+}
+function writeCookieUiPrefs(clean, doc = globalThis.document, loc = globalThis.location) {
+  try {
+    if (!doc) return;
+    const host = String(loc?.hostname || "").toLowerCase();
+    const isAgentMine = host === "agentmine.org" || host.endsWith(".agentmine.org");
+    const val = encodeURIComponent(`${clean.theme}|${clean.skin}|${clean.hand}`);
+    const parts = [`${UI_COOKIE_NAME}=${val}`, "Path=/", "SameSite=Lax", "Max-Age=31536000"];
+    if (isAgentMine) {
+      parts.push("Domain=.agentmine.org");
+      parts.push("Secure");
+    }
+    doc.cookie = parts.join("; ");
+  } catch {
+  }
+}
+function readQueryUiPrefs(loc = globalThis.location, hist = globalThis.history) {
+  try {
+    if (!loc?.search) return null;
+    const params = new URLSearchParams(loc.search);
+    const raw = params.get("ui");
+    if (!raw) return null;
+    const [theme, skin, hand] = raw.split(",");
+    const parsed = normalizePrefs({ theme, skin, hand });
+    params.delete("ui");
+    const cleanSearch = params.toString();
+    const cleanUrl = loc.pathname + (cleanSearch ? `?${cleanSearch}` : "") + (loc.hash || "");
+    if (hist?.replaceState) hist.replaceState(null, "", cleanUrl);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function buildUiQueryParam(prefs = null) {
+  const p = prefs ? normalizePrefs(prefs) : loadUiPrefs();
+  return `${p.theme},${p.skin},${p.hand}`;
+}
 function loadUiPrefs(storageKey = "agentmine_ui_prefs_v1", storage = globalThis.localStorage) {
+  const fromQuery = readQueryUiPrefs();
+  if (fromQuery) {
+    saveUiPrefs(fromQuery, storageKey, storage);
+    return fromQuery;
+  }
+  const fromCookie = readCookieUiPrefs();
+  if (fromCookie) {
+    try {
+      storage?.setItem?.(storageKey, JSON.stringify(fromCookie));
+    } catch {
+    }
+    return fromCookie;
+  }
   try {
     const raw = storage?.getItem?.(storageKey);
     if (!raw) return { ...DEFAULT_PREFS };
@@ -37,6 +99,7 @@ function saveUiPrefs(prefs, storageKey = "agentmine_ui_prefs_v1", storage = glob
     storage?.setItem?.(storageKey, JSON.stringify(clean));
   } catch {
   }
+  writeCookieUiPrefs(clean);
   return clean;
 }
 function applyUiPrefs(prefs, rootEl = globalThis.document?.documentElement) {
@@ -580,12 +643,13 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
   }
   function startAccountSignIn() {
     const redirect = encodeURIComponent(getApiOrigin() + "/console");
+    const uiParam = encodeURIComponent(buildUiQueryParam());
     if (isExt) {
-      const target = AUTH_ORIGIN + "/login?client=extension&redirect=" + redirect;
+      const target = AUTH_ORIGIN + "/login?client=extension&redirect=" + redirect + "&ui=" + uiParam;
       if (chrome.tabs?.create) chrome.tabs.create({ url: target });
       else window.open(target, "_blank", "noopener");
     } else {
-      window.location.href = AUTH_ORIGIN + "/login?redirect=" + redirect;
+      window.location.href = AUTH_ORIGIN + "/login?redirect=" + redirect + "&ui=" + uiParam;
     }
   }
   async function fetchAccountMe() {
@@ -2382,7 +2446,8 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
   $("account-signin-btn")?.addEventListener("click", () => startAccountSignIn());
   $("pop-account-signin-btn")?.addEventListener("click", () => startAccountSignIn());
   $("pop-account-manage-btn")?.addEventListener("click", () => {
-    const target = AUTH_ORIGIN + "/account";
+    const uiParam = encodeURIComponent(buildUiQueryParam());
+    const target = AUTH_ORIGIN + "/account?ui=" + uiParam + (isExt ? "&from=extension" : "");
     if (isExt && chrome.tabs?.create) chrome.tabs.create({ url: target });
     else window.open(target, "_blank", "noopener");
   });
@@ -2690,7 +2755,8 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       if (sessionToken) params.push("token=" + encodeURIComponent(sessionToken));
       if (extState?.cloudRelay?.defaultAgentToken) params.push("agent=" + encodeURIComponent(extState.cloudRelay.defaultAgentToken));
       const hash = params.length ? "#" + params.join("&") : "";
-      chrome.tabs?.create?.({ url: getApiOrigin() + "/console" + hash });
+      const uiParam = "?ui=" + encodeURIComponent(buildUiQueryParam());
+      chrome.tabs?.create?.({ url: getApiOrigin() + "/console" + uiParam + hash });
     });
     $("global-pause-btn")?.addEventListener("click", async () => {
       await sendBg({ type: "abb_set_global_paused", paused: !extState?.globalPaused });
@@ -2859,25 +2925,8 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
             if ($("auth-error")) $("auth-error").textContent = "Could not load workspace: " + err.message;
           }
         } else {
-          try {
-            const created = await api("/api/v1/workspaces", {
-              method: "POST",
-              body: JSON.stringify({ name: "Personal Workspace", ownerName: accountUser?.name || "Owner" })
-            });
-            if (created?.workspace?.id) {
-              workspaceId = created.workspace.id;
-              if (created.defaultAgent?.token) rememberKnownRawToken(created.defaultAgent?.id, created.defaultAgent?.token);
-              try {
-                localStorage.setItem(LAST_WS_KEY, workspaceId);
-              } catch {
-              }
-              await fetchAccountMe();
-              await reloadAll();
-              showBanner("ok", "Welcome! Created your Personal Workspace.", 4500);
-              return;
-            }
-          } catch {
-          }
+          if ($("new-ws-name") && !$("new-ws-name").value) $("new-ws-name").value = "Personal Workspace";
+          if ($("new-owner-name") && accountUser?.name) $("new-owner-name").value = accountUser.name;
           openAddWorkspacePanel();
           return;
         }

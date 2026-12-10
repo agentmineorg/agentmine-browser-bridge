@@ -1,4 +1,4 @@
-import { wireUiShell } from '../../../agentmine-kit/packages/ui-shell/src/runtime.mjs';
+import { buildUiQueryParam, wireUiShell } from '../../../agentmine-kit/packages/ui-shell/src/runtime.mjs';
 
 const STORAGE_KEY = 'abb_console_token_v1';
 const SAVED_WS_KEY = 'abb_saved_workspaces_v1';
@@ -348,12 +348,13 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
 
   function startAccountSignIn() {
     const redirect = encodeURIComponent(getApiOrigin() + '/console');
+    const uiParam = encodeURIComponent(buildUiQueryParam());
     if (isExt) {
-      const target = AUTH_ORIGIN + '/login?client=extension&redirect=' + redirect;
+      const target = AUTH_ORIGIN + '/login?client=extension&redirect=' + redirect + '&ui=' + uiParam;
       if (chrome.tabs?.create) chrome.tabs.create({ url: target });
       else window.open(target, '_blank', 'noopener');
     } else {
-      window.location.href = AUTH_ORIGIN + '/login?redirect=' + redirect;
+      window.location.href = AUTH_ORIGIN + '/login?redirect=' + redirect + '&ui=' + uiParam;
     }
   }
 
@@ -2089,7 +2090,8 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   $('account-signin-btn')?.addEventListener('click', () => startAccountSignIn());
   $('pop-account-signin-btn')?.addEventListener('click', () => startAccountSignIn());
   $('pop-account-manage-btn')?.addEventListener('click', () => {
-    const target = AUTH_ORIGIN + '/account';
+    const uiParam = encodeURIComponent(buildUiQueryParam());
+    const target = AUTH_ORIGIN + '/account?ui=' + uiParam + (isExt ? '&from=extension' : '');
     if (isExt && chrome.tabs?.create) chrome.tabs.create({ url: target });
     else window.open(target, '_blank', 'noopener');
   });
@@ -2355,7 +2357,8 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       if (sessionToken) params.push('token=' + encodeURIComponent(sessionToken));
       if (extState?.cloudRelay?.defaultAgentToken) params.push('agent=' + encodeURIComponent(extState.cloudRelay.defaultAgentToken));
       const hash = params.length ? '#' + params.join('&') : '';
-      chrome.tabs?.create?.({ url: getApiOrigin() + '/console' + hash });
+      const uiParam = '?ui=' + encodeURIComponent(buildUiQueryParam());
+      chrome.tabs?.create?.({ url: getApiOrigin() + '/console' + uiParam + hash });
     });
     $('global-pause-btn')?.addEventListener('click', async () => {
       await sendBg({ type: 'abb_set_global_paused', paused: !extState?.globalPaused });
@@ -2514,22 +2517,9 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
             if ($('auth-error')) $('auth-error').textContent = 'Could not load workspace: ' + err.message;
           }
         } else {
-          // Brand-new Web user with 0 workspaces -> auto-create default "Personal Workspace" for zero-friction onboarding!
-          try {
-            const created = await api('/api/v1/workspaces', {
-              method: 'POST',
-              body: JSON.stringify({ name: 'Personal Workspace', ownerName: accountUser?.name || 'Owner' }),
-            });
-            if (created?.workspace?.id) {
-              workspaceId = created.workspace.id;
-              if (created.defaultAgent?.token) rememberKnownRawToken(created.defaultAgent?.id, created.defaultAgent?.token);
-              try { localStorage.setItem(LAST_WS_KEY, workspaceId); } catch {}
-              await fetchAccountMe();
-              await reloadAll();
-              showBanner('ok', 'Welcome! Created your Personal Workspace.', 4500);
-              return;
-            }
-          } catch {}
+          // Signed in with 0 workspaces yet: show explicit 1-tap Create Workspace screen (no silent background mutations!)
+          if ($('new-ws-name') && !$('new-ws-name').value) $('new-ws-name').value = 'Personal Workspace';
+          if ($('new-owner-name') && accountUser?.name) $('new-owner-name').value = accountUser.name;
           openAddWorkspacePanel();
           return;
         }
