@@ -1484,7 +1484,7 @@ ${UI_SHELL_CSS}
             '</div>' +
             (isAgent
               ? '<div>' +
-                '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;cursor:pointer;">' +
+                '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text);cursor:pointer;">' +
                 '<input type="checkbox" id="edit-access-custom-caps-' + esc(item.id) + '"' + (customEnabled ? ' checked' : '') + ' style="width:auto;" />' +
                 'Customize granular permissions (optional)</label>' +
                 '<div id="edit-access-caps-box-' + esc(item.id) + '" class="caps-grid' + (customEnabled ? '' : ' hidden') + '">' + capBoxes + '</div>' +
