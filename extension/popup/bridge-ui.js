@@ -540,9 +540,90 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     }
     const addOpt = document.createElement("option");
     addOpt.value = "__add__";
-    addOpt.textContent = "+ Add / Switch Workspace\u2026";
+    addOpt.textContent = "+ Add Workspace\u2026";
     sel.appendChild(addOpt);
     sel.classList.remove("hidden");
+  }
+  function renderSavedWorkspaceChips() {
+    const sec = $("saved-ws-section");
+    const host = $("saved-ws-list");
+    if (!sec || !host) return;
+    const saved = readSavedWorkspaces();
+    host.textContent = "";
+    if (saved.length === 0) {
+      sec.classList.add("hidden");
+      return;
+    }
+    for (const w of saved) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isCurrent = Boolean(workspaceId && w.workspaceId === workspaceId);
+      btn.className = isCurrent ? "sm ok-btn" : "sm";
+      btn.textContent = w.workspaceName + " (" + w.workspaceId.slice(0, 9) + "\u2026)" + (isCurrent ? " \xB7 current" : "");
+      btn.addEventListener("click", () => {
+        if (isCurrent) {
+          closeAddWorkspacePanel();
+        } else {
+          switchToWorkspace(w.workspaceId);
+        }
+      });
+      host.appendChild(btn);
+    }
+    sec.classList.remove("hidden");
+  }
+  function openAddWorkspacePanel() {
+    const hasCurrent = isExt ? Boolean(extState?.cloudRelay?.workspaceId) : Boolean(sessionToken && workspaceId);
+    renderSavedWorkspaceChips();
+    $("auth-cancel-btn")?.classList.toggle("hidden", !hasCurrent);
+    if ($("auth-error")) $("auth-error").textContent = "";
+    $("auth-card")?.classList.remove("hidden");
+    $("dash")?.classList.add("hidden");
+    $("mobile-bottom-nav")?.classList.add("hidden");
+    renderWorkspaceSwitcher();
+  }
+  function closeAddWorkspacePanel() {
+    $("auth-card")?.classList.add("hidden");
+    $("auth-cancel-btn")?.classList.add("hidden");
+    $("dash")?.classList.remove("hidden");
+    if (isExt || sessionToken) $("mobile-bottom-nav")?.classList.remove("hidden");
+    renderWorkspaceSwitcher();
+  }
+  async function switchToWorkspace(targetId) {
+    if (!targetId || targetId === "__add__") return;
+    const prevToken = sessionToken;
+    const prevWsId = workspaceId;
+    if (isExt) {
+      try {
+        await sendBg({ type: "abb_cloud_switch_workspace", workspaceId: targetId });
+        closeAddWorkspacePanel();
+        await reloadAll();
+        showBanner("ok", "Switched workspace.", 3e3);
+      } catch (err) {
+        renderWorkspaceSwitcher();
+        showBanner("err", "Could not switch workspace: " + err.message);
+      }
+      return;
+    }
+    const match = readSavedWorkspaces().find((w) => w.workspaceId === targetId);
+    if (!match?.token) {
+      renderWorkspaceSwitcher();
+      showBanner("err", "Saved key for that workspace is unavailable. Sign in with its key.");
+      return;
+    }
+    sessionToken = match.token;
+    workspaceId = match.workspaceId;
+    saveWebSession(sessionToken);
+    try {
+      closeAddWorkspacePanel();
+      await reloadAll();
+      showBanner("ok", 'Switched to workspace "' + match.workspaceName + '".', 3e3);
+    } catch (err) {
+      sessionToken = prevToken;
+      workspaceId = prevWsId;
+      saveWebSession(prevToken);
+      renderWorkspaceSwitcher();
+      showBanner("err", "Could not switch workspace: " + err.message);
+    }
   }
   function saveWebSession(tok) {
     if (isExt) return;
@@ -681,6 +762,8 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     $("new-token-banner")?.classList.add("hidden");
     $("role-warning-banner")?.classList.add("hidden");
     $("ws-rename-form")?.classList.add("hidden");
+    $("auth-cancel-btn")?.classList.add("hidden");
+    renderSavedWorkspaceChips();
     hideBanner();
     if (focusLogin && $("login-token")) {
       $("login-token").value = "";
@@ -2179,34 +2262,15 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       doLogout(false);
     }
   });
+  $("auth-cancel-btn")?.addEventListener("click", () => closeAddWorkspacePanel());
   $("ws-switcher")?.addEventListener("change", async (ev) => {
     const target = ev.target.value;
     if (target === "__add__") {
-      if (isExt) {
-        setMobileSection("access");
-        $("cloud-disconnected-box")?.classList.remove("hidden");
-      } else {
-        doLogout(true);
-      }
+      if (workspaceId) ev.target.value = workspaceId;
+      openAddWorkspacePanel();
       return;
     }
-    if (isExt) {
-      await sendBg({ type: "abb_cloud_switch_workspace", workspaceId: target });
-      await reloadAll();
-      showBanner("ok", "Switched workspace.", 3e3);
-      return;
-    }
-    const match = readSavedWorkspaces().find((w) => w.workspaceId === target);
-    if (!match?.token) return;
-    sessionToken = match.token;
-    workspaceId = match.workspaceId;
-    saveWebSession(sessionToken);
-    try {
-      await reloadAll();
-      showBanner("ok", 'Switched to workspace "' + match.workspaceName + '".', 3e3);
-    } catch (err) {
-      showBanner("err", "Could not switch workspace: " + err.message);
-    }
+    await switchToWorkspace(target);
   });
   $("ws-rename-toggle-btn")?.addEventListener("click", () => {
     const form = $("ws-rename-form");
@@ -2258,10 +2322,27 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     btn.disabled = true;
     btn.textContent = "Creating\u2026";
     try {
-      const res = await api("/api/v1/workspaces", { method: "POST", body: JSON.stringify({ name: $("new-ws-name").value.trim(), ownerName: $("new-owner-name").value.trim() }) });
+      const wsName = $("new-ws-name").value.trim();
+      const ownerName = $("new-owner-name").value.trim();
+      if (isExt) {
+        const res2 = await sendBg({
+          type: "abb_cloud_create_workspace",
+          relayOrigin: getApiOrigin(),
+          workspaceName: wsName || "My Browser Workspace",
+          ownerName: ownerName || "Owner",
+          browserName: "Chrome Browser"
+        });
+        if (!res2?.ok) throw new Error(res2?.error || "Could not create workspace");
+        closeAddWorkspacePanel();
+        await reloadAll();
+        showBanner("ok", 'Workspace "' + (wsName || "My Browser Workspace") + '" created & connected.', 4500);
+        return;
+      }
+      const res = await api("/api/v1/workspaces", { method: "POST", body: JSON.stringify({ name: wsName, ownerName }) });
       sessionToken = res.owner.token;
       workspaceId = res.workspace.id;
       saveWebSession(sessionToken);
+      closeAddWorkspacePanel();
       showTokenBanner("Workspace Created \u2014 Save Your Keys Now", res);
       showBanner("ok", 'Workspace "' + res.workspace.name + '" created. Signed in as Owner.', 4500);
       await reloadAll();
@@ -2277,27 +2358,49 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     e.preventDefault();
     $("auth-error").textContent = "";
     hideBanner();
-    const info = parseTokenInfo($("login-token").value);
+    const rawVal = ($("login-token").value || "").trim();
+    const info = parseTokenInfo(rawVal);
     if (!info) {
-      $("auth-error").textContent = "Invalid key format. Expected abb_usr_ws_... or abb_agt_ws_...";
+      $("auth-error").textContent = isExt ? "Invalid key format. Expected abb_usr_ws_... or abb_ext_ws_..." : "Invalid key format. Expected abb_usr_ws_... or abb_agt_ws_...";
       return;
     }
-    if (info.kind === "ext") {
+    if (!isExt && info.kind === "ext") {
       $("auth-error").textContent = "That is a browser token (abb_ext_...). Paste it inside the Browser Bridge extension instead; use an Owner or Admin key here.";
       return;
     }
     const btn = $("login-btn");
     btn.disabled = true;
-    btn.textContent = "Signing in\u2026";
+    btn.textContent = isExt ? "Linking\u2026" : "Signing in\u2026";
+    if (isExt) {
+      try {
+        const res = await sendBg({ type: "abb_cloud_connect", relayOrigin: getApiOrigin(), browserToken: rawVal });
+        if (!res?.ok) throw new Error(res?.error || "Could not link workspace");
+        $("login-token").value = "";
+        closeAddWorkspacePanel();
+        await reloadAll();
+        showBanner("ok", "Linked workspace " + info.workspaceId + ".", 3500);
+      } catch (err) {
+        $("auth-error").textContent = err.message;
+        showBanner("err", "Could not link workspace: " + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Link Workspace";
+      }
+      return;
+    }
+    const prevToken = sessionToken;
+    const prevWsId = workspaceId;
     sessionToken = info.raw;
     workspaceId = info.workspaceId;
     try {
       await reloadAll();
       saveWebSession(sessionToken);
+      $("login-token").value = "";
+      closeAddWorkspacePanel();
       showBanner("ok", "Signed in to workspace " + workspaceId + ".", 3500);
     } catch (err) {
-      sessionToken = "";
-      workspaceId = "";
+      sessionToken = prevToken;
+      workspaceId = prevWsId;
       $("auth-error").textContent = "Authentication error: " + err.message;
       showBanner("err", "Could not sign in: " + err.message);
     } finally {
@@ -2541,8 +2644,11 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
           sessionToken = "";
           workspaceId = "";
           saveWebSession("");
+          renderSavedWorkspaceChips();
           if ($("auth-error")) $("auth-error").textContent = "Could not restore session: " + err.message;
         }
+      } else {
+        renderSavedWorkspaceChips();
       }
     })();
   }

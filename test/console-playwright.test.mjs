@@ -235,6 +235,16 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     }
     await page.setViewportSize({ width: 1280, height: 720 });
 
+    // 8c. Workspace switcher "+ Add Workspace…" MUST NOT log out or trap user; Back to Workspace returns cleanly!
+    await page.selectOption('#ws-switcher', '__add__');
+    await page.waitForSelector('#auth-card:not(.hidden)');
+    assert.equal(await page.isVisible('#auth-cancel-btn'), true, 'Back to Workspace button must be visible');
+    assert.equal(await page.isVisible('#ws-switcher'), true, 'Workspace switcher must remain visible');
+    assert.equal(await page.isVisible('#saved-ws-section'), true, 'Saved Workspaces 1-click list must be visible');
+    await page.click('#auth-cancel-btn');
+    await page.waitForSelector('#dash:not(.hidden)');
+    assert.equal(await page.isHidden('#auth-card'), true, 'Clicking Back to Workspace restores active workspace');
+
     // 9. Logout and attempt login with browser token (abb_ext_...) -> clear English error
     await page.click('#logout-btn');
     await page.waitForSelector('#auth-card:not(.hidden)');

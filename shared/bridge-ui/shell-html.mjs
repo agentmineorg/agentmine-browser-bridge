@@ -142,7 +142,14 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
     }
 
     <section id="auth-card" class="card ${isExt ? 'hidden' : ''}">
-      <h2>Connect to a Workspace</h2>
+      <h2>
+        <span class="h2-title">Connect to a Workspace</span>
+        <button type="button" id="auth-cancel-btn" class="sm hidden">${svgIcon('arrowLeft', 13, 'ic')} Back to Workspace</button>
+      </h2>
+      <div id="saved-ws-section" class="hidden" style="margin-bottom:12px;">
+        <div class="muted small" style="margin-bottom:6px;font-weight:600;">Saved Workspaces (1-click switch)</div>
+        <div id="saved-ws-list" class="row"></div>
+      </div>
       <p class="muted" style="margin-bottom:12px;">
         Each workspace runs isolated in its own Cloudflare Durable Object SQLite instance with role-based access keys, synced site rules, and WebSocket-connected browsers.
       </p>
