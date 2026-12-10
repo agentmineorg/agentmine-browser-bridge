@@ -1,25 +1,17 @@
+import { createDataGrid } from '../shared/data-grid-ui.js';
+
 const RISK_LABELS = {
   autonomous: { label: 'Auto', badge: 'badge-green' },
   confirm: { label: 'Ask First', badge: 'badge-warn' },
   blocked: { label: 'Blocked', badge: 'badge-red' },
 };
 
-const GOOGLE_AI_ULTRA_DOMAINS = [
-  'flow.google.com',
-  'labs.google',
-  'aistudio.google.com',
-  'one.google.com',
-  'developers.google.com',
-  'gemini.google.com',
-  'notebooklm.google.com',
-  'docs.google.com',
-  'jules.google.com',
-];
-
 let latestState = null;
 let activeView = 'sites';
 let latestOverview = null;
 let adminLoading = false;
+let allowlistGrid = null;
+let auditGrid = null;
 
 function sendBg(msg) {
   return chrome.runtime.sendMessage(msg);
@@ -144,38 +136,74 @@ async function relayApi(path, opts = {}) {
   return data;
 }
 
-function renderLocalAuditFallback(state) {
+function ensureAuditGrid() {
   const listEl = el('admin-audit-list');
+  if (!listEl) return null;
+  if (auditGrid) return auditGrid;
+  auditGrid = createDataGrid(listEl, {
+    compact: true,
+    exportPrefix: 'browser-bridge-activity',
+    searchPlaceholder: 'Search activity by action, site, actor…',
+    emptyText: 'No matching activity recorded.',
+    defaultPageSize: 5,
+    pageSizes: [5, 10, 25, 50],
+    columns: [
+      { key: 'method', label: 'Action', type: 'text', groupable: true },
+      { key: 'domain', label: 'Site', type: 'text', groupable: true },
+      { key: 'actor', label: 'Actor', type: 'text', groupable: true },
+      { key: 'status', label: 'Status', type: 'enum', options: [{ value: 'ok', label: 'OK' }, { value: 'error', label: 'Error' }], groupable: true },
+      { key: 'ts', label: 'Time', type: 'date' },
+      { key: 'detail', label: 'Detail', type: 'text' },
+    ],
+    quickFilters: [
+      { key: 'status', value: '', label: 'All' },
+      { key: 'status', value: 'ok', label: 'OK' },
+      { key: 'status', value: 'error', label: 'Errors' },
+    ],
+    getRowId: (row, idx) => String(row.id ?? `${row.ts || ''}-${idx}`),
+    renderRow: (ev) => {
+      const row = document.createElement('div');
+      row.className = 'audit-row';
+      const left = document.createElement('div');
+      left.style.minWidth = '0';
+      const title = document.createElement('div');
+      title.style.fontWeight = '600';
+      title.textContent = `${ev.method || 'event'}${ev.domain ? ` · ${ev.domain}` : ''}`;
+      const sub = document.createElement('div');
+      sub.className = 'muted small';
+      const tsStr = ev.ts ? String(ev.ts).slice(11, 19) : '';
+      sub.textContent = `${tsStr ? `${tsStr} · ` : ''}${ev.actor || 'local'}${ev.detail ? ` · ${ev.detail}` : ''}`.trim();
+      left.append(title, sub);
+      const badge = document.createElement('span');
+      badge.className = `badge ${ev.status === 'ok' ? 'badge-green' : 'badge-red'}`;
+      badge.textContent = ev.statusLabel || ev.status || 'ok';
+      row.append(left, badge);
+      return row;
+    },
+  });
+  return auditGrid;
+}
+
+function renderAuditItems(items) {
   const countEl = el('admin-audit-count');
-  if (!listEl) return;
-  const items = Array.isArray(state?.auditLog) ? state.auditLog.slice(0, 12) : [];
   if (countEl) countEl.textContent = String(items.length);
-  listEl.textContent = '';
-  if (items.length === 0) {
-    const empty = document.createElement('p');
-    empty.className = 'muted small';
-    empty.textContent = 'No recent activity recorded yet.';
-    listEl.appendChild(empty);
-    return;
-  }
-  for (const ev of items) {
-    const row = document.createElement('div');
-    row.className = 'audit-row';
-    const left = document.createElement('div');
-    left.style.minWidth = '0';
-    const title = document.createElement('div');
-    title.style.fontWeight = '600';
-    title.textContent = `${ev.method || 'event'}${ev.domain ? ` · ${ev.domain}` : ''}`;
-    const sub = document.createElement('div');
-    sub.className = 'muted small';
-    sub.textContent = `${ev.actorName || ev.actor || 'local'} · ${ev.detail || ''}`.trim();
-    left.append(title, sub);
-    const badge = document.createElement('span');
-    badge.className = `badge ${ev.status === 'ok' ? 'badge-green' : 'badge-red'}`;
-    badge.textContent = ev.status || 'ok';
-    row.append(left, badge);
-    listEl.appendChild(row);
-  }
+  const grid = ensureAuditGrid();
+  if (grid) grid.setRows(items);
+}
+
+function renderLocalAuditFallback(state) {
+  const raw = Array.isArray(state?.auditLog) ? state.auditLog : [];
+  const normalized = raw.map((ev, idx) => ({
+    id: `local-${idx}-${ev.ts || ''}`,
+    ts: ev.ts || '',
+    method: ev.method || 'event',
+    domain: ev.domain || '',
+    actor: ev.agentName || ev.actorName || ev.actor || 'local',
+    status: ev.status === 'ok' ? 'ok' : 'error',
+    statusLabel: ev.status || 'ok',
+    detail: ev.detail || '',
+  }));
+  renderAuditItems(normalized);
 }
 
 function renderWorkspaceOverview(data) {
@@ -320,35 +348,22 @@ function renderWorkspaceOverview(data) {
     }
   }
 
-  // Audit Log
-  const auditList = el('admin-audit-list');
-  const audit = Array.isArray(data?.audit) ? data.audit.slice(0, 12) : [];
-  if (auditList) {
-    el('admin-audit-count').textContent = String(audit.length);
-    auditList.textContent = '';
-    if (audit.length === 0) {
-      renderLocalAuditFallback(latestState);
-    } else {
-      for (const ev of audit) {
-        const row = document.createElement('div');
-        row.className = 'audit-row';
-        const left = document.createElement('div');
-        left.style.minWidth = '0';
-        const title = document.createElement('div');
-        title.style.fontWeight = '600';
-        title.textContent = `${ev.method || 'event'}${ev.domain ? ` · ${ev.domain}` : ''}`;
-        const sub = document.createElement('div');
-        sub.className = 'muted small';
-        const ts = String(ev.ts || '').slice(11, 19);
-        sub.textContent = `${ts ? `${ts} · ` : ''}${ev.actor_name || 'actor'} (${ev.actor_role || ''})`;
-        left.append(title, sub);
-        const badge = document.createElement('span');
-        badge.className = `badge ${ev.status === 'ok' ? 'badge-green' : 'badge-red'}`;
-        badge.textContent = ev.status || 'ok';
-        row.append(left, badge);
-        auditList.appendChild(row);
-      }
-    }
+  // Audit Log (powered by @agentmine/data-grid with search, filters, sort, grouping & pagination)
+  const audit = Array.isArray(data?.audit) ? data.audit : [];
+  if (audit.length === 0) {
+    renderLocalAuditFallback(latestState);
+  } else {
+    const normalized = audit.map((ev) => ({
+      id: ev.id,
+      ts: ev.ts || '',
+      method: ev.method || 'event',
+      domain: ev.domain || '',
+      actor: `${ev.actor_name || 'actor'}${ev.actor_role ? ` (${ev.actor_role === 'analyst' ? 'viewer' : ev.actor_role})` : ''}`,
+      status: ev.status === 'ok' ? 'ok' : 'error',
+      statusLabel: ev.status || 'ok',
+      detail: ev.detail || '',
+    }));
+    renderAuditItems(normalized);
   }
 }
 
@@ -381,7 +396,7 @@ async function loadWorkspaceOverview() {
 function render(state) {
   latestState = state;
 
-  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.3.5';
+  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.4.0';
   const verBadge = el('ext-version-badge');
   if (verBadge) verBadge.textContent = `v${extVer}`;
   const footerHint = el('footer-hint');
@@ -707,76 +722,123 @@ function render(state) {
     }
   }
 
-  // Allowlist entries
+  // Allowlist entries (powered by @agentmine/data-grid: search, filter, sort, group, paginate, bulk update/delete)
   const listEl = el('allowlist-list');
-  listEl.textContent = '';
-  const entries = Object.entries(state.allowlist || {}).sort((a, b) => a[0].localeCompare(b[0]));
+  const entries = Object.entries(state.allowlist || {})
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([host, cfg]) => ({
+      host,
+      enabled: Boolean(cfg.enabled),
+      level: cfg.level || 'confirm',
+      syncedFromAdmin: Boolean(cfg.syncedFromAdmin),
+      updatedAt: cfg.updatedAt ? new Date(cfg.updatedAt).toISOString() : '',
+    }));
   el('allowlist-count').textContent = String(entries.length);
 
-  // Update 1-click Google AI Ultra bundle button state
-  const ultraBtn = el('enable-ultra-bundle-btn');
-  if (ultraBtn) {
-    const enabledCount = GOOGLE_AI_ULTRA_DOMAINS.filter((d) => state.allowlist?.[d]?.enabled).length;
-    ultraBtn.textContent =
-      enabledCount === GOOGLE_AI_ULTRA_DOMAINS.length
-        ? '✅ Google AI Ultra Bundle Active (9/9)'
-        : `💎 Enable Google AI Ultra (${enabledCount}/9 active)`;
+  if (!allowlistGrid && listEl) {
+    allowlistGrid = createDataGrid(listEl, {
+      compact: true,
+      exportPrefix: 'browser-bridge-allowed-sites',
+      searchPlaceholder: 'Search allowed sites…',
+      emptyText: 'No allowed sites yet. Toggle on the current site or add a domain above.',
+      defaultPageSize: 10,
+      pageSizes: [5, 10, 25, 50],
+      columns: [
+        { key: 'host', label: 'Site', type: 'text' },
+        {
+          key: 'level',
+          label: 'Mode',
+          type: 'enum',
+          groupable: true,
+          options: [
+            { value: 'autonomous', label: 'Auto' },
+            { value: 'confirm', label: 'Ask First' },
+            { value: 'blocked', label: 'Blocked' },
+          ],
+        },
+        { key: 'enabled', label: 'Active', type: 'boolean' },
+      ],
+      quickFilters: [
+        { key: 'level', value: '', label: 'All' },
+        { key: 'level', value: 'autonomous', label: 'Auto' },
+        { key: 'level', value: 'confirm', label: 'Ask First' },
+        { key: 'level', value: 'blocked', label: 'Blocked' },
+      ],
+      bulkActions: [
+        {
+          label: 'Auto',
+          onClick: async (selectedRows) => {
+            await sendBg({ type: 'abb_bulk_domains', action: 'set_level', level: 'autonomous', domains: selectedRows.map((r) => r.host) });
+            await refresh();
+          },
+        },
+        {
+          label: 'Ask First',
+          onClick: async (selectedRows) => {
+            await sendBg({ type: 'abb_bulk_domains', action: 'set_level', level: 'confirm', domains: selectedRows.map((r) => r.host) });
+            await refresh();
+          },
+        },
+        {
+          label: 'Delete',
+          danger: true,
+          onClick: async (selectedRows) => {
+            await sendBg({ type: 'abb_bulk_domains', action: 'delete', domains: selectedRows.map((r) => r.host) });
+            await refresh();
+          },
+        },
+      ],
+      getRowId: (r) => r.host,
+      renderRow: (item, { isSelected, toggleSelect }) => {
+        const row = document.createElement('div');
+        row.className = 'domain-row';
+
+        const selChk = document.createElement('input');
+        selChk.type = 'checkbox';
+        selChk.className = 'ag-chk';
+        selChk.checked = isSelected;
+        selChk.title = 'Select site for bulk action';
+        selChk.setAttribute('aria-label', `Select ${item.host}`);
+        selChk.addEventListener('change', () => toggleSelect(selChk.checked));
+
+        const name = document.createElement('span');
+        name.className = 'domain-host';
+        name.textContent = item.syncedFromAdmin ? `${item.host} ☁` : item.host;
+        if (!item.enabled) name.style.opacity = '0.55';
+
+        const sel = document.createElement('select');
+        sel.className = 'row-select';
+        for (const [val, txt] of [
+          ['autonomous', 'Auto'],
+          ['confirm', 'Ask First'],
+          ['blocked', 'Blocked'],
+        ]) {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = txt;
+          if (item.level === val) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        sel.addEventListener('change', async () => {
+          await sendBg({ type: 'abb_set_domain', domain: item.host, enabled: sel.value !== 'blocked', level: sel.value });
+          await refresh();
+        });
+
+        const del = document.createElement('button');
+        del.className = 'icon-btn';
+        del.textContent = '✕';
+        del.title = 'Remove site';
+        del.addEventListener('click', async () => {
+          await sendBg({ type: 'abb_remove_domain', domain: item.host });
+          await refresh();
+        });
+
+        row.append(selChk, name, sel, del);
+        return row;
+      },
+    });
   }
-
-  if (entries.length === 0) {
-    const empty = document.createElement('p');
-    empty.className = 'muted small';
-    empty.textContent = 'No allowed sites yet. Click Enable Google AI Ultra above or add a domain.';
-    listEl.appendChild(empty);
-  } else {
-    for (const [host, cfg] of entries) {
-      const row = document.createElement('div');
-      row.className = 'domain-row';
-
-      const chk = document.createElement('input');
-      chk.type = 'checkbox';
-      chk.checked = Boolean(cfg.enabled);
-      chk.title = 'Enable or disable site';
-      chk.addEventListener('change', async () => {
-        await sendBg({ type: 'abb_set_domain', domain: host, enabled: chk.checked, level: cfg.level });
-        await refresh();
-      });
-
-      const name = document.createElement('span');
-      name.className = 'domain-host';
-      name.textContent = cfg.syncedFromAdmin ? `${host} ☁` : host;
-
-      const sel = document.createElement('select');
-      sel.className = 'row-select';
-      for (const [val, txt] of [
-        ['autonomous', 'Auto'],
-        ['confirm', 'Ask First'],
-        ['blocked', 'Blocked'],
-      ]) {
-        const opt = document.createElement('option');
-        opt.value = val;
-        opt.textContent = txt;
-        if (cfg.level === val) opt.selected = true;
-        sel.appendChild(opt);
-      }
-      sel.addEventListener('change', async () => {
-        await sendBg({ type: 'abb_set_domain', domain: host, enabled: cfg.enabled, level: sel.value });
-        await refresh();
-      });
-
-      const del = document.createElement('button');
-      del.className = 'icon-btn';
-      del.textContent = '✕';
-      del.title = 'Remove site';
-      del.addEventListener('click', async () => {
-        await sendBg({ type: 'abb_remove_domain', domain: host });
-        await refresh();
-      });
-
-      row.append(chk, name, sel, del);
-      listEl.appendChild(row);
-    }
-  }
+  if (allowlistGrid) allowlistGrid.setRows(entries);
 
   if (activeView === 'admin') {
     loadWorkspaceOverview().catch(() => {});
@@ -1077,30 +1139,6 @@ for (const btn of document.querySelectorAll('#current-risk-group .risk-btn')) {
     await refresh();
   });
 }
-
-el('enable-ultra-bundle-btn')?.addEventListener('click', async () => {
-  const btn = el('enable-ultra-bundle-btn');
-  const errEl = el('add-domain-error');
-  errEl.classList.add('hidden');
-  btn.disabled = true;
-  btn.textContent = '⏳ Enabling 9 Google AI sites…';
-  try {
-    for (const domain of GOOGLE_AI_ULTRA_DOMAINS) {
-      await sendBg({
-        type: 'abb_set_domain',
-        domain,
-        enabled: true,
-        level: 'autonomous',
-      });
-    }
-    await refresh();
-  } catch (err) {
-    errEl.textContent = err?.message || 'Could not enable Google AI Ultra sites.';
-    errEl.classList.remove('hidden');
-  } finally {
-    btn.disabled = false;
-  }
-});
 
 el('add-domain-form').addEventListener('submit', async (e) => {
   e.preventDefault();

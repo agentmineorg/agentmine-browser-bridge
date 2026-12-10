@@ -779,6 +779,8 @@ export class WorkspaceRelayDO {
           online: connectedSet.has(b.id) && !b.revoked_at,
         }));
         const audit = this._sqlAll('SELECT * FROM audit_events ORDER BY id DESC LIMIT 50');
+        const auditCountRow = this._sqlOne('SELECT COUNT(*) AS total FROM audit_events');
+        const auditTotal = Number(auditCountRow?.total ?? audit.length);
         const isAdmin = [MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, AGENT_ROLES.ADMIN, AGENT_ROLES.OWNER].includes(
           auth.principal.role
         );
@@ -796,6 +798,7 @@ export class WorkspaceRelayDO {
           browsers,
           policies: this._getPoliciesMap(),
           audit,
+          auditTotal,
         });
       }
 
@@ -1289,11 +1292,66 @@ export class WorkspaceRelayDO {
         return jsonRes({ ok: true, removedDomain: host, policies: this._getPoliciesMap() });
       }
 
-      // Audit log query
+      // Audit log query (supports SQL WHERE search/filters, ORDER BY, and LIMIT/OFFSET pagination)
       if (/^\/api\/v1\/workspaces\/[^/]+\/audit$/.test(pathname) && request.method === 'GET') {
-        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50)));
-        const events = this._sqlAll('SELECT * FROM audit_events ORDER BY id DESC LIMIT ?', limit);
-        return jsonRes({ ok: true, count: events.length, events });
+        const limit = Math.min(200, Math.max(1, Math.floor(Number(url.searchParams.get('limit') || 25))));
+        const offset = Math.max(0, Math.floor(Number(url.searchParams.get('offset') || 0)));
+        const search = String(url.searchParams.get('search') || '').trim().toLowerCase();
+        const statusFilter = String(url.searchParams.get('status') || '').trim().toLowerCase();
+        const roleFilter = String(url.searchParams.get('role') || '').trim().toLowerCase();
+        const domainFilter = String(url.searchParams.get('domain') || '').trim().toLowerCase();
+
+        const whereParts = [];
+        const params = [];
+        if (search) {
+          const like = `%${search}%`;
+          whereParts.push('(LOWER(actor_name) LIKE ? OR LOWER(actor_role) LIKE ? OR LOWER(method) LIKE ? OR LOWER(domain) LIKE ? OR LOWER(status) LIKE ? OR LOWER(detail) LIKE ?)');
+          params.push(like, like, like, like, like, like);
+        }
+        if (statusFilter === 'ok') {
+          whereParts.push("LOWER(status) = 'ok'");
+        } else if (statusFilter === 'error' || statusFilter === 'errors') {
+          whereParts.push("LOWER(status) != 'ok'");
+        } else if (statusFilter) {
+          whereParts.push('LOWER(status) = ?');
+          params.push(statusFilter);
+        }
+        if (roleFilter === 'viewer') {
+          whereParts.push("LOWER(actor_role) IN ('viewer', 'analyst')");
+        } else if (roleFilter) {
+          whereParts.push('LOWER(actor_role) = ?');
+          params.push(roleFilter);
+        }
+        if (domainFilter) {
+          whereParts.push('LOWER(domain) LIKE ?');
+          params.push(`%${domainFilter}%`);
+        }
+
+        const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
+        const SORT_COLUMNS = {
+          ts: 'ts',
+          time: 'ts',
+          actor: 'actor_name',
+          actor_name: 'actor_name',
+          role: 'actor_role',
+          actor_role: 'actor_role',
+          method: 'method',
+          domain: 'domain',
+          status: 'status',
+          id: 'id',
+        };
+        const sortCol = SORT_COLUMNS[String(url.searchParams.get('sortBy') || 'id').toLowerCase()] || 'id';
+        const sortDir = String(url.searchParams.get('sortDir') || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
+
+        const countRow = this._sqlOne(`SELECT COUNT(*) AS total FROM audit_events ${whereSql}`, ...params);
+        const total = Number(countRow?.total ?? 0);
+        const events = this._sqlAll(
+          `SELECT * FROM audit_events ${whereSql} ORDER BY ${sortCol} ${sortDir}, id DESC LIMIT ? OFFSET ?`,
+          ...params,
+          limit,
+          offset
+        );
+        return jsonRes({ ok: true, total, count: events.length, limit, offset, events });
       }
 
       // Direct REST RPC execution for any API agent

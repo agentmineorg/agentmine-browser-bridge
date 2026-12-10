@@ -690,6 +690,28 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     await popup.click('#status-pill-btn');
     assert.equal(await popup.isHidden('#connection-drawer'), true, 'Tapping status pill again closes Connection Details drawer');
 
+    // 3d. Verify generic extension has NO hardcoded Google AI Ultra button, and bulk filter->select->delete works in 2 taps!
+    await popup.click('button.mode-tab[data-view="sites"]');
+    assert.equal(await popup.locator('#enable-ultra-bundle-btn').count(), 0, 'Hardcoded Google AI Ultra button must not be in generic extension');
+
+    for (const dom of ['alpha.google.com', 'beta.google.com', 'gamma.google.com', 'keepme.example.org']) {
+      await popup.fill('#add-domain-input', dom);
+      await popup.click('#add-domain-form button[type="submit"]');
+      await popup.waitForFunction((d) => (document.getElementById('allowlist-list')?.textContent || '').includes(d), dom);
+    }
+    // Filter to "google.com" -> Select all 3 matching -> Bulk Delete (3) -> leaves keepme.example.org intact!
+    await popup.fill('#allowlist-list .ag-search', 'google.com');
+    await popup.waitForFunction(() => (document.querySelector('#allowlist-list .ag-bulk-label')?.textContent || '').includes('Select all 3'));
+    await popup.click('#allowlist-list .ag-bulk-bar input[type="checkbox"]');
+    await popup.click('#allowlist-list .ag-bulk-bar button.ag-btn-danger');
+    await popup.waitForFunction(() => document.getElementById('allowlist-count')?.textContent === '1');
+    await popup.fill('#allowlist-list .ag-search', '');
+    await popup.waitForFunction(() => (document.getElementById('allowlist-list')?.textContent || '').includes('keepme.example.org'));
+    assert.equal((await popup.textContent('#allowlist-list')).includes('alpha.google.com'), false);
+
+    // Switch back to admin tab for Disconnect step below
+    await popup.click('button.mode-tab[data-view="admin"]');
+
     // 4. Click Disconnect -> must wipe ownerToken/browserToken/workspaceId cleanly
     await popup.click('#cloud-disconnect-btn');
     await popup.waitForSelector('#cloud-disconnected-box:not(.hidden)');

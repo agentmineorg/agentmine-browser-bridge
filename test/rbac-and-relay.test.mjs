@@ -579,4 +579,35 @@ test('WorkspaceRelayDO returns US English errors for cross-workspace token misma
   assert.equal(mismatchBody.code, 'FORBIDDEN');
   assert.match(mismatchBody.error, /does not belong to this workspace/i);
   assert.doesNotMatch(mismatchBody.error, /pertenece/i);
+
+  // Verify SQL pagination + search on /audit
+  for (let i = 1; i <= 4; i++) {
+    await worker.fetch(
+      new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsA.workspace.id}/policies/site${i}.example.com`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${wsA.owner.token}` },
+        body: JSON.stringify({ enabled: true, level: 'autonomous' }),
+      }),
+      env
+    );
+  }
+  const auditP1 = await (await worker.fetch(
+    new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsA.workspace.id}/audit?limit=2&offset=0&search=site`, {
+      headers: { Authorization: `Bearer ${wsA.owner.token}` },
+    }),
+    env
+  )).json();
+  assert.equal(auditP1.ok, true);
+  assert.equal(auditP1.total, 4);
+  assert.equal(auditP1.events.length, 2);
+
+  const auditP2 = await (await worker.fetch(
+    new Request(`https://bridge.agentmine.org/api/v1/workspaces/${wsA.workspace.id}/audit?limit=2&offset=2&search=site`, {
+      headers: { Authorization: `Bearer ${wsA.owner.token}` },
+    }),
+    env
+  )).json();
+  assert.equal(auditP2.total, 4);
+  assert.equal(auditP2.events.length, 2);
+  assert.notEqual(auditP1.events[0].id, auditP2.events[0].id);
 });

@@ -1415,6 +1415,57 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      case 'abb_bulk_domains': {
+        const action = String(msg.action || '').toLowerCase();
+        const rawList = Array.isArray(msg.domains) ? msg.domains : [];
+        const updatedHosts = [];
+        for (const raw of rawList) {
+          const host = normalizeDomainKey(raw);
+          if (!host) continue;
+          if (action === 'delete') {
+            if (state.allowlist[host]) {
+              delete state.allowlist[host];
+              updatedHosts.push(host);
+            }
+          } else if (action === 'set_level' && Object.values(RISK_LEVELS).includes(msg.level)) {
+            const hard = isOriginBlocked(`https://${host}`);
+            if (hard.blocked) continue;
+            state.allowlist[host] = {
+              enabled: msg.level !== RISK_LEVELS.BLOCKED,
+              level: msg.level,
+              updatedAt: Date.now(),
+            };
+            updatedHosts.push(host);
+          }
+        }
+        if (updatedHosts.length > 0) {
+          await saveState();
+          broadcastPopupUpdate();
+          // Also sync bulk change to Cloud Workspace policies if this browser owns the workspace
+          const ownerToken = String(state.cloudRelay.ownerToken || '').trim();
+          const wsId = String(state.cloudRelay.workspaceId || '').trim();
+          if (ownerToken && wsId && extractTokenWorkspaceId(ownerToken, 'usr') === wsId) {
+            const relayOrigin = String(state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+            const policies = {};
+            for (const h of updatedHosts) {
+              policies[h] = action === 'delete'
+                ? { remove: true }
+                : { enabled: msg.level !== RISK_LEVELS.BLOCKED, level: msg.level };
+            }
+            fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(wsId)}/policies`, {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${ownerToken}`,
+              },
+              body: JSON.stringify({ policies }),
+            }).catch(() => {});
+          }
+        }
+        sendResponse({ ok: true, count: updatedHosts.length, hosts: updatedHosts });
+        return;
+      }
+
       case 'abb_set_global_paused': {
         state.globalPaused = Boolean(msg.paused);
         await saveState();

@@ -65,6 +65,25 @@ export function renderConsoleHtml(baseUrl) {
     .cap-chk { display:flex; align-items:center; gap:6px; font-size:11.5px; color:#cbd5e1; background:#090d18; border:1px solid var(--border); border-radius:8px; padding:5px 8px; cursor:pointer; }
     .cap-chk input { margin:0; padding:0; width:auto; }
     .table-wrap { overflow-x:auto; }
+    .dg-bar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:6px 0; }
+    .dg-search { flex:1; min-width:140px; padding:7px 9px; font-size:12px; }
+    .dg-drawer { background:#090d18; border:1px solid rgba(37,244,238,0.28); border-radius:10px; padding:10px; margin:6px 0 8px; display:flex; flex-direction:column; gap:8px; }
+    .dg-drawer-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:8px; }
+    .dg-field { display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); }
+    .dg-field input, .dg-field select { padding:6px 8px; font-size:12px; }
+    .dg-pills { display:flex; flex-wrap:wrap; gap:5px; margin:4px 0 6px; }
+    .dg-pill { padding:3px 9px; font-size:11px; border-radius:999px; background:var(--surface-2); color:var(--muted); border:1px solid var(--border); }
+    .dg-pill.active { background:rgba(37,244,238,0.14); border-color:rgba(37,244,238,0.5); color:var(--cyan); }
+    .dg-bulk { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:6px 10px; border-radius:10px; background:rgba(22,28,46,0.75); border:1px solid var(--border); margin:6px 0; font-size:12px; }
+    .dg-bulk.active { background:rgba(2,132,199,0.16); border-color:rgba(56,189,248,0.5); }
+    .dg-chk { width:15px !important; height:15px; margin:0; accent-color:var(--cyan); cursor:pointer; }
+    .dg-group-row td { background:rgba(37,244,238,0.08); color:var(--cyan); font-weight:700; font-size:11.5px; padding:6px 8px; }
+    .dg-pager { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid var(--border); font-size:11.5px; color:var(--muted); }
+    .dg-pager-nav { display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap; }
+    .dg-pager input[type="number"] { width:52px; padding:4px 6px; font-size:11.5px; text-align:center; }
+    .dg-pager select { width:auto; padding:4px 6px; font-size:11.5px; }
+    th.sortable { cursor:pointer; user-select:none; }
+    th.sortable:hover { color:var(--cyan); }
     @media (max-width:960px) {
       .grid-2 { grid-template-columns:1fr; }
       .access-form-grid { grid-template-columns:1fr 1fr; }
@@ -182,14 +201,23 @@ export function renderConsoleHtml(baseUrl) {
           <button type="submit" id="create-access-btn" class="primary">+ Add Access Key</button>
         </form>
         <p id="access-form-msg" class="form-msg hidden"></p>
+        <div id="access-dg-controls"></div>
+        <div id="access-dg-bulk"></div>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Name &amp; Key</th><th>Role</th><th>Allowed Sites</th><th style="text-align:right;">Actions</th></tr>
+              <tr>
+                <th style="width:28px;"><input type="checkbox" id="access-sel-all" class="dg-chk" aria-label="Select all matching access keys" /></th>
+                <th class="sortable" data-sort-table="access" data-sort-key="name">Name &amp; Key</th>
+                <th class="sortable" data-sort-table="access" data-sort-key="role">Role</th>
+                <th>Allowed Sites</th>
+                <th style="text-align:right;">Actions</th>
+              </tr>
             </thead>
             <tbody id="access-tbody"></tbody>
           </table>
         </div>
+        <div id="access-dg-pager"></div>
       </section>
 
       <div class="grid-2">
@@ -204,9 +232,23 @@ export function renderConsoleHtml(baseUrl) {
             <button type="submit" id="pair-browser-btn" class="primary">+ Pair Browser</button>
           </form>
           <p id="browser-form-msg" class="form-msg hidden"></p>
+          <div id="browsers-dg-controls"></div>
+          <div id="browsers-dg-bulk"></div>
           <div class="table-wrap">
-            <table><thead><tr><th>Browser</th><th>Status</th><th>Last Seen</th><th style="text-align:right;">Actions</th></tr></thead><tbody id="browsers-tbody"></tbody></table>
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:28px;"><input type="checkbox" id="browsers-sel-all" class="dg-chk" aria-label="Select all matching browsers" /></th>
+                  <th class="sortable" data-sort-table="browsers" data-sort-key="name">Browser</th>
+                  <th class="sortable" data-sort-table="browsers" data-sort-key="status">Status</th>
+                  <th class="sortable" data-sort-table="browsers" data-sort-key="last_seen_at">Last Seen</th>
+                  <th style="text-align:right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="browsers-tbody"></tbody>
+            </table>
           </div>
+          <div id="browsers-dg-pager"></div>
         </section>
 
         <section class="card">
@@ -225,9 +267,23 @@ export function renderConsoleHtml(baseUrl) {
             <button type="submit" id="policy-submit-btn" class="primary">Save</button>
           </form>
           <p id="policy-form-msg" class="form-msg hidden"></p>
+          <div id="policies-dg-controls"></div>
+          <div id="policies-dg-bulk"></div>
           <div class="table-wrap">
-            <table><thead><tr><th>Site</th><th>Mode</th><th>Updated</th><th style="text-align:right;">Actions</th></tr></thead><tbody id="policies-tbody"></tbody></table>
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:28px;"><input type="checkbox" id="policies-sel-all" class="dg-chk" aria-label="Select all matching site rules" /></th>
+                  <th class="sortable" data-sort-table="policies" data-sort-key="domain">Site</th>
+                  <th class="sortable" data-sort-table="policies" data-sort-key="level">Mode</th>
+                  <th class="sortable" data-sort-table="policies" data-sort-key="updatedAt">Updated</th>
+                  <th style="text-align:right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="policies-tbody"></tbody>
+            </table>
           </div>
+          <div id="policies-dg-pager"></div>
         </section>
       </div>
 
@@ -256,12 +312,24 @@ export function renderConsoleHtml(baseUrl) {
 
       <section class="card">
         <h2>📜 Activity Log</h2>
+        <div id="audit-dg-controls"></div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Time</th><th>Actor</th><th>Role</th><th>Action</th><th>Site</th><th>Status</th><th>Detail</th></tr></thead>
+            <thead>
+              <tr>
+                <th class="sortable" data-sort-table="audit" data-sort-key="ts">Time</th>
+                <th class="sortable" data-sort-table="audit" data-sort-key="actor_name">Actor</th>
+                <th class="sortable" data-sort-table="audit" data-sort-key="actor_role">Role</th>
+                <th class="sortable" data-sort-table="audit" data-sort-key="method">Action</th>
+                <th class="sortable" data-sort-table="audit" data-sort-key="domain">Site</th>
+                <th class="sortable" data-sort-table="audit" data-sort-key="status">Status</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
             <tbody id="audit-tbody"></tbody>
           </table>
         </div>
+        <div id="audit-dg-pager"></div>
       </section>
     </div>
   </main>
@@ -528,6 +596,323 @@ export function renderConsoleHtml(baseUrl) {
       }
     }
 
+    const tableStates = {
+      access: { search: '', role: '', status: '', domain: '', sortBy: '', sortDir: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set() },
+      browsers: { search: '', status: '', sortBy: '', sortDir: 'desc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set() },
+      policies: { search: '', level: '', sortBy: 'domain', sortDir: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set() },
+      audit: { search: '', status: '', role: '', domain: '', sortBy: 'ts', sortDir: 'desc', page: 1, pageSize: 15, total: 0, events: [], drawer: false },
+    };
+
+    function csvEscape(v) {
+      const s = v == null ? '' : String(v);
+      return /[",\\r\\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
+
+    function downloadExport(filename, text, mime) {
+      try {
+        const blob = new Blob([text], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {}
+    }
+
+    function paginateSlice(list, st) {
+      const total = list.length;
+      const totalPages = Math.max(1, Math.ceil(total / st.pageSize));
+      st.page = Math.min(totalPages, Math.max(1, st.page));
+      const start = total === 0 ? 0 : (st.page - 1) * st.pageSize;
+      const end = Math.min(total, start + st.pageSize);
+      return { total, totalPages, start, end, pageRows: list.slice(start, end) };
+    }
+
+    function renderPager(elId, { page, totalPages, start, end, total, totalUnfiltered, pageSize, pageSizes = [10, 25, 50, 100], onPage, onPageSize }) {
+      const host = $(elId);
+      if (!host) return;
+      host.textContent = '';
+      if (totalUnfiltered === 0 && total === 0) return;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'dg-pager';
+      const info = document.createElement('span');
+      info.textContent = total === 0
+        ? '0 matching rows'
+        : (start + 1) + '–' + end + ' of ' + total + (totalUnfiltered !== undefined && totalUnfiltered !== total ? ' (' + totalUnfiltered + ' total)' : '');
+      wrap.appendChild(info);
+
+      const nav = document.createElement('div');
+      nav.className = 'dg-pager-nav';
+      const mkBtn = (label, target, disabled, title) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sm';
+        b.textContent = label;
+        b.title = title;
+        b.disabled = disabled;
+        b.addEventListener('click', () => onPage(target));
+        return b;
+      };
+      nav.append(mkBtn('«', 1, page <= 1, 'First page'), mkBtn('‹', page - 1, page <= 1, 'Previous page'));
+
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.min = '1';
+      inp.max = String(totalPages);
+      inp.value = String(page);
+      inp.setAttribute('aria-label', 'Page number');
+      inp.addEventListener('change', () => {
+        const next = Math.min(totalPages, Math.max(1, Math.floor(Number(inp.value) || 1)));
+        onPage(next);
+      });
+      const ofLbl = document.createElement('span');
+      ofLbl.textContent = '/ ' + totalPages;
+      nav.append(inp, ofLbl);
+
+      nav.append(mkBtn('›', page + 1, page >= totalPages, 'Next page'), mkBtn('»', totalPages, page >= totalPages, 'Last page'));
+
+      const sel = document.createElement('select');
+      sel.setAttribute('aria-label', 'Rows per page');
+      for (const sz of pageSizes) {
+        const o = document.createElement('option');
+        o.value = String(sz);
+        o.textContent = sz + '/pg';
+        if (sz === pageSize) o.selected = true;
+        sel.appendChild(o);
+      }
+      sel.addEventListener('change', () => onPageSize(Number(sel.value) || pageSizes[0]));
+      nav.appendChild(sel);
+
+      wrap.appendChild(nav);
+      host.appendChild(wrap);
+    }
+
+    function renderBulkBar(elId, { selectedCount, totalMatching, allSelected, onToggleAll, actions }) {
+      const host = $(elId);
+      if (!host) return;
+      host.textContent = '';
+      if (!currentPerms.isAdmin || totalMatching === 0) return;
+
+      const bar = document.createElement('div');
+      bar.className = 'dg-bulk' + (selectedCount > 0 ? ' active' : '');
+
+      const left = document.createElement('div');
+      left.className = 'row';
+      const selBtn = document.createElement('button');
+      selBtn.type = 'button';
+      selBtn.className = 'sm';
+      selBtn.textContent = allSelected ? 'Clear selection' : 'Select all ' + totalMatching + ' matching';
+      selBtn.addEventListener('click', () => onToggleAll(!allSelected));
+      const lbl = document.createElement('span');
+      lbl.className = 'muted small';
+      lbl.textContent = selectedCount > 0 ? (selectedCount + ' selected') : '';
+      left.append(selBtn, lbl);
+      bar.appendChild(left);
+
+      if (selectedCount > 0) {
+        const right = document.createElement('div');
+        right.className = 'row';
+        for (const act of actions) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = (act.cls || 'sm') + ' sm';
+          b.textContent = act.label + ' (' + selectedCount + ')';
+          b.addEventListener('click', async () => {
+            b.disabled = true;
+            try { await act.onClick(); } finally { b.disabled = false; }
+          });
+          right.appendChild(b);
+        }
+        bar.appendChild(right);
+      }
+      host.appendChild(bar);
+    }
+
+    function renderTableToolbar(elId, { state, placeholder, pills = [], drawerFields = [], sortOptions = [], groupOptions = [], onUpdate, onExportCsv, onExportJson, onReset }) {
+      const host = $(elId);
+      if (!host) return;
+      const hadFocus = document.activeElement && host.contains(document.activeElement) && document.activeElement.classList.contains('dg-search');
+      const selStart = hadFocus ? document.activeElement.selectionStart : null;
+
+      host.textContent = '';
+      const bar = document.createElement('div');
+      bar.className = 'dg-bar';
+
+      const search = document.createElement('input');
+      search.type = 'search';
+      search.className = 'dg-search';
+      search.placeholder = placeholder;
+      search.value = state.search || '';
+      search.setAttribute('aria-label', placeholder);
+      search.addEventListener('input', () => {
+        state.search = search.value;
+        state.page = 1;
+        onUpdate('search');
+      });
+
+      const activeFilters = drawerFields.filter((f) => Boolean(state[f.key])).length + (state.groupBy ? 1 : 0);
+      const gear = document.createElement('button');
+      gear.type = 'button';
+      gear.className = 'sm' + (state.drawer || activeFilters > 0 ? ' primary' : '');
+      gear.textContent = activeFilters > 0 ? '⚙️ Filters (' + activeFilters + ')' : '⚙️ Filter';
+      gear.addEventListener('click', () => {
+        state.drawer = !state.drawer;
+        onUpdate('drawer');
+      });
+
+      bar.append(search, gear);
+      host.appendChild(bar);
+
+      if (pills.length > 0) {
+        const pillWrap = document.createElement('div');
+        pillWrap.className = 'dg-pills';
+        for (const p of pills) {
+          const isAct = String(state[p.key] || '') === String(p.value);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'dg-pill' + (isAct ? ' active' : '');
+          btn.textContent = p.label;
+          btn.addEventListener('click', () => {
+            state[p.key] = isAct && p.value !== '' ? '' : p.value;
+            state.page = 1;
+            onUpdate('pill');
+          });
+          pillWrap.appendChild(btn);
+        }
+        host.appendChild(pillWrap);
+      }
+
+      if (state.drawer) {
+        const drawer = document.createElement('div');
+        drawer.className = 'dg-drawer';
+        const grid = document.createElement('div');
+        grid.className = 'dg-drawer-grid';
+
+        for (const f of drawerFields) {
+          const lbl = document.createElement('label');
+          lbl.className = 'dg-field';
+          const sp = document.createElement('span');
+          sp.textContent = f.label;
+          lbl.appendChild(sp);
+          if (f.options) {
+            const sel = document.createElement('select');
+            for (const opt of f.options) {
+              const o = document.createElement('option');
+              o.value = opt.value;
+              o.textContent = opt.label;
+              if (String(state[f.key] || '') === String(opt.value)) o.selected = true;
+              sel.appendChild(o);
+            }
+            sel.addEventListener('change', () => {
+              state[f.key] = sel.value;
+              state.page = 1;
+              onUpdate('filter');
+            });
+            lbl.appendChild(sel);
+          } else {
+            const inp = document.createElement('input');
+            inp.type = 'text';
+            inp.placeholder = f.placeholder || ('Filter ' + f.label + '…');
+            inp.value = state[f.key] || '';
+            inp.addEventListener('input', () => {
+              state[f.key] = inp.value;
+              state.page = 1;
+              onUpdate('filter');
+            });
+            lbl.appendChild(inp);
+          }
+          grid.appendChild(lbl);
+        }
+
+        if (sortOptions.length > 0) {
+          const lbl = document.createElement('label');
+          lbl.className = 'dg-field';
+          const sp = document.createElement('span');
+          sp.textContent = 'Sort By (ORDER BY)';
+          const row = document.createElement('div');
+          row.className = 'row';
+          const sel = document.createElement('select');
+          sel.style.flex = '1';
+          for (const opt of sortOptions) {
+            const o = document.createElement('option');
+            o.value = opt.value;
+            o.textContent = opt.label;
+            if (state.sortBy === opt.value) o.selected = true;
+            sel.appendChild(o);
+          }
+          sel.addEventListener('change', () => {
+            state.sortBy = sel.value;
+            state.page = 1;
+            onUpdate('sort');
+          });
+          const dir = document.createElement('button');
+          dir.type = 'button';
+          dir.className = 'sm';
+          dir.textContent = state.sortDir === 'desc' ? '↓ Desc' : '↑ Asc';
+          dir.addEventListener('click', () => {
+            state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
+            state.page = 1;
+            onUpdate('sort');
+          });
+          row.append(sel, dir);
+          lbl.append(sp, row);
+          grid.appendChild(lbl);
+        }
+
+        if (groupOptions.length > 0) {
+          const lbl = document.createElement('label');
+          lbl.className = 'dg-field';
+          const sp = document.createElement('span');
+          sp.textContent = 'Group By (GROUP BY)';
+          const sel = document.createElement('select');
+          for (const opt of groupOptions) {
+            const o = document.createElement('option');
+            o.value = opt.value;
+            o.textContent = opt.label;
+            if (state.groupBy === opt.value) o.selected = true;
+            sel.appendChild(o);
+          }
+          sel.addEventListener('change', () => {
+            state.groupBy = sel.value;
+            onUpdate('group');
+          });
+          lbl.append(sp, sel);
+          grid.appendChild(lbl);
+        }
+
+        drawer.appendChild(grid);
+        const foot = document.createElement('div');
+        foot.className = 'row';
+        const csvBtn = document.createElement('button');
+        csvBtn.type = 'button';
+        csvBtn.className = 'sm';
+        csvBtn.textContent = '⬇ Export CSV';
+        csvBtn.addEventListener('click', onExportCsv);
+        const jsonBtn = document.createElement('button');
+        jsonBtn.type = 'button';
+        jsonBtn.className = 'sm';
+        jsonBtn.textContent = '⬇ Export JSON';
+        jsonBtn.addEventListener('click', onExportJson);
+        const rstBtn = document.createElement('button');
+        rstBtn.type = 'button';
+        rstBtn.className = 'sm';
+        rstBtn.textContent = '↺ Reset';
+        rstBtn.addEventListener('click', onReset);
+        foot.append(csvBtn, jsonBtn, rstBtn);
+        drawer.appendChild(foot);
+        host.appendChild(drawer);
+      }
+
+      if (hadFocus) {
+        search.focus();
+        if (selStart != null) search.setSelectionRange(selStart, selStart);
+      }
+    }
+
     function buildUnifiedAccessList(data) {
       const items = [];
       for (const m of (data.members || [])) {
@@ -569,20 +954,170 @@ export function renderConsoleHtml(baseUrl) {
       return items;
     }
 
-    function renderAccessTable(data) {
+    function renderAccessTable(data, skipToolbar = false) {
       const isAdmin = currentPerms.isAdmin;
       const myId = data.viewer?.agentId || '';
-      const items = buildUnifiedAccessList(data);
-      if (items.length === 0) {
-        $('access-tbody').innerHTML = '<tr><td colspan="4" class="muted">No access keys yet.</td></tr>';
+      const st = tableStates.access;
+      const allItems = buildUnifiedAccessList(data);
+
+      // Filter (WHERE)
+      const q = st.search.trim().toLowerCase();
+      let filtered = allItems.filter((item) => {
+        const normRole = displayRole(item.role);
+        const statusStr = item.revokedAt ? 'revoked' : 'active';
+        const domStr = (item.allowedDomains || []).join(', ');
+        if (st.role && normRole !== st.role) return false;
+        if (st.status && statusStr !== st.status) return false;
+        if (st.domain && !domStr.toLowerCase().includes(st.domain.trim().toLowerCase())) return false;
+        if (q) {
+          const corpus = (item.name + ' ' + normRole + ' ' + item.tokenPrefix + ' ' + domStr + ' ' + statusStr).toLowerCase();
+          for (const term of q.split(/\\s+/).filter(Boolean)) {
+            if (!corpus.includes(term)) return false;
+          }
+        }
+        return true;
+      });
+
+      // Sort (ORDER BY)
+      if (st.sortBy) {
+        filtered = [...filtered].sort((a, b) => {
+          let cmp = 0;
+          if (st.sortBy === 'name') cmp = String(a.name).localeCompare(String(b.name));
+          else if (st.sortBy === 'role') cmp = roleRank(a.role) - roleRank(b.role);
+          return st.sortDir === 'desc' ? -cmp : cmp;
+        });
+      }
+
+      const selectable = filtered.filter((item) => item.id !== myId);
+      const validSel = new Set(selectable.map((item) => item.key));
+      for (const k of [...st.selected]) if (!validSel.has(k)) st.selected.delete(k);
+
+      if (!skipToolbar) {
+        renderTableToolbar('access-dg-controls', {
+          state: st,
+          placeholder: 'Search keys by name, role, site, or prefix…',
+          pills: [
+            { key: 'role', value: '', label: 'All roles' },
+            { key: 'role', value: 'owner', label: 'Owner' },
+            { key: 'role', value: 'admin', label: 'Admin' },
+            { key: 'role', value: 'operator', label: 'Operator' },
+            { key: 'role', value: 'viewer', label: 'Viewer' },
+          ],
+          drawerFields: [
+            { key: 'status', label: 'Status', options: [{ value: '', label: 'Any' }, { value: 'active', label: 'Active' }, { value: 'revoked', label: 'Revoked' }] },
+            { key: 'domain', label: 'Allowed site', placeholder: 'e.g. flow.google.com' },
+          ],
+          sortOptions: [
+            { value: '', label: 'Default (role priority)' },
+            { value: 'name', label: 'Name' },
+            { value: 'role', label: 'Role' },
+          ],
+          groupOptions: [
+            { value: '', label: 'No grouping' },
+            { value: 'role', label: 'Role' },
+            { value: 'status', label: 'Status' },
+          ],
+          onUpdate: (src) => renderAccessTable(latestData, src === 'search' || src === 'filter'),
+          onExportCsv: () => {
+            const csv = ['Name,Role,Allowed Sites,Status,Key Prefix', ...filtered.map((x) => [x.name, displayRole(x.role), (x.allowedDomains || ['*']).join('; '), x.revokedAt ? 'revoked' : 'active', x.tokenPrefix].map(csvEscape).join(','))].join('\\n');
+            downloadExport('workspace-access-keys.csv', csv, 'text/csv;charset=utf-8');
+          },
+          onExportJson: () => downloadExport('workspace-access-keys.json', JSON.stringify(filtered, null, 2), 'application/json;charset=utf-8'),
+          onReset: () => {
+            Object.assign(st, { search: '', role: '', status: '', domain: '', sortBy: '', sortDir: 'asc', groupBy: '', page: 1 });
+            st.selected.clear();
+            renderAccessTable(latestData);
+          },
+        });
+      }
+
+      const selAllEl = $('access-sel-all');
+      if (selAllEl) {
+        selAllEl.disabled = !isAdmin || selectable.length === 0;
+        selAllEl.checked = selectable.length > 0 && st.selected.size === selectable.length;
+        selAllEl.onchange = () => {
+          if (selAllEl.checked) selectable.forEach((x) => st.selected.add(x.key));
+          else st.selected.clear();
+          renderAccessTable(latestData, true);
+        };
+      }
+
+      const endpointFor = (key) => {
+        const [entity, id] = key.split(':');
+        return {
+          entity,
+          id,
+          url: '/api/v1/workspaces/' + encodeURIComponent(workspaceId) + (entity === 'member' ? '/members/' : '/agents/') + encodeURIComponent(id),
+        };
+      };
+
+      renderBulkBar('access-dg-bulk', {
+        selectedCount: st.selected.size,
+        totalMatching: selectable.length,
+        allSelected: selectable.length > 0 && st.selected.size === selectable.length,
+        onToggleAll: (checked) => {
+          if (checked) selectable.forEach((x) => st.selected.add(x.key));
+          else st.selected.clear();
+          renderAccessTable(latestData, true);
+        },
+        actions: [
+          {
+            label: 'Revoke',
+            cls: 'warn-btn',
+            onClick: async () => {
+              const keys = [...st.selected];
+              for (const k of keys) await api(endpointFor(k).url, { method: 'DELETE' });
+              st.selected.clear();
+              showBanner('ok', 'Revoked ' + keys.length + ' access key(s).', 4500);
+              await loadDashboard();
+            },
+          },
+          {
+            label: 'Delete',
+            cls: 'danger',
+            onClick: async () => {
+              const keys = [...st.selected];
+              for (const k of keys) await api(endpointFor(k).url + '?permanent=1', { method: 'DELETE' });
+              st.selected.clear();
+              showBanner('ok', 'Deleted ' + keys.length + ' access key(s).', 4500);
+              await loadDashboard();
+            },
+          },
+        ],
+      });
+
+      const pg = paginateSlice(filtered, st);
+      renderPager('access-dg-pager', {
+        page: st.page,
+        totalPages: pg.totalPages,
+        start: pg.start,
+        end: pg.end,
+        total: pg.total,
+        totalUnfiltered: allItems.length,
+        pageSize: st.pageSize,
+        onPage: (p) => { st.page = p; renderAccessTable(latestData, true); },
+        onPageSize: (sz) => { st.pageSize = sz; st.page = 1; renderAccessTable(latestData, true); },
+      });
+
+      if (pg.pageRows.length === 0) {
+        $('access-tbody').innerHTML = '<tr><td colspan="5" class="muted">' + (allItems.length === 0 ? 'No access keys yet.' : 'No access keys match your filters.') + '</td></tr>';
         return;
       }
 
       const rows = [];
-      for (const item of items) {
+      let lastGroup = null;
+      for (const item of pg.pageRows) {
         const isSelf = item.id === myId;
         const isEditing = isAdmin && editingState.accessKey === item.key;
         const normRole = displayRole(item.role);
+        if (st.groupBy) {
+          const grpVal = st.groupBy === 'status' ? (item.revokedAt ? 'revoked' : 'active') : normRole;
+          if (grpVal !== lastGroup) {
+            const grpCount = pg.pageRows.filter((x) => (st.groupBy === 'status' ? (x.revokedAt ? 'revoked' : 'active') : displayRole(x.role)) === grpVal).length;
+            rows.push('<tr class="dg-group-row"><td colspan="5">' + esc(grpVal.toUpperCase()) + ' (' + grpCount + ')</td></tr>');
+            lastGroup = grpVal;
+          }
+        }
         const capInfo = item.capabilities && item.capabilities.length
           ? ' <span class="badge info">' + item.capabilities.length + ' custom</span>'
           : '';
@@ -592,6 +1127,7 @@ export function renderConsoleHtml(baseUrl) {
 
         rows.push(
           '<tr>' +
+          '<td>' + (isAdmin && !isSelf ? '<input type="checkbox" class="dg-chk" data-sel-access="' + esc(item.key) + '"' + (st.selected.has(item.key) ? ' checked' : '') + ' />' : '') + '</td>' +
           '<td><div>' + esc(item.name) +
             (isSelf ? ' <span class="badge ok">you</span>' : '') +
             (item.revokedAt ? ' <span class="badge err">revoked</span>' : '') +
@@ -627,7 +1163,7 @@ export function renderConsoleHtml(baseUrl) {
           ).join('');
 
           rows.push(
-            '<tr class="edit-row"><td colspan="4"><div class="edit-panel">' +
+            '<tr class="edit-row"><td colspan="5"><div class="edit-panel">' +
             '<div class="edit-fields-grid">' +
             '<input id="edit-access-name-' + esc(item.id) + '" value="' + esc(item.name) + '" placeholder="Name" />' +
             '<select id="edit-access-role-' + esc(item.id) + '">' + roleOpts + '</select>' +
@@ -656,14 +1192,14 @@ export function renderConsoleHtml(baseUrl) {
 
       $('access-tbody').innerHTML = rows.join('');
 
-      const endpointFor = (key) => {
-        const [entity, id] = key.split(':');
-        return {
-          entity,
-          id,
-          url: '/api/v1/workspaces/' + encodeURIComponent(workspaceId) + (entity === 'member' ? '/members/' : '/agents/') + encodeURIComponent(id),
-        };
-      };
+      document.querySelectorAll('[data-sel-access]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          const k = chk.dataset.selAccess;
+          if (chk.checked) st.selected.add(k);
+          else st.selected.delete(k);
+          renderAccessTable(latestData, true);
+        });
+      });
 
       document.querySelectorAll('[data-edit-access]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -807,19 +1343,130 @@ export function renderConsoleHtml(baseUrl) {
       });
     }
 
-    function renderBrowsersTable(data) {
+    function renderBrowsersTable(data, skipToolbar = false) {
       const isAdmin = currentPerms.isAdmin;
-      const browsers = data.browsers || [];
-      if (browsers.length === 0) {
-        $('browsers-tbody').innerHTML = '<tr><td colspan="4" class="muted">No paired browsers yet.</td></tr>';
+      const st = tableStates.browsers;
+      const allBrowsers = data.browsers || [];
+      const q = st.search.trim().toLowerCase();
+      let filtered = allBrowsers.filter((b) => {
+        const statusStr = b.revoked_at ? 'revoked' : b.online ? 'online' : 'offline';
+        if (st.status && statusStr !== st.status) return false;
+        if (q && !(String(b.name || '') + ' ' + statusStr + ' ' + String(b.token_prefix || '')).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      if (st.sortBy) {
+        filtered = [...filtered].sort((a, b) => {
+          let cmp = 0;
+          if (st.sortBy === 'name') cmp = String(a.name).localeCompare(String(b.name));
+          else if (st.sortBy === 'status') cmp = (a.online ? 1 : 0) - (b.online ? 1 : 0);
+          else if (st.sortBy === 'last_seen_at') cmp = String(a.last_seen_at || '').localeCompare(String(b.last_seen_at || ''));
+          return st.sortDir === 'desc' ? -cmp : cmp;
+        });
+      }
+
+      const validSel = new Set(filtered.map((b) => b.id));
+      for (const id of [...st.selected]) if (!validSel.has(id)) st.selected.delete(id);
+
+      if (!skipToolbar) {
+        renderTableToolbar('browsers-dg-controls', {
+          state: st,
+          placeholder: 'Search browsers…',
+          pills: [
+            { key: 'status', value: '', label: 'All' },
+            { key: 'status', value: 'online', label: 'Online' },
+            { key: 'status', value: 'offline', label: 'Offline' },
+            { key: 'status', value: 'revoked', label: 'Revoked' },
+          ],
+          sortOptions: [
+            { value: '', label: 'Default' },
+            { value: 'name', label: 'Name' },
+            { value: 'status', label: 'Status' },
+            { value: 'last_seen_at', label: 'Last Seen' },
+          ],
+          onUpdate: (src) => renderBrowsersTable(latestData, src === 'search'),
+          onExportCsv: () => {
+            const csv = ['Name,Status,Last Seen,Prefix', ...filtered.map((b) => [b.name, b.revoked_at ? 'revoked' : b.online ? 'online' : 'offline', b.last_seen_at || '', b.token_prefix || ''].map(csvEscape).join(','))].join('\\n');
+            downloadExport('workspace-browsers.csv', csv, 'text/csv;charset=utf-8');
+          },
+          onExportJson: () => downloadExport('workspace-browsers.json', JSON.stringify(filtered, null, 2), 'application/json;charset=utf-8'),
+          onReset: () => {
+            Object.assign(st, { search: '', status: '', sortBy: '', sortDir: 'desc', page: 1 });
+            st.selected.clear();
+            renderBrowsersTable(latestData);
+          },
+        });
+      }
+
+      const selAllEl = $('browsers-sel-all');
+      if (selAllEl) {
+        selAllEl.disabled = !isAdmin || filtered.length === 0;
+        selAllEl.checked = filtered.length > 0 && st.selected.size === filtered.length;
+        selAllEl.onchange = () => {
+          if (selAllEl.checked) filtered.forEach((b) => st.selected.add(b.id));
+          else st.selected.clear();
+          renderBrowsersTable(latestData, true);
+        };
+      }
+
+      renderBulkBar('browsers-dg-bulk', {
+        selectedCount: st.selected.size,
+        totalMatching: filtered.length,
+        allSelected: filtered.length > 0 && st.selected.size === filtered.length,
+        onToggleAll: (checked) => {
+          if (checked) filtered.forEach((b) => st.selected.add(b.id));
+          else st.selected.clear();
+          renderBrowsersTable(latestData, true);
+        },
+        actions: [
+          {
+            label: 'Revoke',
+            cls: 'warn-btn',
+            onClick: async () => {
+              const ids = [...st.selected];
+              for (const id of ids) await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(id), { method: 'DELETE' });
+              st.selected.clear();
+              showBanner('ok', 'Revoked ' + ids.length + ' browser(s).', 4500);
+              await loadDashboard();
+            },
+          },
+          {
+            label: 'Delete',
+            cls: 'danger',
+            onClick: async () => {
+              const ids = [...st.selected];
+              for (const id of ids) await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(id) + '?permanent=1', { method: 'DELETE' });
+              st.selected.clear();
+              showBanner('ok', 'Deleted ' + ids.length + ' browser(s).', 4500);
+              await loadDashboard();
+            },
+          },
+        ],
+      });
+
+      const pg = paginateSlice(filtered, st);
+      renderPager('browsers-dg-pager', {
+        page: st.page,
+        totalPages: pg.totalPages,
+        start: pg.start,
+        end: pg.end,
+        total: pg.total,
+        totalUnfiltered: allBrowsers.length,
+        pageSize: st.pageSize,
+        onPage: (p) => { st.page = p; renderBrowsersTable(latestData, true); },
+        onPageSize: (sz) => { st.pageSize = sz; st.page = 1; renderBrowsersTable(latestData, true); },
+      });
+
+      if (pg.pageRows.length === 0) {
+        $('browsers-tbody').innerHTML = '<tr><td colspan="5" class="muted">' + (allBrowsers.length === 0 ? 'No paired browsers yet.' : 'No browsers match your filter.') + '</td></tr>';
         return;
       }
 
       const rows = [];
-      for (const b of browsers) {
+      for (const b of pg.pageRows) {
         const isEditing = isAdmin && editingState.browserId === b.id;
         rows.push(
           '<tr>' +
+          '<td>' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? ' checked' : '') + ' />' : '') + '</td>' +
           '<td><div>' + esc(b.name) + (b.revoked_at ? ' <span class="badge err">revoked</span>' : '') + '</div>' +
           '<div class="muted small"><code>' + esc(b.token_prefix || '') + '</code></div></td>' +
           '<td><span class="badge ' + (b.online ? 'ok' : '') + '">' + (b.online ? 'ONLINE' : 'offline') + '</span></td>' +
@@ -837,7 +1484,7 @@ export function renderConsoleHtml(baseUrl) {
 
         if (isEditing) {
           rows.push(
-            '<tr class="edit-row"><td colspan="4"><div class="edit-panel">' +
+            '<tr class="edit-row"><td colspan="5"><div class="edit-panel">' +
             '<div class="edit-fields-grid">' +
             '<input id="edit-browser-name-' + esc(b.id) + '" value="' + esc(b.name) + '" placeholder="Browser name" />' +
             '</div>' +
@@ -855,6 +1502,15 @@ export function renderConsoleHtml(baseUrl) {
       }
 
       $('browsers-tbody').innerHTML = rows.join('');
+
+      document.querySelectorAll('[data-sel-browser]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          const id = chk.dataset.selBrowser;
+          if (chk.checked) st.selected.add(id);
+          else st.selected.delete(id);
+          renderBrowsersTable(latestData, true);
+        });
+      });
 
       document.querySelectorAll('[data-edit-browser]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -972,15 +1628,134 @@ export function renderConsoleHtml(baseUrl) {
       });
     }
 
-    function renderPoliciesTable(data) {
+    function renderPoliciesTable(data, skipToolbar = false) {
       const isAdmin = currentPerms.isAdmin;
-      const entries = Object.entries(data.policies || {});
-      if (entries.length === 0) {
-        $('policies-tbody').innerHTML = '<tr><td colspan="4" class="muted">No synced site rules yet.</td></tr>';
+      const st = tableStates.policies;
+      const allEntries = Object.entries(data.policies || {}).map(([domain, p]) => ({ domain, ...p }));
+
+      const q = st.search.trim().toLowerCase();
+      let filtered = allEntries.filter((row) => {
+        if (st.level && row.level !== st.level) return false;
+        if (q) {
+          const corpus = (row.domain + ' ' + row.level + ' ' + (row.updatedAt || '')).toLowerCase();
+          for (const term of q.split(/\\s+/).filter(Boolean)) {
+            if (!corpus.includes(term)) return false;
+          }
+        }
+        return true;
+      });
+
+      if (st.sortBy) {
+        filtered = [...filtered].sort((a, b) => {
+          const cmp = String(a[st.sortBy] || '').localeCompare(String(b[st.sortBy] || ''));
+          return st.sortDir === 'desc' ? -cmp : cmp;
+        });
+      }
+
+      const validSel = new Set(filtered.map((r) => r.domain));
+      for (const dom of [...st.selected]) if (!validSel.has(dom)) st.selected.delete(dom);
+
+      if (!skipToolbar) {
+        renderTableToolbar('policies-dg-controls', {
+          state: st,
+          placeholder: 'Search sites (e.g. google, auto)…',
+          pills: [
+            { key: 'level', value: '', label: 'All' },
+            { key: 'level', value: 'autonomous', label: 'Auto' },
+            { key: 'level', value: 'confirm', label: 'Ask First' },
+            { key: 'level', value: 'blocked', label: 'Blocked' },
+          ],
+          sortOptions: [
+            { value: 'domain', label: 'Site (A–Z)' },
+            { value: 'level', label: 'Mode' },
+            { value: 'updatedAt', label: 'Updated' },
+          ],
+          groupOptions: [
+            { value: '', label: 'No grouping' },
+            { value: 'level', label: 'Mode' },
+          ],
+          onUpdate: (src) => renderPoliciesTable(latestData, src === 'search'),
+          onExportCsv: () => {
+            const csv = ['Site,Mode,Updated', ...filtered.map((r) => [r.domain, r.level, r.updatedAt || ''].map(csvEscape).join(','))].join('\\n');
+            downloadExport('workspace-site-rules.csv', csv, 'text/csv;charset=utf-8');
+          },
+          onExportJson: () => downloadExport('workspace-site-rules.json', JSON.stringify(filtered, null, 2), 'application/json;charset=utf-8'),
+          onReset: () => {
+            Object.assign(st, { search: '', level: '', sortBy: 'domain', sortDir: 'asc', groupBy: '', page: 1 });
+            st.selected.clear();
+            renderPoliciesTable(latestData);
+          },
+        });
+      }
+
+      const selAllEl = $('policies-sel-all');
+      if (selAllEl) {
+        selAllEl.disabled = !isAdmin || filtered.length === 0;
+        selAllEl.checked = filtered.length > 0 && st.selected.size === filtered.length;
+        selAllEl.onchange = () => {
+          if (selAllEl.checked) filtered.forEach((r) => st.selected.add(r.domain));
+          else st.selected.clear();
+          renderPoliciesTable(latestData, true);
+        };
+      }
+
+      const applyBulkPolicies = async (buildEntry, label) => {
+        const doms = [...st.selected];
+        const policies = {};
+        for (const d of doms) policies[d] = buildEntry(d);
+        await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/policies', {
+          method: 'PUT',
+          body: JSON.stringify({ policies }),
+        });
+        st.selected.clear();
+        setFormMsg('policy-form-msg', 'ok', '✓ ' + label + ' (' + doms.length + ' site rule(s)) and synced.');
+        showBanner('ok', label + ' (' + doms.length + ' site rule(s)).', 4500);
+        await loadDashboard();
+      };
+
+      renderBulkBar('policies-dg-bulk', {
+        selectedCount: st.selected.size,
+        totalMatching: filtered.length,
+        allSelected: filtered.length > 0 && st.selected.size === filtered.length,
+        onToggleAll: (checked) => {
+          if (checked) filtered.forEach((r) => st.selected.add(r.domain));
+          else st.selected.clear();
+          renderPoliciesTable(latestData, true);
+        },
+        actions: [
+          { label: 'Set Auto', cls: 'ok-btn', onClick: () => applyBulkPolicies(() => ({ enabled: true, level: 'autonomous' }), 'Updated to Auto') },
+          { label: 'Set Ask First', cls: 'warn-btn', onClick: () => applyBulkPolicies(() => ({ enabled: true, level: 'confirm' }), 'Updated to Ask First') },
+          { label: 'Delete', cls: 'danger', onClick: () => applyBulkPolicies(() => ({ remove: true }), 'Deleted') },
+        ],
+      });
+
+      const pg = paginateSlice(filtered, st);
+      renderPager('policies-dg-pager', {
+        page: st.page,
+        totalPages: pg.totalPages,
+        start: pg.start,
+        end: pg.end,
+        total: pg.total,
+        totalUnfiltered: allEntries.length,
+        pageSize: st.pageSize,
+        onPage: (p) => { st.page = p; renderPoliciesTable(latestData, true); },
+        onPageSize: (sz) => { st.pageSize = sz; st.page = 1; renderPoliciesTable(latestData, true); },
+      });
+
+      if (pg.pageRows.length === 0) {
+        $('policies-tbody').innerHTML = '<tr><td colspan="5" class="muted">' + (allEntries.length === 0 ? 'No synced site rules yet.' : 'No site rules match your filter.') + '</td></tr>';
         return;
       }
 
-      $('policies-tbody').innerHTML = entries.map(([dom, p]) => {
+      const rows = [];
+      let lastGroup = null;
+      for (const p of pg.pageRows) {
+        const dom = p.domain;
+        if (st.groupBy === 'level' && p.level !== lastGroup) {
+          const grpCount = pg.pageRows.filter((x) => x.level === p.level).length;
+          rows.push('<tr class="dg-group-row"><td colspan="5">' + esc(p.level.toUpperCase()) + ' (' + grpCount + ')</td></tr>');
+          lastGroup = p.level;
+        }
         const levelCell = isAdmin
           ? '<select class="inline-sel" data-update-policy-level="' + esc(dom) + '">' +
             '<option value="confirm"' + (p.level === 'confirm' ? ' selected' : '') + '>Ask First (amber)</option>' +
@@ -989,14 +1764,25 @@ export function renderConsoleHtml(baseUrl) {
             '</select>'
           : '<span class="badge ' + (p.level === 'autonomous' ? 'ok' : p.level === 'blocked' ? 'err' : 'warn') + '">' + esc(p.level) + '</span>';
 
-        return '<tr>' +
+        rows.push('<tr>' +
+          '<td>' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-policy="' + esc(dom) + '"' + (st.selected.has(dom) ? ' checked' : '') + ' />' : '') + '</td>' +
           '<td><code>' + esc(dom) + '</code></td>' +
           '<td>' + levelCell + '</td>' +
           '<td>' + esc(p.updatedAt ? p.updatedAt.replace('T', ' ').slice(0, 19) : '') + '</td>' +
           '<td><div class="actions">' +
           (!isAdmin ? '' : '<button type="button" class="danger sm" data-delete-policy="' + esc(dom) + '">Delete</button>') +
-          '</div></td></tr>';
-      }).join('');
+          '</div></td></tr>');
+      }
+      $('policies-tbody').innerHTML = rows.join('');
+
+      document.querySelectorAll('[data-sel-policy]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          const dom = chk.dataset.selPolicy;
+          if (chk.checked) st.selected.add(dom);
+          else st.selected.delete(dom);
+          renderPoliciesTable(latestData, true);
+        });
+      });
 
       document.querySelectorAll('[data-update-policy-level]').forEach((sel) => {
         sel.addEventListener('change', async () => {
@@ -1039,6 +1825,108 @@ export function renderConsoleHtml(baseUrl) {
       });
     }
 
+    let auditDebounce = null;
+
+    async function loadAuditPage(skipToolbar = false) {
+      const st = tableStates.audit;
+      const offset = (st.page - 1) * st.pageSize;
+      const qs = new URLSearchParams({
+        limit: String(st.pageSize),
+        offset: String(offset),
+        sortBy: st.sortBy || 'ts',
+        sortDir: st.sortDir || 'desc',
+      });
+      if (st.search.trim()) qs.set('search', st.search.trim());
+      if (st.status) qs.set('status', st.status);
+      if (st.role) qs.set('role', st.role);
+      if (st.domain.trim()) qs.set('domain', st.domain.trim());
+
+      try {
+        const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/audit?' + qs.toString());
+        st.total = Number(res.total ?? (res.events || []).length);
+        st.events = res.events || [];
+      } catch {
+        st.events = latestData?.audit || [];
+        st.total = Number(latestData?.auditTotal ?? st.events.length);
+      }
+
+      if (!skipToolbar) {
+        renderTableToolbar('audit-dg-controls', {
+          state: st,
+          placeholder: 'Search activity by actor, action, site, or detail…',
+          pills: [
+            { key: 'status', value: '', label: 'All' },
+            { key: 'status', value: 'ok', label: 'OK' },
+            { key: 'status', value: 'errors', label: 'Errors' },
+          ],
+          drawerFields: [
+            { key: 'role', label: 'Role', options: [{ value: '', label: 'Any' }, { value: 'owner', label: 'Owner' }, { value: 'admin', label: 'Admin' }, { value: 'operator', label: 'Operator' }, { value: 'viewer', label: 'Viewer' }, { value: 'browser', label: 'Browser' }] },
+            { key: 'domain', label: 'Site', placeholder: 'e.g. flow.google.com' },
+          ],
+          sortOptions: [
+            { value: 'ts', label: 'Time' },
+            { value: 'actor_name', label: 'Actor' },
+            { value: 'method', label: 'Action' },
+            { value: 'domain', label: 'Site' },
+            { value: 'status', label: 'Status' },
+          ],
+          onUpdate: (src) => {
+            if (src === 'search' || src === 'filter') {
+              clearTimeout(auditDebounce);
+              auditDebounce = setTimeout(() => loadAuditPage(true), 180);
+            } else {
+              loadAuditPage(false);
+            }
+          },
+          onExportCsv: () => {
+            const csv = ['Time,Actor,Role,Action,Site,Status,Detail', ...st.events.map((ev) => [ev.ts, ev.actor_name, displayRole(ev.actor_role), ev.method, ev.domain || '', ev.status, ev.detail || ''].map(csvEscape).join(','))].join('\\n');
+            downloadExport('workspace-activity.csv', csv, 'text/csv;charset=utf-8');
+          },
+          onExportJson: () => downloadExport('workspace-activity.json', JSON.stringify(st.events, null, 2), 'application/json;charset=utf-8'),
+          onReset: () => {
+            Object.assign(st, { search: '', status: '', role: '', domain: '', sortBy: 'ts', sortDir: 'desc', page: 1 });
+            loadAuditPage(false);
+          },
+        });
+      }
+
+      const totalPages = Math.max(1, Math.ceil(st.total / st.pageSize));
+      const start = st.total === 0 ? 0 : (st.page - 1) * st.pageSize;
+      const end = Math.min(st.total, start + st.events.length);
+      renderPager('audit-dg-pager', {
+        page: st.page,
+        totalPages,
+        start,
+        end,
+        total: st.total,
+        totalUnfiltered: Number(latestData?.auditTotal ?? st.total),
+        pageSize: st.pageSize,
+        pageSizes: [10, 15, 25, 50, 100],
+        onPage: (p) => { st.page = p; loadAuditPage(true); },
+        onPageSize: (sz) => { st.pageSize = sz; st.page = 1; loadAuditPage(true); },
+      });
+
+      $('audit-tbody').innerHTML = st.events.map((ev) =>
+        '<tr><td>' + esc(String(ev.ts || '').slice(11, 19)) + '</td><td>' + esc(ev.actor_name) + '</td><td>' + esc(displayRole(ev.actor_role)) + '</td><td><code>' + esc(ev.method) + '</code></td><td>' + esc(ev.domain || '—') + '</td><td><span class="badge ' + (ev.status === 'ok' ? 'ok' : 'err') + '">' + esc(ev.status) + '</span></td><td>' + esc(ev.detail || '') + '</td></tr>'
+      ).join('') || '<tr><td colspan="7" class="muted">No matching activity recorded.</td></tr>';
+    }
+
+    document.querySelectorAll('th[data-sort-table]').forEach((th) => {
+      th.addEventListener('click', () => {
+        const tbl = th.dataset.sortTable;
+        const key = th.dataset.sortKey;
+        const st = tableStates[tbl];
+        if (!st) return;
+        if (st.sortBy === key) st.sortDir = st.sortDir === 'desc' ? 'asc' : 'desc';
+        else { st.sortBy = key; st.sortDir = 'asc'; }
+        st.page = 1;
+        if (tbl === 'access') renderAccessTable(latestData);
+        else if (tbl === 'browsers') renderBrowsersTable(latestData);
+        else if (tbl === 'policies') renderPoliciesTable(latestData);
+        else if (tbl === 'audit') loadAuditPage(false);
+      });
+    });
+
     async function loadDashboard() {
       const data = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/overview');
       latestData = data;
@@ -1054,10 +1942,7 @@ export function renderConsoleHtml(baseUrl) {
       renderAccessTable(data);
       renderBrowsersTable(data);
       renderPoliciesTable(data);
-
-      $('audit-tbody').innerHTML = (data.audit || []).map((ev) =>
-        '<tr><td>' + esc(String(ev.ts || '').slice(11, 19)) + '</td><td>' + esc(ev.actor_name) + '</td><td>' + esc(displayRole(ev.actor_role)) + '</td><td><code>' + esc(ev.method) + '</code></td><td>' + esc(ev.domain || '—') + '</td><td><span class="badge ' + (ev.status === 'ok' ? 'ok' : 'err') + '">' + esc(ev.status) + '</span></td><td>' + esc(ev.detail || '') + '</td></tr>'
-      ).join('') || '<tr><td colspan="7" class="muted">No activity recorded yet.</td></tr>';
+      await loadAuditPage(false);
     }
 
     $('status-banner-close').addEventListener('click', hideBanner);

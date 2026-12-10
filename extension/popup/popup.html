@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AgentMine Browser Bridge</title>
     <link rel="stylesheet" href="popup.css" />
+    <link rel="stylesheet" href="../shared/data-grid.css" />
   </head>
   <body>
     <header class="header">
@@ -13,7 +14,7 @@
         <div>
           <h1 style="display:flex;align-items:center;gap:6px;">
             Browser Bridge
-            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.3.5</span>
+            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.4.0</span>
           </h1>
           <p class="subtitle">Default-Deny AI Bridge</p>
         </div>
@@ -119,14 +120,11 @@
           <h2>Allowed Sites</h2>
           <span id="allowlist-count" class="badge badge-neutral">0</span>
         </div>
-        <button type="button" id="enable-ultra-bundle-btn" class="btn btn-approve" style="width:100%;margin-bottom:4px;">
-          💎 Enable Google AI Ultra (9 sites)
-        </button>
         <form id="add-domain-form" class="add-form">
           <input
             id="add-domain-input"
             type="text"
-            placeholder="e.g., flow.google.com"
+            placeholder="e.g., docs.github.com"
             autocomplete="off"
           />
           <select id="add-domain-level" aria-label="Permission mode">
