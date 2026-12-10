@@ -51,6 +51,20 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
   </header>
 
   <div id="ui-menu-popover" class="ui-popover hidden" role="dialog" aria-label="Workspace and appearance controls">
+    <div id="pop-account-sec" class="pop-sec">
+      <div class="pop-label"><span>Account</span></div>
+      <div id="pop-account-signedin" class="hidden">
+        <div id="pop-account-name" style="font-weight:700;font-size:13px;word-break:break-word;"></div>
+        <div id="pop-account-email" class="muted small" style="word-break:break-all;"></div>
+        <div class="pop-actions" style="margin-top:6px;">
+          <button type="button" id="pop-account-logout-btn" class="sm danger">${svgIcon('logOut', 13, 'ic')} Sign Out</button>
+        </div>
+      </div>
+      <div id="pop-account-signedout">
+        <button type="button" id="pop-account-signin-btn" class="primary sm" style="width:100%;">${svgIcon('shield', 13, 'ic')} Sign in with AgentMine</button>
+      </div>
+      <div class="pop-divider"></div>
+    </div>
     <div id="pop-ws-info" class="pop-sec hidden">
       <div class="pop-label">
         <span>Workspace</span>
@@ -146,8 +160,26 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
         <span class="h2-title">Connect to a Workspace</span>
         <button type="button" id="auth-cancel-btn" class="sm hidden">${svgIcon('arrowLeft', 13, 'ic')} Back to Workspace</button>
       </h2>
+      <div id="account-signin-box" class="card" style="background:var(--surface-2);margin-bottom:12px;">
+        <div class="row" style="justify-content:space-between;align-items:center;">
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:700;font-size:13.5px;">Shared AgentMine Account</div>
+            <div class="muted small">Sign in once with Google or Magic Link to sync all your Workspaces across Web &amp; Extension.</div>
+          </div>
+          <button type="button" id="account-signin-btn" class="primary">${svgIcon('shield', 14, 'ic')} Sign in with AgentMine</button>
+        </div>
+      </div>
+      <div id="account-signedin-box" class="card hidden" style="background:var(--surface-2);margin-bottom:12px;">
+        <div class="row" style="justify-content:space-between;align-items:center;">
+          <div style="min-width:0;flex:1;">
+            <div id="account-signedin-name" style="font-weight:700;font-size:13.5px;"></div>
+            <div id="account-signedin-email" class="muted small"></div>
+          </div>
+          <span class="badge ok">Signed in</span>
+        </div>
+      </div>
       <div id="saved-ws-section" class="hidden" style="margin-bottom:12px;">
-        <div class="muted small" style="margin-bottom:6px;font-weight:600;">Saved Workspaces (1-click switch)</div>
+        <div class="muted small" style="margin-bottom:6px;font-weight:600;">Your Workspaces (1-click switch)</div>
         <div id="saved-ws-list" class="row"></div>
       </div>
       <p class="muted" style="margin-bottom:12px;">

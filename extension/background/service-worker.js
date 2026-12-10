@@ -52,6 +52,11 @@ let state = {
     ownerToken: '',
     defaultAgentToken: '',
   },
+  account: {
+    sessionToken: '',
+    user: null,
+    workspaces: [],
+  },
   savedWorkspaces: [], // [{ workspaceId, workspaceName, relayOrigin, browserId, browserName, browserToken, ownerToken, defaultAgentToken, updatedAt }]
   connectedApps: [], // [{ id, appName, origin, domains, role, workspaceId, connectedAt }]
   auditLog: [], // Ring buffer of recent actions (max 100)
@@ -181,6 +186,13 @@ async function loadState(force = false) {
           await saveState();
         }
       }
+      if (saved.account && typeof saved.account === 'object') {
+        state.account = {
+          sessionToken: String(saved.account.sessionToken || '').trim(),
+          user: saved.account.user || null,
+          workspaces: Array.isArray(saved.account.workspaces) ? saved.account.workspaces : [],
+        };
+      }
       if (Array.isArray(saved.connectedApps)) {
         state.connectedApps = saved.connectedApps.slice(0, 50);
       }
@@ -202,6 +214,7 @@ async function saveState() {
         allowlist: state.allowlist,
         globalPaused: state.globalPaused,
         cloudRelay: state.cloudRelay,
+        account: state.account,
         savedWorkspaces: (state.savedWorkspaces || []).slice(0, 15),
         connectedApps: (state.connectedApps || []).slice(0, 50),
         auditLog: state.auditLog.slice(0, 100),
@@ -1490,6 +1503,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             cloudConnected,
             cloudConnecting: Boolean(cloudWs && cloudWs.readyState === WebSocket.CONNECTING),
             cloudLastError,
+            account: {
+              authenticated: Boolean(state.account?.sessionToken),
+              sessionToken: state.account?.sessionToken || '',
+              user: state.account?.user || null,
+              workspaces: state.account?.workspaces || [],
+            },
             cloudRelay: {
               enabled: Boolean(state.cloudRelay.enabled),
               relayOrigin: state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN,
@@ -1756,12 +1775,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       case 'abb_cloud_create_workspace': {
         const relayOrigin = String(msg.relayOrigin || state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+        const reqHeaders = { 'Content-Type': 'application/json' };
+        if (state.account?.sessionToken) {
+          reqHeaders.Authorization = `Bearer ${state.account.sessionToken}`;
+        }
         const res = await fetch(`${relayOrigin}/api/v1/workspaces`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: reqHeaders,
           body: JSON.stringify({
             name: msg.workspaceName || 'My Browser Workspace',
-            ownerName: msg.ownerName || 'Workspace Admin',
+            ownerName: msg.ownerName || state.account?.user?.name || 'Workspace Admin',
             browserName: msg.browserName || 'Chrome Browser',
           }),
         });
@@ -2348,6 +2371,178 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         await chrome.storage.local.set({ [AI_CONFIG_KEY]: msg.config || {} });
+        sendResponse({ ok: true });
+        return;
+      }
+
+      case 'abb_account_set_session': {
+        const senderUrl = String(sender?.url || sender?.tab?.url || '');
+        const extOrigin = chrome.runtime.getURL('');
+        const trustedSender =
+          senderUrl.startsWith(extOrigin) ||
+          senderUrl.startsWith('https://auth.agentmine.org/') ||
+          /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(senderUrl);
+        if (!trustedSender) {
+          sendResponse({ ok: false, error: 'Unauthorized auth handoff origin.' });
+          return;
+        }
+        const rawSes = String(msg.sessionToken || '').trim();
+        if (!rawSes.startsWith('am_ses_')) {
+          sendResponse({ ok: false, error: 'Invalid AgentMine session token.' });
+          return;
+        }
+        const relayOrigin = String(state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+        state.account = {
+          sessionToken: rawSes,
+          user: msg.user || null,
+          workspaces: Array.isArray(msg.workspaces) ? msg.workspaces : [],
+        };
+
+        // If this extension already had a local Owner Key for a workspace, automatically claim it into the account!
+        if (state.cloudRelay?.ownerToken && state.cloudRelay.ownerToken.startsWith('abb_usr_')) {
+          try {
+            const claimRes = await fetch(`${relayOrigin}/api/v1/me/claim-workspace`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rawSes}` },
+              body: JSON.stringify({ ownerToken: state.cloudRelay.ownerToken }),
+            });
+            const claimData = await claimRes.json().catch(() => ({}));
+            if (claimRes.ok && Array.isArray(claimData.workspaces)) {
+              state.account.workspaces = claimData.workspaces;
+            }
+          } catch {}
+        }
+
+        // Refresh account workspace directory from bridge.agentmine.org
+        try {
+          const meRes = await fetch(`${relayOrigin}/api/v1/me`, {
+            headers: { Authorization: `Bearer ${rawSes}` },
+          });
+          const meData = await meRes.json().catch(() => ({}));
+          if (meRes.ok && meData?.authenticated) {
+            state.account.user = meData.user || state.account.user;
+            state.account.workspaces = Array.isArray(meData.workspaces) ? meData.workspaces : state.account.workspaces;
+          }
+        } catch {}
+
+        // If no browser relay is connected yet and the user has a workspace, silently pair this browser to it!
+        if (!state.cloudRelay?.workspaceId && state.account.workspaces.length > 0) {
+          const firstWs = state.account.workspaces[0];
+          const existingSaved = (state.savedWorkspaces || []).find((w) => w.workspaceId === firstWs.workspaceId && w.browserToken);
+          if (existingSaved) {
+            state.cloudRelay = { ...state.cloudRelay, ...existingSaved, enabled: true };
+          } else {
+            try {
+              const brRes = await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(firstWs.workspaceId)}/browsers`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rawSes}` },
+                body: JSON.stringify({ name: state.cloudRelay.browserName || 'Chrome Browser' }),
+              });
+              const brData = await brRes.json().catch(() => ({}));
+              if (brRes.ok && brData?.browser?.token) {
+                state.cloudRelay = {
+                  enabled: true,
+                  relayOrigin,
+                  workspaceId: firstWs.workspaceId,
+                  workspaceName: firstWs.workspaceName || firstWs.workspaceId,
+                  browserId: brData.browser.id || '',
+                  browserName: brData.browser.name || 'Chrome Browser',
+                  browserToken: brData.browser.token,
+                  ownerToken: '',
+                  defaultAgentToken: '',
+                };
+                upsertSavedWorkspace(state.cloudRelay);
+              }
+            } catch {}
+          }
+        }
+
+        await saveState();
+        if (state.cloudRelay?.enabled && state.cloudRelay?.browserToken) {
+          disconnectCloudRelay();
+          connectCloudRelay();
+        }
+        broadcastPopupUpdate();
+        sendResponse({ ok: true, account: state.account });
+        return;
+      }
+
+      case 'abb_account_switch_workspace': {
+        const targetWsId = String(msg.workspaceId || '').trim().toLowerCase();
+        const rawSes = state.account?.sessionToken || '';
+        const relayOrigin = String(state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+        if (!targetWsId) {
+          sendResponse({ ok: false, error: 'workspaceId is required.' });
+          return;
+        }
+        const saved = (state.savedWorkspaces || []).find((w) => w.workspaceId === targetWsId && w.browserToken);
+        const wsMeta = (state.account?.workspaces || []).find((w) => w.workspaceId === targetWsId);
+        if (saved) {
+          state.cloudRelay = {
+            ...saved,
+            enabled: true,
+            workspaceName: wsMeta?.workspaceName || saved.workspaceName || targetWsId,
+          };
+        } else if (rawSes) {
+          // Silently pair this browser node to the selected account workspace!
+          const brRes = await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(targetWsId)}/browsers`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rawSes}` },
+            body: JSON.stringify({ name: state.cloudRelay.browserName || 'Chrome Browser' }),
+          });
+          const brData = await brRes.json().catch(() => ({}));
+          if (!brRes.ok || !brData?.browser?.token) {
+            sendResponse({ ok: false, error: brData?.error || `Could not pair browser to workspace (HTTP ${brRes.status}).` });
+            return;
+          }
+          state.cloudRelay = {
+            enabled: true,
+            relayOrigin,
+            workspaceId: targetWsId,
+            workspaceName: wsMeta?.workspaceName || targetWsId,
+            browserId: brData.browser.id || '',
+            browserName: brData.browser.name || 'Chrome Browser',
+            browserToken: brData.browser.token,
+            ownerToken: '',
+            defaultAgentToken: '',
+          };
+          upsertSavedWorkspace(state.cloudRelay);
+        } else {
+          sendResponse({ ok: false, error: 'Workspace not saved locally and no account session active.' });
+          return;
+        }
+        await saveState();
+        disconnectCloudRelay();
+        connectCloudRelay();
+        broadcastPopupUpdate();
+        sendResponse({ ok: true, workspaceId: targetWsId });
+        return;
+      }
+
+      case 'abb_account_logout': {
+        const rawSes = state.account?.sessionToken || '';
+        const relayOrigin = String(state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+        if (rawSes) {
+          fetch(`${relayOrigin}/api/v1/me/logout`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${rawSes}` },
+          }).catch(() => {});
+        }
+        state.account = { sessionToken: '', user: null, workspaces: [] };
+        disconnectCloudRelay();
+        state.cloudRelay = {
+          enabled: false,
+          relayOrigin,
+          workspaceId: '',
+          workspaceName: '',
+          browserId: '',
+          browserName: state.cloudRelay.browserName || 'My Browser',
+          browserToken: '',
+          ownerToken: '',
+          defaultAgentToken: '',
+        };
+        await saveState();
+        broadcastPopupUpdate();
         sendResponse({ ok: true });
         return;
       }

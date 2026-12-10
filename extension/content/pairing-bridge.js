@@ -163,6 +163,33 @@
       return;
     }
 
+    if (msg.type === 'ABB_AUTH_HANDOFF') {
+      const origin = window.location.origin;
+      const trustedAuth =
+        origin === 'https://auth.agentmine.org' ||
+        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+      if (!trustedAuth) return;
+      const requestId = String(msg.requestId || '');
+      try {
+        const res = await chrome.runtime.sendMessage({
+          type: 'abb_account_set_session',
+          sessionToken: String(msg.sessionToken || '').trim(),
+          user: msg.user || null,
+          workspaces: Array.isArray(msg.workspaces) ? msg.workspaces : [],
+        });
+        window.postMessage(
+          { type: 'ABB_AUTH_ACK', requestId, ok: Boolean(res?.ok), error: res?.error || null },
+          window.location.origin
+        );
+      } catch (err) {
+        window.postMessage(
+          { type: 'ABB_AUTH_ACK', requestId, ok: false, error: err?.message || 'Auth handoff failed.' },
+          window.location.origin
+        );
+      }
+      return;
+    }
+
     if (msg.type === 'ABB_PAIR_REQUEST') {
       const requestId = String(msg.requestId || '');
       const browserToken = String(msg.browserToken || '').trim();

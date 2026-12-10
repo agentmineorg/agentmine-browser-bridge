@@ -10,6 +10,17 @@ import {
   parseScopedToken,
 } from './relay-core.js';
 import { renderConsoleHtml } from './console-html.js';
+import {
+  AUTH_ORIGIN,
+  buildBridgeCors,
+  clearSessionCookieHeader,
+  getUserWorkspaceMembership,
+  listUserWorkspaces,
+  resolveAuthenticatedUser,
+  revokeUserSession,
+  updateWorkspaceNameInDirectory,
+  upsertWorkspaceMembership,
+} from './user-auth.js';
 
 export { WorkspaceRelayDO };
 
@@ -41,7 +52,15 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Bridge-Token,X-Workspace-Id,Mcp-Session-Id',
 };
 
-function forwardToWorkspaceDo(request, env, workspaceId, overridePath = null) {
+function withDynamicCors(response, request) {
+  if (!response || response.status === 101 || response.webSocket) return response;
+  const headers = new Headers(response.headers);
+  const cors = buildBridgeCors(request);
+  for (const [k, v] of Object.entries(cors)) headers.set(k, v);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+async function forwardToWorkspaceDo(request, env, workspaceId, overridePath = null, verifiedUser = null) {
   if (!env?.WORKSPACE_RELAY) {
     return json(
       {
@@ -50,7 +69,8 @@ function forwardToWorkspaceDo(request, env, workspaceId, overridePath = null) {
         error: 'Cloud Relay Durable Object binding (WORKSPACE_RELAY) is not configured in this environment.',
       },
       503,
-      0
+      0,
+      request
     );
   }
   const stub =
@@ -61,7 +81,17 @@ function forwardToWorkspaceDo(request, env, workspaceId, overridePath = null) {
   const url = new URL(request.url);
   if (overridePath) url.pathname = overridePath;
   const headers = new Headers(request.headers);
+  // Defense in depth: ALWAYS strip external X-ABB-Verified-* headers before injecting Worker-verified identity
+  for (const key of [...headers.keys()]) {
+    if (key.toLowerCase().startsWith('x-abb-verified-')) headers.delete(key);
+  }
   headers.set('X-Internal-Workspace-Id', workspaceId);
+  if (verifiedUser?.user && verifiedUser?.role) {
+    headers.set('X-ABB-Verified-User-Id', verifiedUser.user.id);
+    headers.set('X-ABB-Verified-User-Email', verifiedUser.user.email || '');
+    headers.set('X-ABB-Verified-User-Name', verifiedUser.user.name || 'User');
+    headers.set('X-ABB-Verified-User-Role', verifiedUser.role);
+  }
   const init = {
     method: request.method,
     headers,
@@ -71,16 +101,18 @@ function forwardToWorkspaceDo(request, env, workspaceId, overridePath = null) {
     init.duplex = 'half';
   }
   const proxied = new Request(url.toString(), init);
-  return stub.fetch(proxied);
+  const res = await stub.fetch(proxied);
+  return withDynamicCors(res, request);
 }
 
-function json(data, status = 200, maxAge = 120) {
+function json(data, status = 200, maxAge = 120, request = null, extraHeaders = {}) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': `public, max-age=${maxAge}`,
-      ...CORS,
+      'Cache-Control': maxAge > 0 ? `public, max-age=${maxAge}` : 'no-store',
+      ...(request ? buildBridgeCors(request) : CORS),
+      ...extraHeaders,
     },
   });
 }
@@ -568,7 +600,96 @@ export default {
     const baseUrl = `${url.protocol}//${url.host}`;
 
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS });
+      return new Response(null, { status: 204, headers: buildBridgeCors(request) });
+    }
+
+    // Shared AgentMine Account endpoints (reads shared AUTH_DB D1 directly at the edge)
+    if (pathname === '/api/v1/me' && request.method === 'GET') {
+      const auth = await resolveAuthenticatedUser(env, request);
+      if (!auth) {
+        return json(
+          {
+            ok: true,
+            authenticated: false,
+            user: null,
+            workspaces: [],
+            authOrigin: AUTH_ORIGIN,
+            loginUrl: `${AUTH_ORIGIN}/login?redirect=${encodeURIComponent(`${baseUrl}/console`)}`,
+          },
+          200,
+          0,
+          request
+        );
+      }
+      const workspaces = await listUserWorkspaces(env, auth.user.id);
+      return json(
+        {
+          ok: true,
+          authenticated: true,
+          user: auth.user,
+          workspaces,
+          authOrigin: AUTH_ORIGIN,
+        },
+        200,
+        0,
+        request
+      );
+    }
+
+    if (pathname === '/api/v1/me/logout' && request.method === 'POST') {
+      await revokeUserSession(env, request);
+      return json(
+        { ok: true },
+        200,
+        0,
+        request,
+        { 'Set-Cookie': clearSessionCookieHeader(url.hostname) }
+      );
+    }
+
+    if (pathname === '/api/v1/me/claim-workspace' && request.method === 'POST') {
+      const auth = await resolveAuthenticatedUser(env, request);
+      if (!auth) {
+        return json({ ok: false, code: 'UNAUTHORIZED', error: 'Sign in with your AgentMine account first.' }, 401, 0, request);
+      }
+      let body = {};
+      try { body = await request.json(); } catch {}
+      const rawOwnerToken = String(body.ownerToken || '').trim();
+      const parsed = parseScopedToken(rawOwnerToken);
+      if (!parsed || parsed.kind !== 'usr') {
+        return json({ ok: false, error: 'A valid Owner or Admin key (abb_usr_ws_...) is required to claim an existing workspace.' }, 400, 0, request);
+      }
+      // Verify the key against the target WorkspaceRelayDO
+      const verifyReq = new Request(`${baseUrl}/api/v1/workspaces/${encodeURIComponent(parsed.workspaceId)}/overview`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${rawOwnerToken}` },
+      });
+      const ovRes = await forwardToWorkspaceDo(verifyReq, env, parsed.workspaceId);
+      const ovData = await ovRes.json().catch(() => ({}));
+      if (!ovRes.ok || !ovData?.ok) {
+        return json({ ok: false, error: ovData?.error || 'Could not verify workspace key.' }, ovRes.status || 403, 0, request);
+      }
+      const role = ovData.viewer?.role || 'admin';
+      if (role !== 'owner' && role !== 'admin') {
+        return json({ ok: false, error: 'Only an Owner or Admin key can attach this workspace to your account.' }, 403, 0, request);
+      }
+      await upsertWorkspaceMembership(env, {
+        workspaceId: parsed.workspaceId,
+        workspaceName: ovData.workspace?.name || parsed.workspaceId,
+        userId: auth.user.id,
+        role,
+      });
+      const workspaces = await listUserWorkspaces(env, auth.user.id);
+      return json(
+        {
+          ok: true,
+          claimed: { workspaceId: parsed.workspaceId, workspaceName: ovData.workspace?.name || parsed.workspaceId, role },
+          workspaces,
+        },
+        200,
+        0,
+        request
+      );
     }
 
     if (pathname === '/api/health' && request.method === 'GET') {
@@ -595,17 +716,35 @@ export default {
       });
     }
 
-    // Cloud Relay: Create new multi-admin workspace
+    // Cloud Relay: Create new multi-admin workspace (auto-links to signed-in AgentMine user if authenticated)
     if (pathname === '/api/v1/workspaces' && request.method === 'POST') {
       const wsId = generateWorkspaceId();
-      return forwardToWorkspaceDo(request, env, wsId, '/_internal/create');
+      const userAuth = await resolveAuthenticatedUser(env, request);
+      const res = await forwardToWorkspaceDo(request, env, wsId, '/_internal/create');
+      if (userAuth && res.ok) {
+        try {
+          const cloned = await res.clone().json();
+          if (cloned?.ok && cloned?.workspace?.id) {
+            await upsertWorkspaceMembership(env, {
+              workspaceId: cloned.workspace.id,
+              workspaceName: cloned.workspace.name || cloned.workspace.id,
+              userId: userAuth.user.id,
+              role: 'owner',
+              memberId: cloned.owner?.id || '',
+            });
+          }
+        } catch {
+          // non-fatal directory sync
+        }
+      }
+      return res;
     }
 
     // Cloud Relay: Outbound WebSocket from Browser Extension
     if (pathname === '/ws/extension' && request.method === 'GET') {
       const parsed = parseScopedToken(extractBearerToken(request));
       if (!parsed) {
-        return json({ ok: false, code: 'UNAUTHORIZED', error: 'Invalid or missing extension token (abb_ext_...).' }, 401, 0);
+        return json({ ok: false, code: 'UNAUTHORIZED', error: 'Invalid or missing extension token (abb_ext_...).' }, 401, 0, request);
       }
       return forwardToWorkspaceDo(request, env, parsed.workspaceId);
     }
@@ -614,15 +753,45 @@ export default {
     if (pathname === '/mcp') {
       const parsed = parseScopedToken(extractBearerToken(request));
       if (!parsed) {
-        return json({ ok: false, code: 'UNAUTHORIZED', error: 'Invalid or missing Bearer token (abb_agt_... or abb_usr_...).' }, 401, 0);
+        return json({ ok: false, code: 'UNAUTHORIZED', error: 'Invalid or missing Bearer token (abb_agt_... or abb_usr_...).' }, 401, 0, request);
       }
       return forwardToWorkspaceDo(request, env, parsed.workspaceId);
     }
 
     // Cloud Relay: Workspace-scoped REST API & MCP routes
-    const wsMatch = /^\/api\/v1\/workspaces\/(ws_[a-f0-9]{8,32})(?:\/.*)?$/i.exec(pathname);
+    const wsMatch = /^\/api\/v1\/workspaces\/(ws_[a-f0-9]{8,32})(?:\/(.*))?$/i.exec(pathname);
     if (wsMatch) {
-      return forwardToWorkspaceDo(request, env, wsMatch[1].toLowerCase());
+      const targetWsId = wsMatch[1].toLowerCase();
+      const subPath = wsMatch[2] || '';
+      let verifiedUser = null;
+      const bearer = extractBearerToken(request);
+      // Use shared user session if caller did not supply a workspace-scoped abb_* token
+      if (!bearer || bearer.startsWith('am_ses_')) {
+        const userAuth = await resolveAuthenticatedUser(env, request);
+        if (userAuth) {
+          const membership = await getUserWorkspaceMembership(env, targetWsId, userAuth.user.id);
+          if (!membership) {
+            return json(
+              { ok: false, code: 'FORBIDDEN', error: 'Your AgentMine account does not belong to this workspace.' },
+              403,
+              0,
+              request
+            );
+          }
+          verifiedUser = { user: userAuth.user, role: membership.role };
+        }
+      }
+      const res = await forwardToWorkspaceDo(request, env, targetWsId, null, verifiedUser);
+      // Keep workspace directory name in sync after rename
+      if (subPath === '' && request.method === 'PATCH' && res.ok) {
+        try {
+          const data = await res.clone().json();
+          if (data?.workspace?.name) {
+            await updateWorkspaceNameInDirectory(env, targetWsId, data.workspace.name);
+          }
+        } catch {}
+      }
+      return res;
     }
 
     if (pathname === '/api/release' && request.method === 'GET') {

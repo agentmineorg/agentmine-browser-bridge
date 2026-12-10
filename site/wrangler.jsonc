@@ -13,6 +13,13 @@
     "directory": "./public",
     "binding": "ASSETS"
   },
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "agentmine-auth-db",
+      "database_id": "9a1cee84-1819-433c-baf9-e13cabb13ab4"
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {

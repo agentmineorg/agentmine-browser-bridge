@@ -210,6 +210,35 @@ export class WorkspaceRelayDO {
   }
 
   async _authenticate(request, expectedWorkspaceId = null) {
+    const meta = this._getMeta();
+    if (!meta) throw makeError('Workspace not found.', 'NOT_FOUND', 404);
+
+    // 1. Verified Shared AgentMine User Session (injected ONLY by bridge Worker after stripping external headers)
+    const verifiedUserId = request.headers.get('X-ABB-Verified-User-Id') || '';
+    const verifiedUserRole = request.headers.get('X-ABB-Verified-User-Role') || '';
+    if (verifiedUserId && verifiedUserRole) {
+      const verifiedName = request.headers.get('X-ABB-Verified-User-Name') || 'User';
+      const verifiedEmail = request.headers.get('X-ABB-Verified-User-Email') || '';
+      return {
+        kind: TOKEN_KINDS.USER,
+        workspaceId: meta.id,
+        principal: normalizePrincipal({
+          agentId: verifiedUserId,
+          name: verifiedName,
+          role: verifiedUserRole,
+          source: 'cloud_user',
+        }),
+        member: {
+          id: verifiedUserId,
+          name: verifiedName,
+          email: verifiedEmail,
+          role: verifiedUserRole,
+          token_prefix: verifiedEmail || verifiedUserId,
+        },
+      };
+    }
+
+    // 2. Scoped Workspace / Agent / Browser Bearer Tokens (backward-compatible API & MCP access)
     const raw = extractBearerToken(request);
     if (!raw) throw makeError('Missing authorization token (Authorization: Bearer ...).', 'UNAUTHORIZED', 401);
     const parsed = parseScopedToken(raw);
@@ -219,8 +248,6 @@ export class WorkspaceRelayDO {
     }
 
     const tokenHash = await sha256Hex(parsed.raw);
-    const meta = this._getMeta();
-    if (!meta) throw makeError('Workspace not found.', 'NOT_FOUND', 404);
 
     if (parsed.kind === TOKEN_KINDS.USER) {
       const row = this._sqlOne(
