@@ -40,6 +40,7 @@ let cloudHeartbeatTimer = null;
 let state = {
   allowlist: {}, // Default empty -> inactive on all domains!
   globalPaused: false,
+  localOnlyMode: false,
   activeTabs: {}, // tabId -> { status: 'active'|'paused'|'human_step', actionLabel, agentName, agentRole, updatedAt }
   cloudRelay: {
     enabled: false,
@@ -169,6 +170,7 @@ async function loadState(force = false) {
     if (saved && typeof saved === 'object') {
       state.allowlist = saved.allowlist && typeof saved.allowlist === 'object' ? saved.allowlist : {};
       state.globalPaused = Boolean(saved.globalPaused);
+      state.localOnlyMode = Boolean(saved.localOnlyMode);
       if (Array.isArray(saved.savedWorkspaces)) {
         state.savedWorkspaces = saved.savedWorkspaces.slice(0, 15);
       }
@@ -213,6 +215,7 @@ async function saveState() {
       [STORAGE_KEY]: {
         allowlist: state.allowlist,
         globalPaused: state.globalPaused,
+        localOnlyMode: Boolean(state.localOnlyMode),
         cloudRelay: state.cloudRelay,
         account: state.account,
         savedWorkspaces: (state.savedWorkspaces || []).slice(0, 15),
@@ -1496,6 +1499,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             extensionVersion,
             allowlist: state.allowlist,
             globalPaused: state.globalPaused,
+            localOnlyMode: Boolean(state.localOnlyMode),
             activeTabs: state.activeTabs,
             tabLocks: Object.fromEntries(tabLocks.entries()),
             nativeConnected,
@@ -2425,6 +2429,44 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
         } catch {}
 
+        // Brand-new account with 0 workspaces -> auto-create "Personal Workspace" and pair this browser!
+        if (!state.cloudRelay?.workspaceId && state.account.workspaces.length === 0) {
+          try {
+            const createRes = await fetch(`${relayOrigin}/api/v1/workspaces`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rawSes}` },
+              body: JSON.stringify({
+                name: 'Personal Workspace',
+                ownerName: state.account.user?.name || 'Owner',
+                browserName: state.cloudRelay.browserName || 'Chrome Browser',
+              }),
+            });
+            const created = await createRes.json().catch(() => ({}));
+            if (createRes.ok && created?.ok && created?.workspace?.id && created?.browser?.token) {
+              state.cloudRelay = {
+                enabled: true,
+                relayOrigin,
+                workspaceId: created.workspace.id,
+                workspaceName: created.workspace.name || 'Personal Workspace',
+                browserId: created.browser.id || '',
+                browserName: created.browser.name || 'Chrome Browser',
+                browserToken: created.browser.token,
+                ownerToken: '',
+                defaultAgentToken: created.defaultAgent?.token || '',
+              };
+              upsertSavedWorkspace(state.cloudRelay);
+              state.account.workspaces = [
+                {
+                  workspaceId: created.workspace.id,
+                  workspaceName: created.workspace.name || 'Personal Workspace',
+                  role: 'owner',
+                  updatedAt: new Date().toISOString(),
+                },
+              ];
+            }
+          } catch {}
+        }
+
         // If no browser relay is connected yet and the user has a workspace, silently pair this browser to it!
         if (!state.cloudRelay?.workspaceId && state.account.workspaces.length > 0) {
           const firstWs = state.account.workspaces[0];
@@ -2516,6 +2558,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         connectCloudRelay();
         broadcastPopupUpdate();
         sendResponse({ ok: true, workspaceId: targetWsId });
+        return;
+      }
+
+      case 'abb_set_local_only_mode': {
+        state.localOnlyMode = Boolean(msg.enabled);
+        await saveState();
+        broadcastPopupUpdate();
+        sendResponse({ ok: true, localOnlyMode: state.localOnlyMode });
         return;
       }
 

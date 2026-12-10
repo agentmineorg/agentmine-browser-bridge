@@ -163,7 +163,11 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     });
     popupPage.on('pageerror', (err) => pageErrors.push(`[popup] ${err.message}`));
     await popupPage.goto(`chrome-extension://${extId}/popup/popup.html`, { waitUntil: 'domcontentloaded' });
-    await popupPage.waitForSelector('#policy-form');
+    // First-run onboarding must greet brand-new Extension users with Sign in with AgentMine + Local-Only Mode!
+    await popupPage.waitForSelector('#auth-card:not(.hidden)', { state: 'visible' });
+    assert.equal(await popupPage.isVisible('#account-signin-btn'), true, 'Brand-new Extension must show Sign in with AgentMine upfront');
+    await popupPage.click('#local-only-btn');
+    await popupPage.waitForSelector('#policy-form', { state: 'visible' });
 
     // Helper to call extension's internal RPC handler from popup context
     const rpc = (method, params = {}) =>

@@ -212,6 +212,13 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
         </form>
       </div>
       <p id="auth-error" class="muted" style="color:var(--danger);margin-top:10px;"></p>
+      ${
+        isExt
+          ? `<div id="local-only-row" style="margin-top:10px;text-align:center;">
+               <button type="button" id="local-only-btn" class="sm">Use Local-Only Mode (desktop without cloud)</button>
+             </div>`
+          : ''
+      }
     </section>
 
     <section id="new-token-banner" class="card hidden" style="border-color:var(--ok);">

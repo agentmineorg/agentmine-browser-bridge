@@ -2298,6 +2298,12 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
         renderAccountUi();
         renderWorkspaceSwitcher();
         renderExtensionPanels();
+        const isFirstRunExt = !accountUser && !workspaceId && !extState.localOnlyMode && !extState.nativeConnected && Object.keys(extState.allowlist || {}).length === 0;
+        if (isFirstRunExt) {
+          openAddWorkspacePanel();
+          lastSyncAt = Date.now();
+          return;
+        }
         if ((sessionToken || accountSessionToken) && workspaceId) {
           try {
             await loadDashboardOverview();
@@ -2402,6 +2408,11 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     }
   });
   $("auth-cancel-btn")?.addEventListener("click", () => closeAddWorkspacePanel());
+  $("local-only-btn")?.addEventListener("click", async () => {
+    await sendBg({ type: "abb_set_local_only_mode", enabled: true });
+    closeAddWorkspacePanel();
+    await reloadAll();
+  });
   $("ws-switcher")?.addEventListener("change", async (ev) => {
     const target = ev.target.value;
     if (target === "__add__") {
@@ -2848,6 +2859,25 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
             if ($("auth-error")) $("auth-error").textContent = "Could not load workspace: " + err.message;
           }
         } else {
+          try {
+            const created = await api("/api/v1/workspaces", {
+              method: "POST",
+              body: JSON.stringify({ name: "Personal Workspace", ownerName: accountUser?.name || "Owner" })
+            });
+            if (created?.workspace?.id) {
+              workspaceId = created.workspace.id;
+              if (created.defaultAgent?.token) rememberKnownRawToken(created.defaultAgent?.id, created.defaultAgent?.token);
+              try {
+                localStorage.setItem(LAST_WS_KEY, workspaceId);
+              } catch {
+              }
+              await fetchAccountMe();
+              await reloadAll();
+              showBanner("ok", "Welcome! Created your Personal Workspace.", 4500);
+              return;
+            }
+          } catch {
+          }
           openAddWorkspacePanel();
           return;
         }
