@@ -343,13 +343,24 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     if ($('auth-card-title-text')) {
       $('auth-card-title-text').textContent = signedIn ? 'Workspaces' : 'Sign In to Browser Bridge';
     }
-    // When signed in as a User, promote Create Workspace right to the top and keep Attach via Key tucked in Advanced!
+    // When signed in as a User, promote Your Workspaces + Create Workspace to the top and keep Join Workspace tucked in Advanced!
+    // When signed out, keep browser-cached workspaces honestly inside Join Workspace labeled "Saved on This Browser".
     const createForm = $('create-ws-form');
     const signedInSlot = $('signedin-create-slot');
     const standaloneSlot = $('standalone-create-slot');
     if (createForm && signedInSlot && standaloneSlot) {
       if (signedIn && createForm.parentElement !== signedInSlot) signedInSlot.appendChild(createForm);
       if (!signedIn && createForm.parentElement !== standaloneSlot) standaloneSlot.appendChild(createForm);
+    }
+    const savedSec = $('saved-ws-section');
+    const signedInSavedSlot = $('signedin-saved-slot');
+    const signedOutSavedSlot = $('signedout-saved-slot');
+    if (savedSec && signedInSavedSlot && signedOutSavedSlot) {
+      if (signedIn && savedSec.parentElement !== signedInSavedSlot) signedInSavedSlot.appendChild(savedSec);
+      if (!signedIn && savedSec.parentElement !== signedOutSavedSlot) signedOutSavedSlot.appendChild(savedSec);
+    }
+    if ($('saved-ws-label')) {
+      $('saved-ws-label').textContent = signedIn ? 'Your Workspaces' : 'Saved on This Browser';
     }
     if ($('advanced-auth-summary')) {
       $('advanced-auth-summary').textContent = signedIn

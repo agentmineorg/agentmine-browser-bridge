@@ -748,9 +748,12 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     await popup.click('#local-mode-exit-btn');
     await popup.waitForSelector('#auth-card:not(.hidden)', { state: 'visible' });
     assert.equal(await popup.isVisible('#account-signin-btn'), true, 'Switch Mode returns cleanly to 1-CTA Sign-In screen');
-    assert.equal(await popup.isVisible('#saved-ws-section'), true, 'Saved workspace 1-click chip remains available');
+    assert.equal(await popup.isHidden('#saved-ws-section'), true, 'Browser-saved workspaces stay tucked inside Advanced while signed out');
+    await popup.click('#advanced-auth-summary');
+    await popup.waitForSelector('#saved-ws-section:not(.hidden)', { state: 'visible' });
+    assert.equal(await popup.textContent('#saved-ws-label'), 'Saved on This Browser', 'Must honestly label browser-cached workspaces when signed out');
 
-    // Click saved workspace chip to re-enter wsA in 1 tap, then test Safe Disconnect Guard -> Forget -> returns cleanly to Sign-In screen!
+    // Click saved workspace chip inside Join Workspace to re-enter wsB in 1 tap, then test Safe Disconnect Guard -> Forget -> returns cleanly to Sign-In screen!
     await popup.click('#saved-ws-list button');
     await popup.waitForSelector('#dash:not(.hidden)', { state: 'visible' });
     await popup.click('#mobile-bottom-nav button[data-mobile-tab="access"]');

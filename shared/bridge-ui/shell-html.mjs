@@ -187,12 +187,8 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
           </div>
           <span class="badge ok">Signed in</span>
         </div>
+        <div id="signedin-saved-slot"></div>
         <div id="signedin-create-slot"></div>
-      </div>
-
-      <div id="saved-ws-section" class="hidden" style="margin-top:10px;">
-        <div class="muted small" style="margin-bottom:6px;font-weight:600;">Your Workspaces (1-click switch)</div>
-        <div id="saved-ws-list" class="row"></div>
       </div>
 
       <details id="advanced-auth-details" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
@@ -205,11 +201,17 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
                 <input id="new-ws-name" placeholder="Workspace name (e.g. Personal)" required autocomplete="off" />
                 <input id="new-owner-name" placeholder="Your name (optional)" autocomplete="name" />
               </div>
-              <button type="submit" id="create-ws-btn" class="primary">Create Workspace</button>
+              <button type="submit" id="create-ws-btn" class="primary" style="width:100%;">Create Workspace</button>
             </form>
           </div>
           <form id="login-form" class="card" style="background:var(--surface-2);">
             <h2><span class="h2-title">${svgIcon('key', 15, 'ic')}<span id="login-form-title">Join Workspace</span></span></h2>
+            <div id="signedout-saved-slot">
+              <div id="saved-ws-section" class="hidden" style="margin-bottom:10px;">
+                <div id="saved-ws-label" class="muted small" style="margin-bottom:6px;font-weight:600;">Saved on This Browser</div>
+                <div id="saved-ws-list" class="row"></div>
+              </div>
+            </div>
             <div style="margin-bottom:8px;">
               <input id="login-token" type="password" placeholder="Paste workspace Access Key" required autocomplete="off" />
             </div>
@@ -221,18 +223,14 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
                      Stay signed in on this browser
                    </label>`
             }
-            <button type="submit" id="login-btn" class="primary">Join Workspace</button>
+            <button type="submit" id="login-btn" class="primary" style="width:100%;">Join Workspace</button>
           </form>
           ${
             isExt
-              ? `<div id="local-only-row" class="card" style="background:var(--surface-2);padding:10px 12px;">
-                   <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                     <div style="min-width:0;flex:1;">
-                       <div style="font-weight:700;font-size:12.5px;">Local Mode (Offline / Native Host)</div>
-                       <div class="muted small">Stay 100% local without cloud sync. Switch back anytime.</div>
-                     </div>
-                     <button type="button" id="local-only-btn" class="sm">Use Local Mode</button>
-                   </div>
+              ? `<div id="local-only-row" class="card" style="background:var(--surface-2);">
+                   <h2><span class="h2-title">${svgIcon('shield', 15, 'ic')} Local Mode</span></h2>
+                   <p class="muted small" style="margin-bottom:10px;">Stay offline without cloud sync. Switch back to Cloud anytime.</p>
+                   <button type="button" id="local-only-btn" class="primary" style="width:100%;">Use Local Mode</button>
                  </div>`
               : ''
           }

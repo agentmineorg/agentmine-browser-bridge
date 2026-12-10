@@ -646,6 +646,16 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       if (signedIn && createForm.parentElement !== signedInSlot) signedInSlot.appendChild(createForm);
       if (!signedIn && createForm.parentElement !== standaloneSlot) standaloneSlot.appendChild(createForm);
     }
+    const savedSec = $("saved-ws-section");
+    const signedInSavedSlot = $("signedin-saved-slot");
+    const signedOutSavedSlot = $("signedout-saved-slot");
+    if (savedSec && signedInSavedSlot && signedOutSavedSlot) {
+      if (signedIn && savedSec.parentElement !== signedInSavedSlot) signedInSavedSlot.appendChild(savedSec);
+      if (!signedIn && savedSec.parentElement !== signedOutSavedSlot) signedOutSavedSlot.appendChild(savedSec);
+    }
+    if ($("saved-ws-label")) {
+      $("saved-ws-label").textContent = signedIn ? "Your Workspaces" : "Saved on This Browser";
+    }
     if ($("advanced-auth-summary")) {
       $("advanced-auth-summary").textContent = signedIn ? "Advanced: Join Workspace" : isExt ? "Advanced: Create, Join, or Local Mode" : "Advanced: Create or Join Workspace";
     }
