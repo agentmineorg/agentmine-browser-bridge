@@ -152,16 +152,19 @@ export function parseCreditsFromNodes(nodes = []) {
     const text = [n?.name, n?.text, n?.label].filter(Boolean).join(' ').trim();
     if (!text) continue;
     const role = String(n?.role || '').toLowerCase();
-    const isBalanceContext = /cuenta|saldo|balance|disponible|remaining|ultra|pro|plan|membres|de google flow|ai credits|cr[eé]ditos de ia/i.test(text);
-    const match = /(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+|\d[\d,.]*)\s*(credits?|cr[eé]ditos?|pts?|points?|puntos?)/i.exec(text)
+    const isMusicContext = /\b(music|m[uú]sica|lyria|audio\s*credits?)\b/i.test(text);
+    if (isMusicContext) continue;
+    const isBalanceContext = /cuenta|saldo|balance|disponible|remaining|ultra|pro|plan|membres|de google flow|ai credits|cr[eé]ditos de ia|monthly/i.test(text);
+    const match = /(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+|\d[\d,.]*)\s*(?:(?:google\s+)?(?:flow|ai|video|image)\s+){0,3}(credits?|cr[eé]ditos?|pts?|points?|puntos?)/i.exec(text)
       || /(credits?|cr[eé]ditos?)\s*[:·-]?\s*(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+|\d[\d,.]*)/i.exec(text);
     if (match) {
       const rawNum = /^\d/.test(match[1]) ? match[1] : match[2];
       const value = Number(String(rawNum).replace(/[.,\u00a0\u202f ]/g, ''));
       if (Number.isFinite(value)) {
-        // Ignore small per-clip generation cost links/buttons (e.g. "10 créditos", "30 créditos", "60 créditos") when not an account balance label
-        if (!isBalanceContext && (role === 'button' || role === 'link') && value <= 60) continue;
-        candidates.push({ credits: value, rawText: text, refId: n.refId || null, score: isBalanceContext ? 10 : value >= 100 ? 5 : 1 });
+        // Ignore small per-clip generation cost chips (e.g. "10 credits", "20 créditos", "60 credits") when not in an explicit account balance context
+        if (!isBalanceContext && value <= 60) continue;
+        if (!isBalanceContext && (role === 'button' || role === 'link') && value <= 100) continue;
+        candidates.push({ credits: value, rawText: text, refId: n.refId || null, score: isBalanceContext ? 10 : value >= 200 ? 6 : 2 });
       }
     }
   }
@@ -171,6 +174,197 @@ export function parseCreditsFromNodes(nodes = []) {
     return { credits: top.credits, rawText: top.rawText, refId: top.refId };
   }
   return { credits: null, rawText: '', refId: null };
+}
+
+export function parseFlowMusicCreditsFromNodes(nodes = []) {
+  const candidates = [];
+  for (const n of nodes || []) {
+    const text = [n?.name, n?.text, n?.label].filter(Boolean).join(' ').trim();
+    if (!text) continue;
+    const isMusicContext = /\b(music|m[uú]sica|lyria|audio)\b/i.test(text);
+    if (!isMusicContext) continue;
+    const match = /(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+|\d[\d,.]*)\s*(?:(?:google\s+)?(?:flow|music|m[uú]sica|lyria|audio|ai)\s+){0,4}(credits?|cr[eé]ditos?)/i.exec(text)
+      || /(credits?|cr[eé]ditos?)\s*[:·-]?\s*(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+|\d[\d,.]*)/i.exec(text);
+    if (match) {
+      const rawNum = /^\d/.test(match[1]) ? match[1] : match[2];
+      const value = Number(String(rawNum).replace(/[.,\u00a0\u202f ]/g, ''));
+      if (Number.isFinite(value) && value > 60) {
+        candidates.push({ credits: value, rawText: text, refId: n.refId || null });
+      }
+    }
+  }
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.credits - a.credits);
+    return candidates[0];
+  }
+  return { credits: null, rawText: '', refId: null };
+}
+
+export function parseAccountIdentityFromNodes(nodes = []) {
+  for (const n of nodes || []) {
+    const text = [n?.name, n?.text, n?.label].filter(Boolean).join(' ').trim();
+    if (!text) continue;
+    const emailMatch = /\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/.exec(text);
+    if (emailMatch) {
+      const email = emailMatch[1].toLowerCase();
+      const nameMatch = /Google\s+(?:Account|Cuenta)\s*[:·-]?\s*([^(<\n]+?)(?:\s*\(|$)/i.exec(text);
+      return {
+        email,
+        displayName: nameMatch ? nameMatch[1].trim() : email.split('@')[0],
+        rawText: text.slice(0, 120),
+      };
+    }
+  }
+  return { email: null, displayName: null, rawText: '' };
+}
+
+export function parseGoogleOnePlanFromNodes(nodes = []) {
+  const fullText = (nodes || [])
+    .map((n) => [n?.name, n?.text, n?.label].filter(Boolean).join(' ').trim())
+    .filter(Boolean)
+    .join('\n');
+
+  let tier = null;
+  let confidence = 'none';
+  if (/google\s*ai\s*ultra[^\n]{0,30}20\s*x|ultra\s*20\s*x|\$100\s*(?:\/\s*mo|per\s*month|monthly)/i.test(fullText)) {
+    tier = 'ultra_20x';
+    confidence = 'high';
+  } else if (/google\s*ai\s*ultra[^\n]{0,30}5\s*x|ultra\s*5\s*x|\$40\s*(?:\/\s*mo|per\s*month|monthly)/i.test(fullText)) {
+    tier = 'ultra_5x';
+    confidence = 'high';
+  } else if (/google\s*ai\s*ultra\b/i.test(fullText)) {
+    tier = 'ultra_5x';
+    confidence = 'medium';
+  } else if (/google\s*ai\s*pro\b|ai\s*premium/i.test(fullText)) {
+    tier = 'ai_pro';
+    confidence = 'high';
+  }
+
+  let storageUsedTb = null;
+  let storageTotalTb = null;
+  let storageRaw = '';
+  const storageMatch = /(\d+(?:[.,]\d+)?)\s*(TB|GB|MB)\s*(?:of|de|\/)\s*(\d+(?:[.,]\d+)?)\s*(TB|GB)/i.exec(fullText);
+  if (storageMatch) {
+    const toTb = (numStr, unit) => {
+      const v = Number(String(numStr).replace(',', '.'));
+      if (!Number.isFinite(v)) return null;
+      const u = unit.toUpperCase();
+      if (u === 'TB') return Number(v.toFixed(3));
+      if (u === 'GB') return Number((v / 1024).toFixed(3));
+      if (u === 'MB') return Number((v / (1024 * 1024)).toFixed(4));
+      return null;
+    };
+    storageUsedTb = toTb(storageMatch[1], storageMatch[2]);
+    storageTotalTb = toTb(storageMatch[3], storageMatch[4]);
+    storageRaw = storageMatch[0];
+  }
+
+  const identity = parseAccountIdentityFromNodes(nodes);
+  return {
+    tier,
+    confidence,
+    storageUsedTb,
+    storageTotalTb,
+    storageRaw,
+    identity,
+  };
+}
+
+export function parseAiStudioBillingFromNodes(nodes = []) {
+  let balanceUsd = null;
+  let balanceRaw = '';
+  let claimPromptDetected = false;
+  let claimRefId = null;
+  let claimLabel = '';
+  let detectedMonthlyGrantUsd = null;
+
+  for (const n of nodes || []) {
+    const text = [n?.name, n?.text, n?.label].filter(Boolean).join(' ').trim();
+    if (!text) continue;
+    const role = String(n?.role || '').toLowerCase();
+
+    if (/claim\s*(?:your\s*)?(?:monthly\s*)?(?:api\s*)?credits?|redeem\s*(?:your\s*)?(?:monthly\s*)?credits?|reclama(?:r)?\s*(?:tus\s*)?cr[eé]ditos/i.test(text)) {
+      claimPromptDetected = true;
+      if (!claimRefId || role === 'button' || role === 'link') {
+        claimRefId = n.refId || claimRefId;
+        claimLabel = text.slice(0, 120);
+      }
+    }
+
+    const grantMatch = /\$(10|40|100)(?:\.00)?\s*(?:\/\s*mo|per\s*month|monthly|al\s*mes)/i.exec(text);
+    if (grantMatch) {
+      detectedMonthlyGrantUsd = Number(grantMatch[1]);
+    }
+
+    const isBalanceContext = /credit|balance|remaining|available|saldo|disponible|promotional|grant/i.test(text);
+    if (isBalanceContext) {
+      for (const usdMatch of text.matchAll(/\$\s*(\d{1,4}(?:,\d{3})*(?:\.\d{1,2})?)(?!\s*(?:\/\s*mo|per\s*month|monthly|al\s*mes))/gi)) {
+        const val = Number(usdMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(val) && (balanceUsd === null || val > balanceUsd)) {
+          balanceUsd = val;
+          balanceRaw = text.slice(0, 120);
+        }
+      }
+    }
+  }
+
+  const identity = parseAccountIdentityFromNodes(nodes);
+  const inferredTier =
+    detectedMonthlyGrantUsd === 100
+      ? 'ultra_20x'
+      : detectedMonthlyGrantUsd === 40
+        ? 'ultra_5x'
+        : detectedMonthlyGrantUsd === 10
+          ? 'ai_pro'
+          : null;
+
+  return {
+    balanceUsd,
+    balanceRaw,
+    claimPromptDetected,
+    claimRefId,
+    claimLabel,
+    detectedMonthlyGrantUsd,
+    inferredTier,
+    identity,
+  };
+}
+
+export function classifyUltraSurfaceTabs(tabs = []) {
+  const surfaces = {
+    flow_video: [],
+    flow_music: [],
+    ai_studio: [],
+    google_one: [],
+    gemini_web: [],
+    notebooklm: [],
+    google_vids: [],
+    jules: [],
+  };
+  for (const t of tabs || []) {
+    const url = String(t?.url || '');
+    const lower = url.toLowerCase();
+    const item = { tabId: t.tabId ?? t.id ?? null, url, title: String(t?.title || '') };
+    if (lower.includes('flow.google.com') || lower.includes('labs.google/fx/tools/flow')) {
+      surfaces.flow_video.push(item);
+      if (lower.includes('music') || lower.includes('lyria') || /music/i.test(item.title)) {
+        surfaces.flow_music.push(item);
+      }
+    } else if (lower.includes('aistudio.google.com')) {
+      surfaces.ai_studio.push(item);
+    } else if (lower.includes('one.google.com')) {
+      surfaces.google_one.push(item);
+    } else if (lower.includes('gemini.google.com')) {
+      surfaces.gemini_web.push(item);
+    } else if (lower.includes('notebooklm.google.com')) {
+      surfaces.notebooklm.push(item);
+    } else if (lower.includes('docs.google.com/videos')) {
+      surfaces.google_vids.push(item);
+    } else if (lower.includes('jules.google.com')) {
+      surfaces.jules.push(item);
+    }
+  }
+  return surfaces;
 }
 
 export function estimateFlowCredits({ resolution = '360p', durationSec = 8, count = 1, modelHint = 'omni-1.2-flash' } = {}) {
@@ -488,10 +682,11 @@ export function createGoogleFlowDriver({
           }));
           const online = browsers.filter((b) => b.online);
           const best = pickBestOnlineBrowser(browsers, browserId);
+          let tabs = [];
           let flowTabs = [];
           if (best) {
             const tabsRes = await callBridge('browser_list_tabs', { browserId: best.browserId }, 4_000).catch(() => ({ tabs: [] }));
-            const tabs = Array.isArray(tabsRes?.tabs) ? tabsRes.tabs : [];
+            tabs = Array.isArray(tabsRes?.tabs) ? tabsRes.tabs : [];
             flowTabs = tabs.filter((t) => FLOW_DOMAINS.some((d) => String(t.url || '').includes(d)));
           }
           return {
@@ -499,9 +694,11 @@ export function createGoogleFlowDriver({
             mode,
             online_browsers: online,
             selected_browser: best,
+            allowlisted_tabs: tabs,
+            surface_tabs: classifyUltraSurfaceTabs(tabs),
             flow_tabs: flowTabs,
             flow_domains: FLOW_DOMAINS,
-            error: online.length > 0 ? '' : 'Extensión vinculada, pero el navegador conectado está cerrado o dormido.',
+            error: online.length > 0 ? '' : 'Extension paired, but the connected browser is closed or asleep.',
           };
         }
         const tabsRes = await callBridge('browser_list_tabs', {}, 2_000);
@@ -511,6 +708,7 @@ export function createGoogleFlowDriver({
           connected: true,
           mode,
           allowlisted_tabs: tabs,
+          surface_tabs: classifyUltraSurfaceTabs(tabs),
           flow_tabs: flowTabs,
           flow_domains: FLOW_DOMAINS,
         };
@@ -548,6 +746,168 @@ export function createGoogleFlowDriver({
         rawText: parsed.rawText,
         tabId: targetTabId,
         url: snap.url,
+      };
+    },
+
+    async probeUltraAccount({ allowOpenTabs = false } = {}) {
+      const status = await this.getStatus();
+      if (!status.connected) {
+        return { ok: false, connected: false, error: status.error || 'Browser bridge is not connected.' };
+      }
+      const surfaces = status.surface_tabs || classifyUltraSurfaceTabs(status.allowlisted_tabs || []);
+      const result = {
+        ok: true,
+        connected: true,
+        probed_at: new Date().toISOString(),
+        surfaces,
+        identity: { email: null, displayName: null },
+        detected_tier: null,
+        tier_confidence: 'none',
+        flow_video: { credits: null, rawText: '' },
+        flow_music: { credits: null, rawText: '' },
+        ai_studio: {
+          balanceUsd: null,
+          balanceRaw: '',
+          claimPromptDetected: false,
+          claimLabel: '',
+          detectedMonthlyGrantUsd: null,
+        },
+        google_one: { storageUsedTb: null, storageTotalTb: null, storageRaw: '' },
+        needs_human_steps: [],
+      };
+
+      const mergeIdentity = (id) => {
+        if (id?.email && !result.identity.email) {
+          result.identity = { email: id.email, displayName: id.displayName || id.email.split('@')[0] };
+        }
+      };
+
+      const safeEnsureAndSnap = async (existingList, targetUrl) => {
+        let targetTabId = existingList?.[0]?.tabId ?? null;
+        if (targetTabId == null && allowOpenTabs) {
+          try {
+            const ensured = await callBridge('browser_ensure_tab', { url: targetUrl }, 18_000);
+            targetTabId = ensured?.tabId ?? ensured?.id ?? null;
+            if (targetTabId != null) await sleep(1600);
+          } catch {
+            return null;
+          }
+        }
+        if (targetTabId == null) return null;
+        try {
+          return { tabId: targetTabId, snap: await snapshotTab(targetTabId) };
+        } catch {
+          return null;
+        }
+      };
+
+      // 1. Flow Video + Flow Music
+      const flowSnap = await safeEnsureAndSnap(surfaces.flow_video, DEFAULT_FLOW_URL);
+      if (flowSnap?.snap) {
+        if (flowSnap.snap.humanChallenge?.detected) {
+          result.needs_human_steps.push({ surface: 'flow_video', reason: flowSnap.snap.humanChallenge.reason || 'Sign in required' });
+        } else {
+          const fv = parseCreditsFromNodes(flowSnap.snap.nodes);
+          const fm = parseFlowMusicCreditsFromNodes(flowSnap.snap.nodes);
+          if (fv.credits !== null) result.flow_video = { credits: fv.credits, rawText: fv.rawText };
+          if (fm.credits !== null) result.flow_music = { credits: fm.credits, rawText: fm.rawText };
+          mergeIdentity(parseAccountIdentityFromNodes(flowSnap.snap.nodes));
+        }
+      }
+
+      // 2. AI Studio Billing ($10/$40/$100 monthly developer credit + unclaimed prompt)
+      const aiSnap = await safeEnsureAndSnap(surfaces.ai_studio, 'https://aistudio.google.com/billing');
+      if (aiSnap?.snap) {
+        if (aiSnap.snap.humanChallenge?.detected) {
+          result.needs_human_steps.push({ surface: 'ai_studio', reason: aiSnap.snap.humanChallenge.reason || 'Sign in required' });
+        } else {
+          const parsedAi = parseAiStudioBillingFromNodes(aiSnap.snap.nodes);
+          result.ai_studio = {
+            balanceUsd: parsedAi.balanceUsd,
+            balanceRaw: parsedAi.balanceRaw,
+            claimPromptDetected: parsedAi.claimPromptDetected,
+            claimLabel: parsedAi.claimLabel,
+            detectedMonthlyGrantUsd: parsedAi.detectedMonthlyGrantUsd,
+          };
+          if (parsedAi.inferredTier) {
+            result.detected_tier = parsedAi.inferredTier;
+            result.tier_confidence = 'high';
+          }
+          mergeIdentity(parsedAi.identity);
+        }
+      }
+
+      // 3. Google One Plan & Storage (Ultra 5x / Ultra 20x / AI Pro + TB storage)
+      const oneSnap = await safeEnsureAndSnap(surfaces.google_one, 'https://one.google.com/storage');
+      if (oneSnap?.snap) {
+        if (oneSnap.snap.humanChallenge?.detected) {
+          result.needs_human_steps.push({ surface: 'google_one', reason: oneSnap.snap.humanChallenge.reason || 'Sign in required' });
+        } else {
+          const parsedOne = parseGoogleOnePlanFromNodes(oneSnap.snap.nodes);
+          result.google_one = {
+            storageUsedTb: parsedOne.storageUsedTb,
+            storageTotalTb: parsedOne.storageTotalTb,
+            storageRaw: parsedOne.storageRaw,
+          };
+          if (parsedOne.tier && (result.tier_confidence !== 'high' || parsedOne.confidence === 'high')) {
+            result.detected_tier = parsedOne.tier;
+            result.tier_confidence = parsedOne.confidence;
+          }
+          mergeIdentity(parsedOne.identity);
+        }
+      }
+
+      return result;
+    },
+
+    async collectAiStudioMonthlyCredit({ allowOpenTab = true } = {}) {
+      const status = await this.getStatus();
+      if (!status.connected) {
+        return { ok: false, claimed: false, reason: 'Browser bridge is not connected.' };
+      }
+      const surfaces = status.surface_tabs || classifyUltraSurfaceTabs(status.allowlisted_tabs || []);
+      let targetTabId = surfaces.ai_studio?.[0]?.tabId ?? null;
+      if (targetTabId == null && allowOpenTab) {
+        try {
+          const ensured = await callBridge('browser_ensure_tab', { url: 'https://aistudio.google.com/billing' }, 18_000);
+          targetTabId = ensured?.tabId ?? ensured?.id ?? null;
+          if (targetTabId != null) await sleep(1800);
+        } catch (err) {
+          return { ok: false, claimed: false, status: 'needs_human_step', reason: sanitizeBridgeErrorMessage(err.message) };
+        }
+      }
+      if (targetTabId == null) {
+        return { ok: false, claimed: false, status: 'needs_human_step', reason: 'Open aistudio.google.com/billing in Chrome to check and claim your monthly credit.' };
+      }
+      const beforeSnap = await snapshotTab(targetTabId);
+      if (beforeSnap.humanChallenge?.detected) {
+        return { ok: false, claimed: false, status: 'needs_human_step', reason: beforeSnap.humanChallenge.reason || 'Sign in to Google AI Studio first.' };
+      }
+      const before = parseAiStudioBillingFromNodes(beforeSnap.nodes);
+      if (!before.claimPromptDetected || !before.claimRefId) {
+        return {
+          ok: true,
+          claimed: false,
+          already_claimed_or_no_banner: true,
+          balanceUsd: before.balanceUsd,
+          balanceRaw: before.balanceRaw,
+          detectedMonthlyGrantUsd: before.detectedMonthlyGrantUsd,
+          message: 'No unclaimed monthly credit button is currently visible in AI Studio.',
+        };
+      }
+      await callBridge('browser_act', { tabId: targetTabId, action: 'click', refId: before.claimRefId }, 15_000);
+      await sleep(2200);
+      const afterSnap = await snapshotTab(targetTabId);
+      const after = parseAiStudioBillingFromNodes(afterSnap.nodes);
+      return {
+        ok: true,
+        claimed: true,
+        balanceBeforeUsd: before.balanceUsd,
+        balanceAfterUsd: after.balanceUsd,
+        balanceRaw: after.balanceRaw,
+        detectedMonthlyGrantUsd: after.detectedMonthlyGrantUsd || before.detectedMonthlyGrantUsd,
+        claimLabel: before.claimLabel,
+        message: 'Triggered monthly AI Studio credit claim flow.',
       };
     },
 

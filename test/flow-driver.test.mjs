@@ -4,7 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createFlowApiServer } from '../bridge/flow-api-server.mjs';
-import { createGoogleFlowDriver, estimateFlowCredits, parseCreditsFromNodes } from '../bridge/flow-driver.mjs';
+import {
+  classifyUltraSurfaceTabs,
+  createGoogleFlowDriver,
+  estimateFlowCredits,
+  parseAiStudioBillingFromNodes,
+  parseCreditsFromNodes,
+  parseFlowMusicCreditsFromNodes,
+  parseGoogleOnePlanFromNodes,
+} from '../bridge/flow-driver.mjs';
 import { createFlowRecipeHealer } from '../bridge/flow-recipe-healer.mjs';
 
 test('estimateFlowCredits reflects 360p vs 720p credit savings accurately', () => {
@@ -264,4 +272,91 @@ test('createGoogleFlowDriver generates Flow Music (Lyria 3.5) tracks safely via 
   assert.ok(fs.existsSync(outMp3));
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Ultra auto-discovery parsers detect tier, account identity, storage, Flow Music credits, and AI Studio $40/$100 claim banner', async () => {
+  const oneParsed = parseGoogleOnePlanFromNodes([
+    { refId: 'a1', role: 'button', name: 'Google Account: Alex Rivera (alex@agentmine.org)' },
+    { refId: 'a2', role: 'heading', name: 'Google AI Ultra 5x' },
+    { refId: 'a3', role: 'text', name: '1.4 TB of 20 TB used' },
+  ]);
+  assert.equal(oneParsed.tier, 'ultra_5x');
+  assert.equal(oneParsed.storageUsedTb, 1.4);
+  assert.equal(oneParsed.storageTotalTb, 20);
+  assert.equal(oneParsed.identity.email, 'alex@agentmine.org');
+
+  const aiParsed = parseAiStudioBillingFromNodes([
+    { refId: 'b1', role: 'button', name: 'Claim your monthly API credits' },
+    { refId: 'b2', role: 'text', name: '$40/month promotional credits included' },
+    { refId: 'b3', role: 'text', name: 'Available credit balance: $80.00' },
+  ]);
+  assert.equal(aiParsed.balanceUsd, 80);
+  assert.equal(aiParsed.claimPromptDetected, true);
+  assert.equal(aiParsed.claimRefId, 'b1');
+  assert.equal(aiParsed.inferredTier, 'ultra_5x');
+
+  const musicParsed = parseFlowMusicCreditsFromNodes([
+    { refId: 'm1', role: 'text', name: '29,450 Flow Music credits remaining' },
+  ]);
+  assert.equal(musicParsed.credits, 29450);
+
+  const surfaces = classifyUltraSurfaceTabs([
+    { tabId: 1, url: 'https://flow.google.com/project/abc', title: 'Flow' },
+    { tabId: 2, url: 'https://aistudio.google.com/billing', title: 'AI Studio Billing' },
+    { tabId: 3, url: 'https://notebooklm.google.com/notebook/123', title: 'NotebookLM' },
+    { tabId: 4, url: 'https://docs.google.com/videos/d/xyz', title: 'Google Vids' },
+  ]);
+  assert.equal(surfaces.flow_video.length, 1);
+  assert.equal(surfaces.ai_studio.length, 1);
+  assert.equal(surfaces.notebooklm.length, 1);
+  assert.equal(surfaces.google_vids.length, 1);
+
+  const driver = createGoogleFlowDriver({
+    sleep: async () => {},
+    transportCall: async (method, params) => {
+      if (method === 'browser_list_tabs') {
+        return {
+          tabs: [
+            { tabId: 10, url: 'https://flow.google.com/project/xyz', title: 'Flow' },
+            { tabId: 20, url: 'https://aistudio.google.com/billing', title: 'Billing' },
+            { tabId: 30, url: 'https://one.google.com/storage', title: 'Google One' },
+          ],
+        };
+      }
+      if (method === 'browser_snapshot_a11y' && params.tabId === 10) {
+        return { data: { url: 'https://flow.google.com/project/xyz', nodes: [{ refId: 'f1', role: 'text', name: '24,320 AI credits remaining' }] } };
+      }
+      if (method === 'browser_snapshot_a11y' && params.tabId === 20) {
+        return {
+          data: {
+            url: 'https://aistudio.google.com/billing',
+            nodes: [
+              { refId: 'c1', role: 'button', name: 'Claim your monthly API credits' },
+              { refId: 'c2', role: 'text', name: '$100/month included · Available credit balance: $140.00' },
+            ],
+          },
+        };
+      }
+      if (method === 'browser_snapshot_a11y' && params.tabId === 30) {
+        return {
+          data: {
+            url: 'https://one.google.com/storage',
+            nodes: [
+              { refId: 'o1', role: 'button', name: 'Google Account: Studio Two (studio2@agentmine.org)' },
+              { refId: 'o2', role: 'text', name: 'Google AI Ultra 20x · 2.5 TB of 30 TB' },
+            ],
+          },
+        };
+      }
+      return { ok: true };
+    },
+  });
+  const probed = await driver.probeUltraAccount({ allowOpenTabs: false });
+  assert.equal(probed.ok, true);
+  assert.equal(probed.detected_tier, 'ultra_20x');
+  assert.equal(probed.identity.email, 'studio2@agentmine.org');
+  assert.equal(probed.flow_video.credits, 24320);
+  assert.equal(probed.ai_studio.balanceUsd, 140);
+  assert.equal(probed.ai_studio.claimPromptDetected, true);
+  assert.equal(probed.google_one.storageTotalTb, 30);
 });
