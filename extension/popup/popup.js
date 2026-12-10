@@ -1,10 +1,20 @@
-import { analyzeLocalPostNuance } from '../shared/nuance.js';
-
 const RISK_LABELS = {
-  autonomous: { label: 'Autónomo', badge: 'badge-green' },
-  confirm: { label: 'Confirmación 1-clic', badge: 'badge-warn' },
-  blocked: { label: 'Bloqueado', badge: 'badge-red' },
+  autonomous: { label: 'Auto', badge: 'badge-green' },
+  confirm: { label: 'Ask First', badge: 'badge-warn' },
+  blocked: { label: 'Blocked', badge: 'badge-red' },
 };
+
+const GOOGLE_AI_ULTRA_DOMAINS = [
+  'flow.google.com',
+  'labs.google',
+  'aistudio.google.com',
+  'one.google.com',
+  'developers.google.com',
+  'gemini.google.com',
+  'notebooklm.google.com',
+  'docs.google.com',
+  'jules.google.com',
+];
 
 let latestState = null;
 
@@ -19,12 +29,11 @@ function el(id) {
 function render(state) {
   latestState = state;
 
-  // Extension version badge in header + footer + per-tab script version
-  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || 'dev';
+  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.2.0';
   const verBadge = el('ext-version-badge');
   if (verBadge) verBadge.textContent = `v${extVer}`;
   const footerHint = el('footer-hint');
-  if (footerHint) footerHint.textContent = `Browser Bridge v${extVer} · RBAC + Tab Locks activos.`;
+  if (footerHint) footerHint.textContent = `Browser Bridge v${extVer} · Default-deny · Payments blocked.`;
 
   const tabVerBadge = el('current-tab-version');
   if (tabVerBadge) {
@@ -32,24 +41,24 @@ function render(state) {
     if (state.currentTab?.policy?.hostname) {
       tabVerBadge.classList.remove('hidden');
       if (sv === extVer) {
-        tabVerBadge.textContent = `Tab v${sv}`;
+        tabVerBadge.textContent = `Ready`;
         tabVerBadge.className = 'badge badge-info';
-        tabVerBadge.title = 'Esta pestaña ejecuta la última versión de la extensión.';
+        tabVerBadge.title = 'This tab is running the latest Browser Bridge version.';
       } else if (sv) {
-        tabVerBadge.textContent = `Tab v${sv} ⚠`;
+        tabVerBadge.textContent = `Reload tab`;
         tabVerBadge.className = 'badge badge-warn';
-        tabVerBadge.title = `Pestaña en v${sv} (extensión en v${extVer}). Recarga la pestaña (F5).`;
+        tabVerBadge.title = `Tab is on v${sv} (extension is v${extVer}). Refresh tab to update.`;
       } else {
-        tabVerBadge.textContent = 'Sin script (F5)';
+        tabVerBadge.textContent = 'Refresh';
         tabVerBadge.className = 'badge badge-neutral';
-        tabVerBadge.title = 'Pestaña abierta antes de recargar la extensión. Se inyectará al usarla o al pulsar F5.';
+        tabVerBadge.title = 'Tab opened before extension reload. Refresh once if needed.';
       }
     } else {
       tabVerBadge.classList.add('hidden');
     }
   }
 
-  // Cloud Relay & Native Host status
+  // Cloud Relay & Local Native Host status
   const cloudDot = el('cloud-dot');
   const cloudLabel = el('cloud-label');
   if (cloudDot && cloudLabel) {
@@ -62,17 +71,17 @@ function render(state) {
   const label = el('native-label');
   if (state.nativeConnected) {
     dot.className = 'dot dot-on';
-    label.textContent = 'Host activo';
+    label.textContent = 'Local ON';
   } else if (state.cloudConnected) {
     dot.className = 'dot dot-muted';
-    label.textContent = 'Local opc.';
+    label.textContent = 'Local off';
   } else {
     dot.className = 'dot dot-off';
-    label.textContent = 'Sin host';
+    label.textContent = 'Standby';
   }
-  label.title = state.nativeLastError || state.hostName;
+  label.title = state.nativeLastError || state.hostName || 'Local Native Host';
 
-  // Cloud Workspace card
+  // Cloud Workspace controls (inside Advanced accordion)
   const cloudBadge = el('cloud-badge');
   const cloudDisc = el('cloud-disconnected-box');
   const cloudConn = el('cloud-connected-box');
@@ -83,20 +92,20 @@ function render(state) {
     if (isCloudConfigured) {
       cloudDisc.classList.add('hidden');
       cloudConn.classList.remove('hidden');
-      cloudBadge.textContent = state.cloudConnected ? 'Conectado' : 'Reconectando…';
+      cloudBadge.textContent = state.cloudConnected ? 'Connected' : 'Reconnecting…';
       cloudBadge.className = `badge ${state.cloudConnected ? 'badge-green' : 'badge-warn'}`;
-      el('cloud-ws-id').textContent = relayCfg.workspaceId || 'Conectado';
+      el('cloud-ws-id').textContent = relayCfg.workspaceId || 'Connected';
       el('cloud-copy-admin-btn')?.classList.toggle('hidden', !relayCfg.ownerToken);
       el('cloud-copy-token-btn')?.classList.toggle('hidden', !relayCfg.defaultAgentToken);
     } else {
       cloudDisc.classList.remove('hidden');
       cloudConn.classList.add('hidden');
-      cloudBadge.textContent = 'Desconectado';
+      cloudBadge.textContent = 'Disconnected';
       cloudBadge.className = 'badge badge-off';
     }
   }
 
-  // Connected Apps (Browser-Owned Grants: MetaMask / OAuth mental model!)
+  // Connected Apps
   const appsSec = el('connected-apps-section');
   const appsList = el('connected-apps-list');
   const apps = Array.isArray(state.connectedApps) ? state.connectedApps : [];
@@ -118,14 +127,14 @@ function render(state) {
       const sub = document.createElement('div');
       sub.className = 'muted small';
       sub.style.wordBreak = 'break-all';
-      sub.textContent = `${(app.domains || []).join(', ')} · ${app.role || 'operator'}`;
+      sub.textContent = `${(app.domains || []).length} site(s) · ${app.role || 'operator'}`;
       info.append(title, sub);
 
       const revBtn = document.createElement('button');
       revBtn.type = 'button';
       revBtn.className = 'btn btn-danger';
       revBtn.style.cssText = 'font-size:11px;padding:4px 8px;flex-shrink:0;';
-      revBtn.textContent = 'Revocar';
+      revBtn.textContent = 'Revoke';
       revBtn.addEventListener('click', async () => {
         revBtn.disabled = true;
         await sendBg({ type: 'abb_revoke_connected_app', appId: app.id });
@@ -139,7 +148,7 @@ function render(state) {
 
   // Global pause button
   const pauseBtn = el('global-pause-btn');
-  pauseBtn.textContent = state.globalPaused ? 'Reanudar agentes' : 'Pausar agentes';
+  pauseBtn.textContent = state.globalPaused ? '▶ Resume' : '⏸ Pause';
 
   // Pending 1-click approvals
   const approvalsSec = el('approvals-section');
@@ -155,7 +164,7 @@ function render(state) {
 
     const title = document.createElement('div');
     title.className = 'approval-title';
-    title.textContent = item.agentName ? `${item.title} (${item.agentName} · ${item.agentRole || 'agent'})` : item.title;
+    title.textContent = item.agentName ? `${item.title} (${item.agentName})` : item.title;
     card.appendChild(title);
 
     const summary = document.createElement('p');
@@ -175,7 +184,7 @@ function render(state) {
 
     const denyBtn = document.createElement('button');
     denyBtn.className = 'btn btn-danger';
-    denyBtn.textContent = 'Rechazar';
+    denyBtn.textContent = 'Reject';
     denyBtn.addEventListener('click', async () => {
       await sendBg({ type: 'abb_resolve_approval', approvalId: item.id, approved: false });
       await refresh();
@@ -183,7 +192,7 @@ function render(state) {
 
     const okBtn = document.createElement('button');
     okBtn.className = 'btn btn-approve';
-    okBtn.textContent = 'Aprobar 1-clic';
+    okBtn.textContent = 'Approve';
     okBtn.addEventListener('click', async () => {
       await sendBg({ type: 'abb_resolve_approval', approvalId: item.id, approved: true });
       await refresh();
@@ -208,7 +217,7 @@ function render(state) {
 
     const title = document.createElement('div');
     title.className = 'approval-title';
-    title.textContent = `Paso humano: ${step.reason}`;
+    title.textContent = `Human step: ${step.reason}`;
     card.appendChild(title);
 
     const desc = document.createElement('p');
@@ -221,14 +230,14 @@ function render(state) {
 
     const focusBtn = document.createElement('button');
     focusBtn.className = 'btn btn-secondary';
-    focusBtn.textContent = 'Ver pestaña';
+    focusBtn.textContent = 'Open Tab';
     focusBtn.addEventListener('click', async () => {
       await sendBg({ type: 'abb_focus_tab', tabId: step.tabId });
     });
 
     const resumeBtn = document.createElement('button');
     resumeBtn.className = 'btn btn-approve';
-    resumeBtn.textContent = 'Reanudar';
+    resumeBtn.textContent = 'Resume';
     resumeBtn.addEventListener('click', async () => {
       await sendBg({ type: 'abb_resolve_human_step', stepId: step.id, resumed: true });
       await refresh();
@@ -239,7 +248,7 @@ function render(state) {
     humanList.appendChild(card);
   }
 
-  // Current Tab section
+  // Current Site section
   const tab = state.currentTab;
   const hostEl = el('current-host');
   const reasonEl = el('current-reason');
@@ -248,9 +257,9 @@ function render(state) {
   const toggleEl = el('current-enable-toggle');
 
   if (!tab || !tab.policy || !tab.policy.hostname) {
-    hostEl.textContent = 'Pestaña del navegador (no web)';
-    reasonEl.textContent = 'Abre una web http/https para gestionar su política.';
-    badgeEl.textContent = 'Inactiva';
+    hostEl.textContent = 'Browser page (not a website)';
+    reasonEl.textContent = 'Open any http/https website to configure permissions.';
+    badgeEl.textContent = 'Inactive';
     badgeEl.className = 'badge badge-off';
     controlsEl.classList.add('hidden');
   } else {
@@ -259,7 +268,7 @@ function render(state) {
     const entry = state.allowlist[policy.hostname];
 
     if (policy.hardBlocked) {
-      badgeEl.textContent = 'Bloqueado (Política)';
+      badgeEl.textContent = 'Protected';
       badgeEl.className = 'badge badge-red';
       reasonEl.textContent = policy.reason;
       controlsEl.classList.add('hidden');
@@ -270,19 +279,19 @@ function render(state) {
       toggleEl.checked = enabled;
 
       if (!enabled) {
-        badgeEl.textContent = 'Inactiva';
+        badgeEl.textContent = 'Inactive';
         badgeEl.className = 'badge badge-off';
-        reasonEl.textContent = 'Inactiva por defecto. Activa el interruptor para permitir agentes.';
+        reasonEl.textContent = 'Blocked by default. Toggle on to allow connected tools on this site.';
       } else {
         const meta = RISK_LABELS[level] || RISK_LABELS.confirm;
         badgeEl.textContent = meta.label;
         badgeEl.className = `badge ${meta.badge}`;
         reasonEl.textContent =
           level === 'autonomous'
-            ? 'Verde: lectura ARIA y ejecución autónoma según rol RBAC (publicar siempre pide 1-clic).'
+            ? 'Auto: allows reading UI state and running approved workflows.'
             : level === 'confirm'
-              ? 'Amarillo: requiere aprobación 1-clic para acciones de escritura o clic.'
-              : 'Rojo: dominio bloqueado explícitamente para agentes.';
+              ? 'Ask First: prompts for 1-click confirmation before clicking or typing.'
+              : 'Blocked: disabled for all agents on this site.';
       }
 
       for (const btn of document.querySelectorAll('#current-risk-group .risk-btn')) {
@@ -297,10 +306,20 @@ function render(state) {
   const entries = Object.entries(state.allowlist || {}).sort((a, b) => a[0].localeCompare(b[0]));
   el('allowlist-count').textContent = String(entries.length);
 
+  // Update 1-click Google AI Ultra bundle button state
+  const ultraBtn = el('enable-ultra-bundle-btn');
+  if (ultraBtn) {
+    const enabledCount = GOOGLE_AI_ULTRA_DOMAINS.filter((d) => state.allowlist?.[d]?.enabled).length;
+    ultraBtn.textContent =
+      enabledCount === GOOGLE_AI_ULTRA_DOMAINS.length
+        ? '✅ Google AI Ultra Bundle Active (9/9)'
+        : `💎 Enable Google AI Ultra (${enabledCount}/9 active)`;
+  }
+
   if (entries.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'muted small';
-    empty.textContent = 'Sin dominios activos todavía. Agrega x.com, labs.google o activa la pestaña actual.';
+    empty.textContent = 'No allowed sites yet. Click Enable Google AI Ultra above or add a domain.';
     listEl.appendChild(empty);
   } else {
     for (const [host, cfg] of entries) {
@@ -310,7 +329,7 @@ function render(state) {
       const chk = document.createElement('input');
       chk.type = 'checkbox';
       chk.checked = Boolean(cfg.enabled);
-      chk.title = 'Activar/desactivar dominio';
+      chk.title = 'Enable or disable site';
       chk.addEventListener('change', async () => {
         await sendBg({ type: 'abb_set_domain', domain: host, enabled: chk.checked, level: cfg.level });
         await refresh();
@@ -323,9 +342,9 @@ function render(state) {
       const sel = document.createElement('select');
       sel.className = 'row-select';
       for (const [val, txt] of [
-        ['autonomous', 'Autónomo'],
-        ['confirm', '1-clic'],
-        ['blocked', 'Bloqueado'],
+        ['autonomous', 'Auto'],
+        ['confirm', 'Ask First'],
+        ['blocked', 'Blocked'],
       ]) {
         const opt = document.createElement('option');
         opt.value = val;
@@ -341,7 +360,7 @@ function render(state) {
       const del = document.createElement('button');
       del.className = 'icon-btn';
       del.textContent = '✕';
-      del.title = 'Eliminar de allowlist';
+      del.title = 'Remove site';
       del.addEventListener('click', async () => {
         await sendBg({ type: 'abb_remove_domain', domain: host });
         await refresh();
@@ -367,8 +386,6 @@ el('open-sidepanel-btn')?.addEventListener('click', () => {
       .create({ url: chrome.runtime.getURL('sidepanel/sidepanel.html') })
       .catch(() => {});
 
-  // Must invoke chrome.sidePanel.open() synchronously inside the user-click gesture
-  // (calling it asynchronously from the Service Worker loses the user gesture in Chrome MV3).
   if (chrome.sidePanel?.open && Number.isInteger(windowId)) {
     chrome.sidePanel
       .open({ windowId })
@@ -387,7 +404,7 @@ el('cloud-create-btn')?.addEventListener('click', async (ev) => {
   const errEl = el('cloud-error');
   errEl.classList.add('hidden');
   btn.disabled = true;
-  btn.textContent = 'Creando workspace…';
+  btn.textContent = 'Creating workspace…';
   try {
     const res = await sendBg({
       type: 'abb_cloud_create_workspace',
@@ -396,17 +413,17 @@ el('cloud-create-btn')?.addEventListener('click', async (ev) => {
       browserName: navigator.userAgent.includes('Brave') ? 'Brave Browser' : 'Chrome Browser',
     });
     if (!res?.ok) {
-      errEl.textContent = res?.error || 'No se pudo crear el workspace en bridge.agentmine.org.';
+      errEl.textContent = res?.error || 'Could not create workspace on bridge.agentmine.org.';
       errEl.classList.remove('hidden');
     } else {
       await refresh();
     }
   } catch (err) {
-    errEl.textContent = err?.message || 'Error de red conectando a bridge.agentmine.org.';
+    errEl.textContent = err?.message || 'Network error connecting to bridge.agentmine.org.';
     errEl.classList.remove('hidden');
   } finally {
     btn.disabled = false;
-    btn.textContent = '⚡ Crear Workspace en 1 clic';
+    btn.textContent = '⚡ Create Cloud Workspace (1 Click)';
   }
 });
 
@@ -419,7 +436,7 @@ el('cloud-pair-form')?.addEventListener('submit', async (e) => {
   if (!token) return;
   const res = await sendBg({ type: 'abb_cloud_connect', browserToken: token });
   if (!res?.ok) {
-    errEl.textContent = res?.error || 'Token inválido.';
+    errEl.textContent = res?.error || 'Invalid token.';
     errEl.classList.remove('hidden');
     return;
   }
@@ -433,8 +450,8 @@ el('cloud-copy-admin-btn')?.addEventListener('click', async (ev) => {
   if (!token) return;
   try {
     await navigator.clipboard.writeText(token);
-    ev.currentTarget.textContent = '✓ Admin copiado';
-    setTimeout(() => { ev.currentTarget.textContent = '👑 Token Admin'; }, 1400);
+    ev.currentTarget.textContent = '✓ Copied';
+    setTimeout(() => { ev.currentTarget.textContent = '👑 Admin'; }, 1400);
   } catch {}
 });
 
@@ -444,15 +461,15 @@ el('cloud-copy-token-btn')?.addEventListener('click', async (ev) => {
   if (!token) return;
   try {
     await navigator.clipboard.writeText(token);
-    ev.currentTarget.textContent = '✓ Agente copiado';
-    setTimeout(() => { ev.currentTarget.textContent = '🤖 Token Agente'; }, 1400);
+    ev.currentTarget.textContent = '✓ Copied';
+    setTimeout(() => { ev.currentTarget.textContent = '🤖 Agent'; }, 1400);
   } catch {}
 });
 
 el('cloud-copy-mcp-btn')?.addEventListener('click', async (ev) => {
   const relay = latestState?.cloudRelay || {};
   const origin = (relay.relayOrigin || 'https://bridge.agentmine.org').replace(/\/$/, '');
-  const token = relay.defaultAgentToken || relay.ownerToken || '<TU_AGENT_TOKEN>';
+  const token = relay.defaultAgentToken || relay.ownerToken || '<YOUR_AGENT_TOKEN>';
   const cfg = JSON.stringify(
     {
       mcpServers: {
@@ -467,7 +484,7 @@ el('cloud-copy-mcp-btn')?.addEventListener('click', async (ev) => {
   );
   try {
     await navigator.clipboard.writeText(cfg);
-    ev.currentTarget.textContent = '✓ Copiado';
+    ev.currentTarget.textContent = '✓ Copied';
     setTimeout(() => { ev.currentTarget.textContent = '📋 MCP JSON'; }, 1400);
   } catch {}
 });
@@ -512,24 +529,12 @@ for (const btn of document.querySelectorAll('#current-risk-group .risk-btn')) {
   });
 }
 
-const GOOGLE_AI_ULTRA_DOMAINS = [
-  'flow.google.com',
-  'labs.google',
-  'aistudio.google.com',
-  'one.google.com',
-  'developers.google.com',
-  'gemini.google.com',
-  'notebooklm.google.com',
-  'docs.google.com',
-  'jules.google.com',
-];
-
 el('enable-ultra-bundle-btn')?.addEventListener('click', async () => {
   const btn = el('enable-ultra-bundle-btn');
   const errEl = el('add-domain-error');
   errEl.classList.add('hidden');
   btn.disabled = true;
-  btn.textContent = '⏳ Enabling 9 Google AI domains…';
+  btn.textContent = '⏳ Enabling 9 Google AI sites…';
   try {
     for (const domain of GOOGLE_AI_ULTRA_DOMAINS) {
       await sendBg({
@@ -540,11 +545,9 @@ el('enable-ultra-bundle-btn')?.addEventListener('click', async () => {
       });
     }
     await refresh();
-    btn.textContent = '✅ Google AI Ultra Bundle Enabled (9/9)';
   } catch (err) {
-    errEl.textContent = err?.message || 'Could not enable Google AI Ultra domains.';
+    errEl.textContent = err?.message || 'Could not enable Google AI Ultra sites.';
     errEl.classList.remove('hidden');
-    btn.textContent = '💎 Enable Google AI Ultra Bundle (9 domains)';
   } finally {
     btn.disabled = false;
   }
@@ -567,7 +570,7 @@ el('add-domain-form').addEventListener('submit', async (e) => {
     level,
   });
   if (!res?.ok) {
-    errEl.textContent = res?.error || 'No se pudo agregar el dominio.';
+    errEl.textContent = res?.error || 'Could not add domain.';
     errEl.classList.remove('hidden');
     return;
   }
@@ -583,56 +586,6 @@ el('global-pause-btn').addEventListener('click', async () => {
 el('stop-all-btn').addEventListener('click', async () => {
   await sendBg({ type: 'abb_stop_all' });
   await refresh();
-});
-
-let lastNuanceResult = null;
-el('nuance-run-btn')?.addEventListener('click', async () => {
-  const inputEl = el('nuance-input');
-  const outEl = el('nuance-out');
-  let text = (inputEl?.value || '').trim();
-  const title = latestState?.currentTab?.title || '';
-  const url = latestState?.currentTab?.url || '';
-
-  if (!text && latestState?.currentTab?.tabId && latestState?.currentTab?.policy?.allowed) {
-    try {
-      const snap = await sendBg({
-        type: 'abb_local_rpc',
-        method: 'browser_snapshot_a11y',
-        params: { tabId: latestState.currentTab.tabId, maxNodes: 140 },
-      });
-      const nodes = snap?.result?.nodes || snap?.result?.data?.nodes || [];
-      text = nodes
-        .map((n) => String(n?.name || n?.value || '').trim())
-        .filter((s) => s.length >= 12 && s !== '[REDACTED_SECRET_FIELD]')
-        .slice(0, 14)
-        .join(' ');
-    } catch {
-      // Fallback to title/manual input
-    }
-  }
-
-  lastNuanceResult = analyzeLocalPostNuance({ text: text || title, title, url });
-  el('nuance-true').textContent = lastNuanceResult.whatsTrue;
-  el('nuance-missing').textContent = lastNuanceResult.whatsMissing;
-  outEl.classList.remove('hidden');
-});
-
-el('nuance-copy-reply')?.addEventListener('click', async (ev) => {
-  if (!lastNuanceResult?.reply) return;
-  try {
-    await navigator.clipboard.writeText(lastNuanceResult.reply);
-    ev.currentTarget.textContent = '✓ Copiado';
-    setTimeout(() => { ev.currentTarget.textContent = '📋 Copiar respuesta'; }, 1200);
-  } catch {}
-});
-
-el('nuance-copy-script')?.addEventListener('click', async (ev) => {
-  if (!lastNuanceResult?.script35s) return;
-  try {
-    await navigator.clipboard.writeText(lastNuanceResult.script35s);
-    ev.currentTarget.textContent = '✓ Copiado';
-    setTimeout(() => { ev.currentTarget.textContent = '🎬 Copiar guion 35s'; }, 1200);
-  } catch {}
 });
 
 el('reconnect-btn').addEventListener('click', async () => {

@@ -1260,13 +1260,13 @@
 
       const badge = document.createElement('div');
       badge.className = 'badge';
-      badge.textContent = `🛡️ Browser Bridge v${EXT_VERSION} · Permiso en 1 clic`;
+      badge.textContent = `🛡️ Browser Bridge v${EXT_VERSION} · 1-Click Approval`;
 
       const h2 = document.createElement('h2');
-      h2.textContent = `¿Permitir que ${appName} maneje Google Flow?`;
+      h2.textContent = `Allow ${appName} to access ${allowDomains.length} site${allowDomains.length === 1 ? '' : 's'}?`;
 
       const desc = document.createElement('p');
-      desc.textContent = `${requesterOrigin} solicita conectar este navegador para generar videos automáticamente en la pestaña autorizada y recibir el MP4 resultante.`;
+      desc.textContent = `${requesterOrigin} is requesting permission to connect with your Chrome profile strictly on the sites listed below.`;
 
       const box = document.createElement('div');
       box.className = 'box';
@@ -1275,7 +1275,7 @@
       r1.className = 'row';
       const l1 = document.createElement('span');
       l1.className = 'lbl';
-      l1.textContent = 'Dominio autorizado';
+      l1.textContent = 'Allowed sites';
       const v1 = document.createElement('span');
       v1.className = 'val';
       v1.textContent = allowDomains.join(', ');
@@ -1285,7 +1285,7 @@
       r2.className = 'row';
       const l2 = document.createElement('span');
       l2.className = 'lbl';
-      l2.textContent = 'App solicitante';
+      l2.textContent = 'Requesting app';
       const v2 = document.createElement('span');
       v2.className = 'val';
       v2.textContent = requesterOrigin;
@@ -1295,7 +1295,7 @@
 
       const safe = document.createElement('div');
       safe.className = 'safe';
-      safe.textContent = '🔒 Solo se autoriza ese dominio. Nunca accede a otras pestañas, contraseñas, pagos ni banca. Puedes pausar o desconectar en 1 clic desde la extensión.';
+      safe.textContent = '🔒 Only these sites are enabled. Other tabs, passwords, payments, and banking remain permanently blocked. Pause or revoke anytime in 1 click.';
 
       const actions = document.createElement('div');
       actions.className = 'actions';
@@ -1303,12 +1303,12 @@
       const denyBtn = document.createElement('button');
       denyBtn.type = 'button';
       denyBtn.className = 'deny';
-      denyBtn.textContent = 'Cancelar';
+      denyBtn.textContent = 'Cancel';
 
       const okBtn = document.createElement('button');
       okBtn.type = 'button';
       okBtn.className = 'approve';
-      okBtn.textContent = openUrl ? '✅ Doy permiso y abrir pestaña' : '✅ Doy permiso';
+      okBtn.textContent = '✅ Allow Access';
 
       const cleanup = (result) => {
         pairingModalOpen = false;

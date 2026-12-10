@@ -1,21 +1,21 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Autonomous Browser Bridge</title>
+    <title>AgentMine Browser Bridge</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <header class="header">
       <div class="brand">
-        <img src="../icons/icon48.png" alt="Logo" class="logo" />
+        <img src="../icons/icon48.png" alt="AgentMine Logo" class="logo" />
         <div>
           <h1 style="display:flex;align-items:center;gap:6px;">
             Browser Bridge
-            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v—</span>
+            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.2.0</span>
           </h1>
-          <p class="subtitle">Multi-Agente · RBAC · MCP</p>
+          <p class="subtitle">Default-Deny AI Bridge</p>
         </div>
       </div>
       <div class="native-status">
@@ -23,20 +23,19 @@
         <span id="cloud-label">Cloud</span>
         <span style="opacity:0.35;">|</span>
         <span id="native-dot" class="dot dot-off"></span>
-        <span id="native-label">Sin host</span>
-        <button id="reconnect-btn" class="icon-btn" title="Reconectar Relay y Native Host">↻</button>
+        <span id="native-label">Standby</span>
+        <button id="reconnect-btn" class="icon-btn" title="Refresh connection">↻</button>
       </div>
     </header>
 
     <section class="control-bar">
-      <button id="open-sidepanel-btn" class="btn btn-primary" style="grid-column:1/-1;">🤖 Abrir Asistente IA (API Key / OAuth / Ollama)</button>
-      <button id="global-pause-btn" class="btn btn-secondary">Pausar agentes</button>
-      <button id="stop-all-btn" class="btn btn-danger">Detener todo</button>
+      <button id="global-pause-btn" class="btn btn-secondary">⏸ Pause</button>
+      <button id="stop-all-btn" class="btn btn-danger">🛑 Stop All</button>
     </section>
 
     <section id="approvals-section" class="card card-warn hidden">
       <div class="section-head">
-        <h2>Confirmaciones 1-clic</h2>
+        <h2>1-Click Confirmations</h2>
         <span id="approvals-count" class="badge badge-warn">0</span>
       </div>
       <div id="approvals-list" class="stack"></div>
@@ -44,7 +43,7 @@
 
     <section id="human-section" class="card card-info hidden">
       <div class="section-head">
-        <h2>Paso humano requerido</h2>
+        <h2>Human Step Needed</h2>
         <span id="human-count" class="badge badge-info">0</span>
       </div>
       <div id="human-list" class="stack"></div>
@@ -52,7 +51,7 @@
 
     <section id="connected-apps-section" class="card hidden">
       <div class="section-head">
-        <h2>🔗 Apps conectadas</h2>
+        <h2>🔗 Connected Apps</h2>
         <span id="connected-apps-count" class="badge badge-green">0</span>
       </div>
       <div id="connected-apps-list" class="stack"></div>
@@ -60,10 +59,10 @@
 
     <section class="card" id="current-tab-card">
       <div class="section-head">
-        <h2>Pestaña actual</h2>
+        <h2>This Site</h2>
         <div style="display:flex;align-items:center;gap:5px;">
           <span id="current-tab-version" class="badge badge-neutral hidden" style="text-transform:none;"></span>
-          <span id="current-policy-badge" class="badge badge-off">Inactiva</span>
+          <span id="current-policy-badge" class="badge badge-off">Inactive</span>
         </div>
       </div>
       <div id="current-host" class="host-name">—</div>
@@ -71,19 +70,19 @@
 
       <div id="current-controls" class="current-controls hidden">
         <label class="toggle-row">
-          <span>Permitir agente en este dominio</span>
+          <span>Allow on this site</span>
           <input type="checkbox" id="current-enable-toggle" />
         </label>
 
         <div class="risk-group" id="current-risk-group">
           <button type="button" class="risk-btn risk-green" data-level="autonomous">
-            <span class="risk-dot"></span>Autónomo
+            <span class="risk-dot"></span>Auto
           </button>
           <button type="button" class="risk-btn risk-yellow" data-level="confirm">
-            <span class="risk-dot"></span>1-clic
+            <span class="risk-dot"></span>Ask First
           </button>
           <button type="button" class="risk-btn risk-red" data-level="blocked">
-            <span class="risk-dot"></span>Bloqueado
+            <span class="risk-dot"></span>Blocked
           </button>
         </div>
       </div>
@@ -91,23 +90,23 @@
 
     <section class="card">
       <div class="section-head">
-        <h2>Domain Allowlist</h2>
+        <h2>Allowed Sites</h2>
         <span id="allowlist-count" class="badge badge-neutral">0</span>
       </div>
       <button type="button" id="enable-ultra-bundle-btn" class="btn btn-approve" style="width:100%;margin-bottom:8px;">
-        💎 Enable Google AI Ultra Bundle (9 domains)
+        💎 Enable Google AI Ultra (9 sites)
       </button>
       <form id="add-domain-form" class="add-form">
         <input
           id="add-domain-input"
           type="text"
-          placeholder="ej. x.com, labs.google"
+          placeholder="e.g., flow.google.com"
           autocomplete="off"
         />
-        <select id="add-domain-level" aria-label="Nivel de riesgo">
-          <option value="autonomous">Autónomo</option>
-          <option value="confirm" selected>1-clic</option>
-          <option value="blocked">Bloqueado</option>
+        <select id="add-domain-level" aria-label="Permission mode">
+          <option value="autonomous">Auto</option>
+          <option value="confirm" selected>Ask First</option>
+          <option value="blocked">Blocked</option>
         </select>
         <button type="submit" class="btn btn-primary">+</button>
       </form>
@@ -115,72 +114,50 @@
       <div id="allowlist-list" class="allowlist"></div>
     </section>
 
-    <section class="card" id="cloud-card">
-      <div class="section-head">
-        <h2>☁ Cloud Relay &amp; Multi-Admin</h2>
-        <span id="cloud-badge" class="badge badge-off">Desconectado</span>
-      </div>
-      <p class="muted small">
-        Conecta este navegador a <code>bridge.agentmine.org</code> para dar acceso MCP/API con roles RBAC a agentes externos sin instalar Native Host.
-      </p>
+    <details class="card" id="advanced-card">
+      <summary style="cursor:pointer;font-size:12px;font-weight:700;color:#cbd5e1;list-style:none;display:flex;align-items:center;justify-content:space-between;">
+        <span>⚙️ Advanced · Cloud Relay, MCP &amp; AI Panel</span>
+        <span id="cloud-badge" class="badge badge-off">Disconnected</span>
+      </summary>
 
-      <div id="cloud-disconnected-box" class="stack">
-        <button type="button" id="cloud-create-btn" class="btn btn-approve">⚡ Crear Workspace en 1 clic</button>
-        <form id="cloud-pair-form" class="add-form">
-          <input
-            id="cloud-token-input"
-            type="password"
-            placeholder="O pega token de navegador (abb_ext_...)"
-            autocomplete="off"
-          />
-          <button type="submit" class="btn btn-secondary">Unir</button>
-        </form>
-        <p id="cloud-error" class="error-text hidden"></p>
-      </div>
+      <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+        <button id="open-sidepanel-btn" class="btn btn-primary" style="width:100%;">🤖 Open AI Side Panel</button>
 
-      <div id="cloud-connected-box" class="stack hidden">
-        <div class="muted small">
-          Workspace: <strong id="cloud-ws-id" style="color:var(--text);">—</strong>
+        <p class="muted small" style="margin:2px 0;">
+          Link this browser to <code>bridge.agentmine.org</code> for encrypted remote control or MCP/API access.
+        </p>
+
+        <div id="cloud-disconnected-box" class="stack">
+          <button type="button" id="cloud-create-btn" class="btn btn-approve">⚡ Create Cloud Workspace (1 Click)</button>
+          <form id="cloud-pair-form" class="add-form">
+            <input
+              id="cloud-token-input"
+              type="password"
+              placeholder="Or paste browser token (abb_ext_...)"
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-secondary">Link</button>
+          </form>
+          <p id="cloud-error" class="error-text hidden"></p>
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" id="cloud-console-btn" class="btn btn-primary" style="flex:1;font-size:11px;">🛡️ Consola Admin</button>
-          <button type="button" id="cloud-copy-admin-btn" class="btn btn-approve hidden" style="flex:1;font-size:11px;" title="Copia tu Token Owner/Admin (abb_usr_...) para administrar en la Consola">👑 Token Admin</button>
-          <button type="button" id="cloud-copy-token-btn" class="btn btn-secondary hidden" style="flex:1;font-size:11px;" title="Copia el Token del Agente MCP por defecto (abb_agt_..., rol analyst solo lectura)">🤖 Token Agente</button>
-          <button type="button" id="cloud-copy-mcp-btn" class="btn btn-secondary" style="flex:1;font-size:11px;">📋 MCP JSON</button>
-          <button type="button" id="cloud-disconnect-btn" class="btn btn-danger" style="font-size:11px;">Salir</button>
-        </div>
-      </div>
-    </section>
 
-    <section class="card" id="nuance-card">
-      <div class="section-head">
-        <h2>⚖️ Contra-Ruido con Matiz</h2>
-        <span class="badge badge-info">Solo lectura</span>
-      </div>
-      <p class="muted small" style="margin:0 0 6px;">
-        Analiza el post visible (o pega texto) para separar verdad vs. sesgo y redactar una respuesta empática o guion de 35s. Nunca publica solo.
-      </p>
-      <textarea
-        id="nuance-input"
-        rows="2"
-        placeholder="Opcional: pega aquí el post o déjalo vacío para leer la pestaña activa…"
-        style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:11.5px;resize:vertical;box-sizing:border-box;"
-      ></textarea>
-      <div style="display:flex;gap:6px;margin-top:6px;">
-        <button type="button" id="nuance-run-btn" class="btn btn-primary" style="flex:1;">⚖️ Analizar con matiz</button>
-      </div>
-      <div id="nuance-out" class="hidden" style="margin-top:8px;font-size:11.5px;display:flex;flex-direction:column;gap:6px;">
-        <div><strong style="color:#6ee7b7;">✓ Parte válida:</strong> <span id="nuance-true"></span></div>
-        <div><strong style="color:#fcd34d;">⚖️ Matiz faltante:</strong> <span id="nuance-missing"></span></div>
-        <div style="display:flex;gap:6px;margin-top:2px;">
-          <button type="button" id="nuance-copy-reply" class="btn btn-secondary" style="flex:1;font-size:11px;">📋 Copiar respuesta</button>
-          <button type="button" id="nuance-copy-script" class="btn btn-secondary" style="flex:1;font-size:11px;">🎬 Copiar guion 35s</button>
+        <div id="cloud-connected-box" class="stack hidden">
+          <div class="muted small">
+            Workspace: <strong id="cloud-ws-id" style="color:var(--text);">—</strong>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" id="cloud-console-btn" class="btn btn-primary" style="flex:1;font-size:11px;">🛡️ Console</button>
+            <button type="button" id="cloud-copy-admin-btn" class="btn btn-approve hidden" style="flex:1;font-size:11px;" title="Copy Admin Token (abb_usr_...)">👑 Admin</button>
+            <button type="button" id="cloud-copy-token-btn" class="btn btn-secondary hidden" style="flex:1;font-size:11px;" title="Copy Agent Token (abb_agt_...)">🤖 Agent</button>
+            <button type="button" id="cloud-copy-mcp-btn" class="btn btn-secondary" style="flex:1;font-size:11px;">📋 MCP JSON</button>
+            <button type="button" id="cloud-disconnect-btn" class="btn btn-danger" style="font-size:11px;">Disconnect</button>
+          </div>
         </div>
       </div>
-    </section>
+    </details>
 
     <footer class="footer">
-      <span id="footer-hint">Inactiva por defecto · RBAC + Tab Locks activos.</span>
+      <span id="footer-hint">Default-deny · Payments &amp; banking permanently blocked.</span>
     </footer>
 
     <script type="module" src="popup.js"></script>
