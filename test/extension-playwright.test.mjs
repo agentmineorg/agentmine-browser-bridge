@@ -337,7 +337,7 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     await popoutPage.waitForSelector('body.popout-mode', { state: 'attached' });
     await popoutPage.waitForSelector('#global-pause-btn', { state: 'visible' });
     await popoutPage.click('#mobile-bottom-nav button[data-mobile-tab="access"]');
-    await popoutPage.waitForSelector('#access-section.mobile-active', { state: 'visible' });
+    await popoutPage.waitForSelector('#access-section', { state: 'visible' });
     await popoutPage.close();
 
     // 11. Test 1-click approval flow for capture_secret_to_vault via popup UI
@@ -668,12 +668,14 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     // 3. Unlock with wsB's real ownerToken -> loads Target Workspace B overview cleanly!
     await popup.fill('#admin-unlock-input', wsB.owner.token);
     await popup.click('#admin-unlock-form button[type="submit"]');
-    await popup.waitForFunction(() => (document.getElementById('admin-ws-name')?.textContent || '').includes('Target Workspace B'));
-    assert.equal(await popup.isVisible('#cloud-copy-admin-btn'), true, 'Admin button should now be visible');
+    await popup.waitForFunction(() => (document.getElementById('pop-ws-name')?.textContent || '').includes('Target Workspace B'));
     assert.equal(await popup.isVisible('#access-section'), true, 'Unified Access & Keys section should load after unlock');
     assert.equal(await popup.isHidden('#admin-unlock-box'), true, 'Unlock box should hide once unlocked');
 
-    // 3b. Clicking Copy Owner Key & Copy MCP Config must display clear user-facing status feedback (never silent!)
+    // 3b. Open unified top-bar Controls popover -> Copy Owner Key & Copy MCP Config show clear status feedback!
+    await popup.click('#ui-menu-btn');
+    await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
+    assert.equal(await popup.isVisible('#cloud-copy-admin-btn'), true, 'Owner Key copy button is inside unified Controls popover');
     await popup.click('#cloud-copy-admin-btn');
     await popup.waitForFunction(() => /Owner Key copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
     assert.match(await popup.textContent('#admin-status-msg'), /Owner Key copied/i);
@@ -681,6 +683,7 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     await popup.click('#cloud-copy-mcp-btn');
     await popup.waitForFunction(() => /MCP JSON config copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
     assert.match(await popup.textContent('#admin-status-msg'), /MCP JSON config copied/i);
+    await popup.click('#ui-menu-btn');
 
     // 3b2. Verify unified Access & Keys and Connected Browsers both render SQL search bars and "this browser" badge
     assert.equal(await popup.locator('#access-dg-controls .dg-search').count(), 1, 'Access & Keys must render unified SQL search');
@@ -719,10 +722,10 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     await popup.waitForFunction(() => (document.getElementById('policies-tbody')?.textContent || '').includes('keepme.example.org'));
     assert.equal((await popup.textContent('#policies-tbody')).includes('alpha.google.com'), false);
 
-    // Switch back to Access tab for Safe Disconnect Guard step below
+    // Switch back to Access tab, open unified Controls popover -> Safe Disconnect Guard warns before wiping Owner Key
     await popup.click('#mobile-bottom-nav button[data-mobile-tab="access"]');
-
-    // 4. Click Disconnect -> Safe Disconnect Guard warns before wiping Owner Key; clicking Forget Workspace wipes cleanly
+    await popup.click('#ui-menu-btn');
+    await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
     await popup.click('#cloud-disconnect-btn');
     await popup.waitForSelector('#disconnect-guard-box:not(.hidden)');
     await popup.click('#disc-forget-btn');

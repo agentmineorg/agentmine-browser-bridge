@@ -384,7 +384,7 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
   let currentPerms = { isAdmin: false, canPairBrowser: false };
   let bannerTimer = null;
   let auditDebounce = null;
-  let activeTab = isExt ? "sites" : "access";
+  let activeTab = "sites";
   const tableStates = {
     access: { search: "", role: "", status: "", domain: "", sortBy: "", sortDir: "asc", sortBy2: "", sortDir2: "asc", groupBy: "", page: 1, pageSize: 10, drawer: false, selected: /* @__PURE__ */ new Set(), confirmAct: null },
     browsers: { search: "", status: "", sortBy: "", sortDir: "desc", sortBy2: "", sortDir2: "asc", groupBy: "", page: 1, pageSize: 10, drawer: false, selected: /* @__PURE__ */ new Set(), confirmAct: null },
@@ -2009,18 +2009,20 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       b.classList.toggle("active", Boolean(entry && entry.level === b.dataset.level));
     });
     const hasWs = Boolean(cloud.workspaceId);
-    $("cloud-disconnected-box")?.classList.toggle("hidden", hasWs);
-    $("cloud-connected-box")?.classList.toggle("hidden", !hasWs);
-    $("cloud-ws-id-pill")?.classList.toggle("hidden", !hasWs);
-    if ($("cloud-ws-id")) $("cloud-ws-id").textContent = cloud.workspaceId || "\u2014";
-    if ($("admin-ws-name")) $("admin-ws-name").textContent = latestData?.workspace?.name || cloud.workspaceName || "Cloud Workspace";
-    if ($("admin-ws-sub")) $("admin-ws-sub").textContent = cloud.browserName ? "Browser: " + cloud.browserName : "";
     const hasOwner = Boolean(cloud.ownerToken);
     const hasViewer = Boolean(cloud.defaultAgentToken);
+    $("cloud-disconnected-box")?.classList.toggle("hidden", hasWs);
+    $("admin-unlock-box")?.classList.toggle("hidden", !hasWs || hasOwner);
+    $("pop-ws-info")?.classList.toggle("hidden", !hasWs);
+    $("cloud-disconnect-btn")?.classList.toggle("hidden", !hasWs);
+    $("logout-btn")?.classList.toggle("hidden", !hasWs);
+    $("pop-logout-btn")?.classList.add("hidden");
+    if ($("cloud-ws-id")) $("cloud-ws-id").textContent = cloud.workspaceId || "\u2014";
+    if ($("pop-ws-name")) $("pop-ws-name").textContent = latestData?.workspace?.name || cloud.workspaceName || "Cloud Workspace";
+    if ($("pop-ws-role")) $("pop-ws-role").textContent = hasOwner ? displayRole(latestData?.viewer?.role || "owner") : "browser";
     $("cloud-copy-admin-btn")?.classList.toggle("hidden", !hasOwner);
     $("cloud-copy-token-btn")?.classList.toggle("hidden", !hasViewer);
     $("cloud-copy-mcp-btn")?.classList.toggle("hidden", !(hasOwner || hasViewer));
-    $("admin-unlock-box")?.classList.toggle("hidden", !hasWs || hasOwner);
   }
   async function loadDashboardOverview() {
     if (!sessionToken || !workspaceId) {
@@ -2044,18 +2046,23 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       $("logout-btn")?.classList.remove("hidden");
       $("top-refresh-btn")?.classList.remove("hidden");
       $("mobile-bottom-nav")?.classList.remove("hidden");
+      $("pop-logout-btn")?.classList.remove("hidden");
+      $("cloud-disconnect-btn")?.classList.add("hidden");
+      const onlineCount = (data.browsers || []).filter((b) => b.online && !b.revoked_at).length;
+      if ($("status-pill-dot")) $("status-pill-dot").className = "dot " + (onlineCount > 0 ? "dot-green" : "dot-muted");
+      if ($("status-pill-label")) $("status-pill-label").textContent = onlineCount + " online";
+      if ($("cloud-dot")) $("cloud-dot").className = "dot " + (onlineCount > 0 ? "dot-green" : "dot-muted");
+      if ($("cloud-label")) $("cloud-label").textContent = onlineCount + " browser(s) online \xB7 " + wsIdStr;
       if (window.innerWidth <= 780 && !document.body.classList.contains("mobile-tabbed")) {
-        setMobileSection("access");
+        setMobileSection("sites");
       }
     }
     $("pop-ws-info")?.classList.remove("hidden");
-    $("pop-logout-btn")?.classList.remove("hidden");
     if ($("ws-title")) $("ws-title").textContent = wsName + " (" + wsIdStr + ")";
     if ($("ws-meta")) $("ws-meta").textContent = "Signed in as: " + (data.viewer?.name || "User") + " \xB7 role: " + role;
     if ($("pop-ws-name")) $("pop-ws-name").textContent = wsName;
     if ($("pop-ws-role")) $("pop-ws-role").textContent = role;
-    if ($("pop-ws-meta")) $("pop-ws-meta").textContent = (data.viewer?.name || "User") + " \xB7 " + wsIdStr;
-    if ($("admin-ws-name")) $("admin-ws-name").textContent = wsName;
+    if ($("cloud-ws-id")) $("cloud-ws-id").textContent = wsIdStr;
     rememberWorkspace(wsIdStr, wsName, sessionToken);
     applyPermissionsUI(data);
     renderAccessTable(data);
@@ -2128,7 +2135,25 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
   $("top-refresh-btn")?.addEventListener("click", () => reloadAll().catch((e) => showBanner("err", e.message)));
   $("copy-mcp-url-btn")?.addEventListener("click", (ev) => copyWithButtonFeedback(getApiOrigin() + "/mcp", ev.currentTarget, "MCP URL"));
   $("pop-copy-mcp-btn")?.addEventListener("click", (ev) => copyWithButtonFeedback(getApiOrigin() + "/mcp", ev.currentTarget, "MCP URL"));
-  $("logout-btn")?.addEventListener("click", () => doLogout(false));
+  $("status-pill-btn")?.addEventListener("click", () => {
+    const d = $("connection-drawer");
+    if (!d) return;
+    const willOpen = d.classList.contains("hidden");
+    d.classList.toggle("hidden", !willOpen);
+    $("status-pill-btn").setAttribute("aria-expanded", willOpen ? "true" : "false");
+  });
+  $("drawer-manage-cloud-btn")?.addEventListener("click", () => {
+    $("connection-drawer")?.classList.add("hidden");
+    setMobileSection(isExt ? "access" : "browsers");
+  });
+  $("logout-btn")?.addEventListener("click", () => {
+    if (isExt) {
+      $("ui-menu-popover")?.classList.remove("hidden");
+      $("cloud-disconnect-btn")?.click();
+    } else {
+      doLogout(false);
+    }
+  });
   $("switch-admin-btn")?.addEventListener("click", () => doLogout(true));
   $("pop-logout-btn")?.addEventListener("click", () => {
     $("ui-menu-popover")?.classList.add("hidden");
@@ -2356,16 +2381,6 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     $("cloud-console-btn")?.addEventListener("click", () => {
       const hash = sessionToken ? "#token=" + encodeURIComponent(sessionToken) : "";
       chrome.tabs?.create?.({ url: getApiOrigin() + "/console" + hash });
-    });
-    $("status-pill-btn")?.addEventListener("click", () => {
-      const d = $("connection-drawer");
-      const willOpen = d.classList.contains("hidden");
-      d.classList.toggle("hidden", !willOpen);
-      $("status-pill-btn").setAttribute("aria-expanded", willOpen ? "true" : "false");
-    });
-    $("drawer-manage-cloud-btn")?.addEventListener("click", () => {
-      $("connection-drawer")?.classList.add("hidden");
-      setMobileSection("access");
     });
     $("reconnect-btn")?.addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
