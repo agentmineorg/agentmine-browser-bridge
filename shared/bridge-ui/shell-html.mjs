@@ -196,11 +196,11 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
       </div>
 
       <details id="advanced-auth-details" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
-        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: Access Key${isExt ? ' or Local Mode' : ' / Create Standalone Workspace'}</summary>
+        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: ${isExt ? 'Create, Join, or Local Mode' : 'Create or Join Workspace'}</summary>
         <div class="stack" style="margin-top:10px;">
           <div id="standalone-create-slot">
             <form id="create-ws-form" class="card" style="background:var(--surface-2);">
-              <h2><span class="h2-title">${svgIcon('plus', 15, 'ic')} Create New Workspace</span></h2>
+              <h2><span class="h2-title">${svgIcon('plus', 15, 'ic')} Create Workspace</span></h2>
               <div class="edit-fields-grid" style="margin-bottom:10px;">
                 <input id="new-ws-name" placeholder="Workspace name" value="Personal Workspace" required />
                 <input id="new-owner-name" placeholder="Your name (Owner)" value="Owner" required />
@@ -209,9 +209,9 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
             </form>
           </div>
           <form id="login-form" class="card" style="background:var(--surface-2);">
-            <h2><span class="h2-title">${svgIcon('key', 15, 'ic')}<span id="login-form-title">${isExt ? 'Link via Access Key' : 'Sign In with an Access Key'}</span></span></h2>
+            <h2><span class="h2-title">${svgIcon('key', 15, 'ic')}<span id="login-form-title">Join Workspace</span></span></h2>
             <div style="margin-bottom:8px;">
-              <input id="login-token" type="password" placeholder="${isExt ? 'Paste Owner Key or Browser Key' : 'Paste your workspace Owner or Admin key'}" required autocomplete="off" />
+              <input id="login-token" type="password" placeholder="Paste workspace Access Key" required autocomplete="off" />
             </div>
             ${
               isExt
@@ -221,7 +221,7 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
                      Stay signed in on this browser
                    </label>`
             }
-            <button type="submit" id="login-btn" class="primary">${isExt ? 'Link Workspace' : 'Sign In'}</button>
+            <button type="submit" id="login-btn" class="primary">Join Workspace</button>
           </form>
           ${
             isExt
@@ -371,8 +371,8 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
         </section>
 
         <section id="admin-unlock-box" class="card stack hidden">
-          <h2><span class="h2-title">${svgIcon('key', 16, 'ic')} Unlock Workspace Management</span></h2>
-          <p class="muted small">Linked as a browser node. Paste this workspace's Owner or Admin Key to manage access, browsers, and synced rules here.</p>
+          <h2><span class="h2-title">${svgIcon('key', 16, 'ic')} Unlock Workspace</span></h2>
+          <p class="muted small">Connected as a browser only. Paste this workspace's Owner or Admin Key to manage access, browsers, and sites here.</p>
           <form id="admin-unlock-form" class="inline-form-grid" style="margin-bottom:0;">
             <input id="admin-unlock-input" type="password" placeholder="Owner or Admin Key" autocomplete="off" />
             <button type="submit" class="sm primary">Unlock</button>
@@ -458,7 +458,7 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
         <div id="browsers-lock-note" class="lock-note hidden"></div>
         <form id="pair-browser-form" class="inline-form-grid">
           <input id="browser-name" placeholder="Browser name (e.g. Office Chrome)" required />
-          <button type="submit" id="pair-browser-btn" class="primary">${svgIcon('plus', 14, 'ic')} Pair Browser</button>
+          <button type="submit" id="pair-browser-btn" class="primary">${svgIcon('plus', 14, 'ic')} Add Browser</button>
         </form>
         <p id="browser-form-msg" class="form-msg hidden"></p>
         <div id="browsers-dg-controls"></div>

@@ -353,14 +353,12 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     }
     if ($('advanced-auth-summary')) {
       $('advanced-auth-summary').textContent = signedIn
-        ? 'Advanced: Attach an existing workspace (Owner Key)'
-        : (isExt ? 'Advanced: Access Key or Local Mode' : 'Advanced: Access Key or Standalone Workspace');
+        ? 'Advanced: Join Workspace'
+        : (isExt ? 'Advanced: Create, Join, or Local Mode' : 'Advanced: Create or Join Workspace');
     }
     $('local-only-row')?.classList.toggle('hidden', signedIn);
     if ($('login-form-title')) {
-      $('login-form-title').textContent = signedIn
-        ? 'Attach Existing Workspace (Owner Key)'
-        : (isExt ? 'Link via Access Key' : 'Sign In with an Access Key');
+      $('login-form-title').textContent = 'Join Workspace';
     }
     if (isExt) {
       const isLocal = !workspaceId && Boolean(extState?.localOnlyMode || extState?.nativeConnected);
@@ -2311,25 +2309,25 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         $('login-token').value = '';
         closeAddWorkspacePanel();
         await reloadAll();
-        showBanner('ok', 'Workspace ' + workspaceId + ' attached to your AgentMine account.', 4000);
+        showBanner('ok', 'Joined workspace ' + workspaceId + '.', 3500);
       } catch (err) {
         $('auth-error').textContent = err.message;
-        showBanner('err', 'Could not attach workspace: ' + err.message);
-      } finally { btn.disabled = false; btn.textContent = isExt ? 'Link Workspace' : 'Sign In'; }
+        showBanner('err', 'Could not join workspace: ' + err.message);
+      } finally { btn.disabled = false; btn.textContent = 'Join Workspace'; }
       return;
     }
     if (isExt) {
       try {
         const res = await sendBg({ type: 'abb_cloud_connect', relayOrigin: getApiOrigin(), browserToken: rawVal });
-        if (!res?.ok) throw new Error(res?.error || 'Could not link workspace');
+        if (!res?.ok) throw new Error(res?.error || 'Could not join workspace');
         $('login-token').value = '';
         closeAddWorkspacePanel();
         await reloadAll();
-        showBanner('ok', 'Linked workspace ' + info.workspaceId + '.', 3500);
+        showBanner('ok', 'Joined workspace ' + info.workspaceId + '.', 3500);
       } catch (err) {
         $('auth-error').textContent = err.message;
-        showBanner('err', 'Could not link workspace: ' + err.message);
-      } finally { btn.disabled = false; btn.textContent = 'Link Workspace'; }
+        showBanner('err', 'Could not join workspace: ' + err.message);
+      } finally { btn.disabled = false; btn.textContent = 'Join Workspace'; }
       return;
     }
     const prevToken = sessionToken;
@@ -2341,13 +2339,13 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       saveWebSession(sessionToken);
       $('login-token').value = '';
       closeAddWorkspacePanel();
-      showBanner('ok', 'Signed in to workspace ' + workspaceId + '.', 3500);
+      showBanner('ok', 'Joined workspace ' + workspaceId + '.', 3500);
     } catch (err) {
       sessionToken = prevToken;
       workspaceId = prevWsId;
-      $('auth-error').textContent = 'Authentication error: ' + err.message;
-      showBanner('err', 'Could not sign in: ' + err.message);
-    } finally { btn.disabled = false; btn.textContent = 'Sign In'; }
+      $('auth-error').textContent = 'Could not join workspace: ' + err.message;
+      showBanner('err', 'Could not join workspace: ' + err.message);
+    } finally { btn.disabled = false; btn.textContent = 'Join Workspace'; }
   });
 
   // Create Access Key, Pair Browser, Add Site Rule
@@ -2389,7 +2387,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       showTokenBanner('Browser Key Generated (' + res.browser.name + ')', res);
       await reloadAll();
     } catch (err) { setFormMsg('browser-form-msg', 'err', err.message); showBanner('err', err.message); }
-    finally { btn.disabled = !currentPerms.canPairBrowser; btn.textContent = '+ Pair Browser'; }
+    finally { btn.disabled = !currentPerms.canPairBrowser; btn.textContent = 'Add Browser'; }
   });
 
   $('policy-form')?.addEventListener('submit', async (e) => {

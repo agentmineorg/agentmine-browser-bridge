@@ -43,7 +43,7 @@
         <span>Workspace</span>
         <span class="row" style="gap:4px;">
           <span id="pop-ws-role" class="badge info"></span>
-          <span id="ext-version-badge" class="badge">v2.2.0</span>
+          <span id="ext-version-badge" class="badge">v2.2.1</span>
         </span>
       </div>
       <div id="pop-ws-name" style="font-weight:700;font-size:13.5px;word-break:break-word;"></div>
@@ -156,11 +156,11 @@
       </div>
 
       <details id="advanced-auth-details" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
-        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: Access Key or Local Mode</summary>
+        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: Create, Join, or Local Mode</summary>
         <div class="stack" style="margin-top:10px;">
           <div id="standalone-create-slot">
             <form id="create-ws-form" class="card" style="background:var(--surface-2);">
-              <h2><span class="h2-title"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Create New Workspace</span></h2>
+              <h2><span class="h2-title"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Create Workspace</span></h2>
               <div class="edit-fields-grid" style="margin-bottom:10px;">
                 <input id="new-ws-name" placeholder="Workspace name" value="Personal Workspace" required />
                 <input id="new-owner-name" placeholder="Your name (Owner)" value="Owner" required />
@@ -169,12 +169,12 @@
             </form>
           </div>
           <form id="login-form" class="card" style="background:var(--surface-2);">
-            <h2><span class="h2-title"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg><span id="login-form-title">Link via Access Key</span></span></h2>
+            <h2><span class="h2-title"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg><span id="login-form-title">Join Workspace</span></span></h2>
             <div style="margin-bottom:8px;">
-              <input id="login-token" type="password" placeholder="Paste Owner Key or Browser Key" required autocomplete="off" />
+              <input id="login-token" type="password" placeholder="Paste workspace Access Key" required autocomplete="off" />
             </div>
             
-            <button type="submit" id="login-btn" class="primary">Link Workspace</button>
+            <button type="submit" id="login-btn" class="primary">Join Workspace</button>
           </form>
           <div id="local-only-row" class="card" style="background:var(--surface-2);padding:10px 12px;">
                    <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -310,8 +310,8 @@
         </section>
 
         <section id="admin-unlock-box" class="card stack hidden">
-          <h2><span class="h2-title"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg> Unlock Workspace Management</span></h2>
-          <p class="muted small">Linked as a browser node. Paste this workspace's Owner or Admin Key to manage access, browsers, and synced rules here.</p>
+          <h2><span class="h2-title"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg> Unlock Workspace</span></h2>
+          <p class="muted small">Connected as a browser only. Paste this workspace's Owner or Admin Key to manage access, browsers, and sites here.</p>
           <form id="admin-unlock-form" class="inline-form-grid" style="margin-bottom:0;">
             <input id="admin-unlock-input" type="password" placeholder="Owner or Admin Key" autocomplete="off" />
             <button type="submit" class="sm primary">Unlock</button>
@@ -395,7 +395,7 @@
         <div id="browsers-lock-note" class="lock-note hidden"></div>
         <form id="pair-browser-form" class="inline-form-grid">
           <input id="browser-name" placeholder="Browser name (e.g. Office Chrome)" required />
-          <button type="submit" id="pair-browser-btn" class="primary"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Pair Browser</button>
+          <button type="submit" id="pair-browser-btn" class="primary"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Add Browser</button>
         </form>
         <p id="browser-form-msg" class="form-msg hidden"></p>
         <div id="browsers-dg-controls"></div>

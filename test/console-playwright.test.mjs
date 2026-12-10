@@ -85,11 +85,15 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
 
     await page.goto(`${baseUrl}/console`, { waitUntil: 'networkidle' });
 
-    // 1. Front door starts calm (1 primary Sign-In CTA); Advanced options start collapsed
+    // 1. Front door starts calm (1 primary Sign-In CTA); Advanced options start collapsed + Closed Vocabulary guard
     assert.equal(await page.isVisible('#account-signin-btn'), true, 'Primary Sign in with AgentMine button must be visible');
-    assert.equal(await page.isVisible('#create-ws-form'), false, 'Standalone Create Workspace must be tucked inside Advanced when signed out');
+    assert.equal(await page.isVisible('#create-ws-form'), false, 'Create Workspace must be tucked inside Advanced when signed out');
     await page.click('#advanced-auth-summary');
     await page.waitForSelector('#new-ws-name', { state: 'visible' });
+    const authCardText = (await page.textContent('#auth-card')) || '';
+    assert.match(authCardText, /Create Workspace/);
+    assert.match(authCardText, /Join Workspace/);
+    assert.doesNotMatch(authCardText, /Attach Existing|Standalone Workspace|Link via Access Key|Link Workspace/i, 'Closed Vocabulary: never use synonyms for Create/Join Workspace');
     await page.fill('#new-ws-name', 'E2E Team');
     await page.fill('#new-owner-name', 'Owner Uno');
     await page.click('#create-ws-btn');
