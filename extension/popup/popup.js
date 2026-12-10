@@ -379,24 +379,24 @@ async function refresh() {
   }
 }
 
-el('open-sidepanel-btn')?.addEventListener('click', () => {
-  const windowId = latestState?.currentTab?.windowId;
-  const openFallbackTab = () =>
-    chrome.tabs
-      .create({ url: chrome.runtime.getURL('sidepanel/sidepanel.html') })
-      .catch(() => {});
+const isPopout = new URLSearchParams(window.location.search).get('popout') === '1';
+if (isPopout) {
+  document.body.classList.add('popout-mode');
+  el('popout-btn')?.classList.add('hidden');
+}
 
-  if (chrome.sidePanel?.open && Number.isInteger(windowId)) {
-    chrome.sidePanel
-      .open({ windowId })
+el('popout-btn')?.addEventListener('click', () => {
+  const url = chrome.runtime.getURL('popup/popup.html?popout=1');
+  if (chrome.windows?.create) {
+    chrome.windows
+      .create({ url, type: 'popup', width: 430, height: 740 })
       .then(() => window.close())
       .catch(() => {
-        openFallbackTab().finally(() => window.close());
+        chrome.tabs.create({ url }).finally(() => window.close());
       });
     return;
   }
-
-  openFallbackTab().finally(() => window.close());
+  chrome.tabs.create({ url }).finally(() => window.close());
 });
 
 el('cloud-create-btn')?.addEventListener('click', async (ev) => {

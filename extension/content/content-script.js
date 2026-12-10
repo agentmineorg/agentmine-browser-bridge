@@ -1006,25 +1006,25 @@
           <div class="abb-card-h" id="abb-approval-title"></div>
           <p class="abb-card-p" id="abb-approval-summary"></p>
           <div class="abb-card-actions">
-            <button class="abb-btn stop" id="abb-deny-btn">Rechazar</button>
-            <button class="abb-btn approve" id="abb-approve-btn">Aprobar 1-clic</button>
+            <button class="abb-btn stop" id="abb-deny-btn">Deny</button>
+            <button class="abb-btn approve" id="abb-approve-btn">Approve (1-Click)</button>
           </div>
         </div>
         <div class="abb-card hidden" id="abb-human-card">
-          <div class="abb-card-h" id="abb-human-title">Paso humano requerido</div>
+          <div class="abb-card-h" id="abb-human-title">Human step required</div>
           <p class="abb-card-p" id="abb-human-instructions"></p>
           <div class="abb-card-actions">
-            <button class="abb-btn stop" id="abb-human-cancel">Cancelar</button>
-            <button class="abb-btn approve" id="abb-human-resume">Reanudar agente</button>
+            <button class="abb-btn stop" id="abb-human-cancel">Cancel</button>
+            <button class="abb-btn approve" id="abb-human-resume">Resume agent</button>
           </div>
         </div>
         <div class="abb-pill" id="abb-pill">
           <span class="abb-dot"></span>
-          <span class="abb-title" id="abb-pill-title">Agente activo</span>
+          <span class="abb-title" id="abb-pill-title">Agent active</span>
           <span class="abb-ver" id="abb-pill-ver">v${EXT_VERSION}</span>
           <span class="abb-sub" id="abb-pill-sub"></span>
-          <button class="abb-btn" id="abb-pause-btn">Pausar</button>
-          <button class="abb-btn stop" id="abb-stop-btn">Detener</button>
+          <button class="abb-btn" id="abb-pause-btn">Pause</button>
+          <button class="abb-btn stop" id="abb-stop-btn">Stop</button>
         </div>
       </div>
     `;
@@ -1103,13 +1103,13 @@
     wrap.classList.remove('hidden');
 
     pill.classList.toggle('paused', Boolean(overlayState.paused));
-    pillTitle.textContent = overlayState.paused ? 'Agente pausado' : 'Agente activo';
+    pillTitle.textContent = overlayState.paused ? 'Agent paused' : 'Agent active';
     pillSub.textContent = overlayState.actionLabel || '';
-    pauseBtn.textContent = overlayState.paused ? 'Reanudar' : 'Pausar';
+    pauseBtn.textContent = overlayState.paused ? 'Resume' : 'Pause';
 
     if (overlayState.approval) {
       approvalCard.classList.remove('hidden');
-      root.getElementById('abb-approval-title').textContent = overlayState.approval.title || 'Confirmación 1-clic';
+      root.getElementById('abb-approval-title').textContent = overlayState.approval.title || '1-Click Confirmation';
       root.getElementById('abb-approval-summary').textContent = overlayState.approval.summary || '';
     } else {
       approvalCard.classList.add('hidden');
@@ -1117,7 +1117,7 @@
 
     if (overlayState.humanStep) {
       humanCard.classList.remove('hidden');
-      root.getElementById('abb-human-title').textContent = `Paso humano (${overlayState.humanStep.reason})`;
+      root.getElementById('abb-human-title').textContent = `Human step (${overlayState.humanStep.reason})`;
       root.getElementById('abb-human-instructions').textContent = overlayState.humanStep.instructions || '';
     } else {
       humanCard.classList.add('hidden');

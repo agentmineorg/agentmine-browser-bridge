@@ -64,14 +64,14 @@ export function normalizeDomainKey(urlOrHost) {
 export function isOriginBlocked(rawUrl) {
   const parsed = parseUrlSafe(rawUrl);
   if (!parsed) {
-    return { blocked: true, reason: 'Solo orígenes http/https son compatibles.' };
+    return { blocked: true, reason: 'Only http/https origins are supported.' };
   }
   const host = parsed.hostname.toLowerCase();
   for (const re of BLOCKED_HOSTS) {
     if (re.test(host)) {
       return {
         blocked: true,
-        reason: `Dominio "${host}" bloqueado permanentemente por política de pagos/banca.`,
+        reason: `Domain "${host}" is permanently blocked by payment/banking safety policy.`,
       };
     }
   }
@@ -80,7 +80,7 @@ export function isOriginBlocked(rawUrl) {
     if (re.test(pathAndQuery)) {
       return {
         blocked: true,
-        reason: `Ruta "${parsed.pathname}" bloqueada permanentemente (checkout/pagos/borrado de cuenta).`,
+        reason: `Path "${parsed.pathname}" is permanently blocked (checkout/payments/account deletion).`,
       };
     }
   }
@@ -96,7 +96,7 @@ export function evaluateDomainPolicy(rawUrl, allowlist = {}) {
       level: RISK_LEVELS.BLOCKED,
       origin: null,
       hostname: null,
-      reason: 'URL no elegible (chrome://, about:, etc.).',
+      reason: 'Ineligible URL (chrome://, about:, etc.).',
     };
   }
 
@@ -136,7 +136,7 @@ export function evaluateDomainPolicy(rawUrl, allowlist = {}) {
       level: RISK_LEVELS.BLOCKED,
       origin: parsed.origin,
       hostname: host,
-      reason: `Dominio "${host}" configurado como Bloqueado (rojo).`,
+      reason: `Domain "${host}" is set to Blocked (red).`,
     };
   }
 

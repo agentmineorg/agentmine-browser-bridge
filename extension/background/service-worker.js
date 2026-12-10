@@ -261,12 +261,12 @@ function clearTabActive(tabId) {
 
 function requireNotPaused(tabId) {
   if (state.globalPaused) {
-    const err = new Error('Agente pausado globalmente por el usuario.');
+    const err = new Error('Agent paused globally by user.');
     err.code = 'AGENT_PAUSED';
     throw err;
   }
   if (tabId && state.activeTabs[tabId]?.status === 'paused') {
-    const err = new Error(`Agente pausado en la pestaña ${tabId} por el usuario.`);
+    const err = new Error(`Agent paused on tab ${tabId} by user.`);
     err.code = 'TAB_PAUSED';
     throw err;
   }
@@ -276,7 +276,7 @@ async function getAllowlistedTab(tabId) {
   const tab = await chrome.tabs.get(tabId);
   const policy = evaluateDomainPolicy(tab.url || '', state.allowlist);
   if (!policy.allowed) {
-    const err = new Error(policy.reason || 'Dominio no autorizado.');
+    const err = new Error(policy.reason || 'Domain not authorized.');
     err.code = policy.hardBlocked ? 'ORIGIN_BLOCKED' : 'DOMAIN_NOT_ALLOWLISTED';
     throw err;
   }
@@ -1393,7 +1393,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const nextPaused = cur ? cur.status !== 'paused' : true;
           state.activeTabs[tabId] = {
             status: nextPaused ? 'paused' : 'active',
-            actionLabel: nextPaused ? 'Pausado por usuario' : 'Agente reanudado',
+            actionLabel: nextPaused ? 'Paused by user' : 'Agent resumed',
             updatedAt: Date.now(),
           };
           updateBadge();
@@ -1408,10 +1408,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const tabId = msg.tabId ?? sender?.tab?.id;
         if (tabId) {
           for (const [id, entry] of pendingApprovals.entries()) {
-            if (entry.item.tabId === tabId) resolveApproval(id, false, 'Detenido desde la pestaña.');
+            if (entry.item.tabId === tabId) resolveApproval(id, false, 'Stopped from tab.');
           }
           for (const [id, entry] of pendingHumanSteps.entries()) {
-            if (entry.item.tabId === tabId) resolveHumanStep(id, false, 'Detenido desde la pestaña.');
+            if (entry.item.tabId === tabId) resolveHumanStep(id, false, 'Stopped from tab.');
           }
           clearTabActive(tabId);
         }
@@ -1553,7 +1553,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'abb_grant_app_access': {
         const relayOrigin = String(msg.relayOrigin || state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
         if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(relayOrigin)) {
-          sendResponse({ ok: false, error: 'relayOrigin inválido (debe ser https://).' });
+          sendResponse({ ok: false, error: 'Invalid relayOrigin (must be https://).' });
           return;
         }
         const rawDomains = Array.isArray(msg.allowDomains) ? msg.allowDomains : [];
@@ -1563,17 +1563,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (!host) continue;
           const hard = isOriginBlocked(`https://${host}`);
           if (hard.blocked) {
-            sendResponse({ ok: false, error: `Dominio bloqueado permanentemente: ${host}` });
+            sendResponse({ ok: false, error: `Domain permanently blocked: ${host}` });
             return;
           }
           allowedDomains.push(host);
         }
         if (allowedDomains.length === 0) {
-          sendResponse({ ok: false, error: 'La app debe solicitar al menos un dominio válido.' });
+          sendResponse({ ok: false, error: 'App must request at least one valid domain.' });
           return;
         }
 
-        const appName = String(msg.appName || msg.requesterOrigin || 'App externa').slice(0, 60);
+        const appName = String(msg.appName || msg.requesterOrigin || 'External App').slice(0, 60);
         const requesterOrigin = String(msg.requesterOrigin || '').trim();
         const reqHost = (() => {
           try {
@@ -1592,21 +1592,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         let workspaceId = ownerWsMatch ? ownerWsMatch[1].toLowerCase() : '';
         let browserToken = String(state.cloudRelay.browserToken || '').trim();
         let browserWsMatch = /^abb_ext_(ws_[a-f0-9]+)_/i.exec(browserToken);
-        const browserName = String(msg.browserName || state.cloudRelay.browserName || 'Mi Navegador').slice(0, 80);
+        const browserName = String(msg.browserName || state.cloudRelay.browserName || 'My Browser').slice(0, 80);
 
         if (!ownerToken || !workspaceId) {
           const createRes = await fetch(`${relayOrigin}/api/v1/workspaces`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              name: 'Mi Navegador (Personal)',
-              ownerName: 'Dueño del navegador',
+              name: 'My Browser (Personal)',
+              ownerName: 'Browser Owner',
               browserName,
             }),
           });
           const created = await createRes.json().catch(() => ({}));
           if (!createRes.ok || !created?.ok) {
-            sendResponse({ ok: false, error: created?.error || `No se pudo inicializar tu navegador en Cloud Relay (HTTP ${createRes.status}).` });
+            sendResponse({ ok: false, error: created?.error || `Could not initialize your browser on Cloud Relay (HTTP ${createRes.status}).` });
             return;
           }
           workspaceId = created.workspace.id;
@@ -1866,17 +1866,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       case 'abb_open_sidepanel': {
-        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (chrome.sidePanel?.open && activeTab?.windowId) {
+        const popoutUrl = chrome.runtime.getURL('popup/popup.html?popout=1');
+        if (chrome.windows?.create) {
           try {
-            await chrome.sidePanel.open({ windowId: activeTab.windowId });
-            sendResponse({ ok: true });
+            await chrome.windows.create({ url: popoutUrl, type: 'popup', width: 430, height: 740 });
+            sendResponse({ ok: true, detachedWindow: true });
             return;
           } catch {
-            // Fall through to tab fallback when user gesture is not preserved or unsupported
+            // Fall through to tab fallback on mobile browsers where popup windows are unsupported
           }
         }
-        await chrome.tabs.create({ url: chrome.runtime.getURL('sidepanel/sidepanel.html') });
+        await chrome.tabs.create({ url: popoutUrl });
         sendResponse({ ok: true, fallbackTab: true });
         return;
       }

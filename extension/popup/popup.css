@@ -29,6 +29,14 @@ body {
   gap: 10px;
 }
 
+body.popout-mode {
+  width: 100%;
+  max-width: 540px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 16px;
+}
+
 .header {
   display: flex;
   align-items: center;

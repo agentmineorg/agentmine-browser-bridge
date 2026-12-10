@@ -262,13 +262,13 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     const freshSnap = await rpc('browser_snapshot_a11y', { tabId });
     const freshNodes = freshSnap.result.nodes;
 
-    // Verify floating "Agente activo" Shadow DOM indicator rendered on appPage
+    // Verify floating "Agent active" Shadow DOM indicator rendered on appPage
     const overlayText = await appPage.evaluate(() => {
       const host = document.getElementById('agentmine-browser-bridge-overlay-host');
       if (!host || !host.shadowRoot) return '';
       return host.shadowRoot.getElementById('abb-pill-title')?.textContent || '';
     });
-    assert.equal(overlayText, 'Agente activo');
+    assert.equal(overlayText, 'Agent active');
 
     // 9. Execute structured actions (fill, select, click) by refId
     const promptNode = freshNodes.find((n) => n.role === 'textbox' && n.name.toLowerCase().includes('prompt'));
@@ -327,18 +327,16 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
       _principal: { agentId: 'agent-a', name: 'Agent A', role: 'operator', source: 'cloud_mcp' },
     });
 
-    // 10c. Open the built-in AI Side Panel page and verify 0 console errors & provider presets
-    const spPage = await context.newPage();
-    spPage.on('console', (msg) => {
-      if (msg.type() === 'error') consoleErrors.push(`[sidepanel] ${msg.text()}`);
+    // 10c. Open unified Detached Window mode (?popout=1) and verify 0 console errors & responsive popout-mode class
+    const popoutPage = await context.newPage();
+    popoutPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[popout] ${msg.text()}`);
     });
-    spPage.on('pageerror', (err) => pageErrors.push(`[sidepanel] ${err.message}`));
-    await spPage.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`, { waitUntil: 'domcontentloaded' });
-    await spPage.click('.sp-tab[data-tab="creds"]');
-    await spPage.waitForSelector('#cfg-provider', { state: 'visible' });
-    await spPage.waitForSelector('#cfg-provider option[value="openrouter"]', { state: 'attached' });
-    await spPage.waitForSelector('#cfg-provider option[value="ollama"]', { state: 'attached' });
-    await spPage.close();
+    popoutPage.on('pageerror', (err) => pageErrors.push(`[popout] ${err.message}`));
+    await popoutPage.goto(`chrome-extension://${extId}/popup/popup.html?popout=1`, { waitUntil: 'domcontentloaded' });
+    await popoutPage.waitForSelector('body.popout-mode', { state: 'attached' });
+    await popoutPage.waitForSelector('#global-pause-btn', { state: 'visible' });
+    await popoutPage.close();
 
     // 11. Test 1-click approval flow for capture_secret_to_vault via popup UI
     const capturePromise = rpc('browser_capture_secret_to_vault', {
@@ -369,7 +367,7 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     });
     await appPage.waitForFunction(() => {
       const host = document.getElementById('agentmine-browser-bridge-overlay-host');
-      return host?.shadowRoot?.getElementById('abb-pill-title')?.textContent === 'Agente pausado';
+      return host?.shadowRoot?.getElementById('abb-pill-title')?.textContent === 'Agent paused';
     });
 
     // While paused, actions on that tab are refused

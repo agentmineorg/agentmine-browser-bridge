@@ -13,7 +13,7 @@
         <div>
           <h1 style="display:flex;align-items:center;gap:6px;">
             Browser Bridge
-            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.2.0</span>
+            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.3.0</span>
           </h1>
           <p class="subtitle">Default-Deny AI Bridge</p>
         </div>
@@ -24,6 +24,7 @@
         <span style="opacity:0.35;">|</span>
         <span id="native-dot" class="dot dot-off"></span>
         <span id="native-label">Standby</span>
+        <button id="popout-btn" class="icon-btn" title="Pop out to detached window">↗</button>
         <button id="reconnect-btn" class="icon-btn" title="Refresh connection">↻</button>
       </div>
     </header>
@@ -116,13 +117,11 @@
 
     <details class="card" id="advanced-card">
       <summary style="cursor:pointer;font-size:12px;font-weight:700;color:#cbd5e1;list-style:none;display:flex;align-items:center;justify-content:space-between;">
-        <span>⚙️ Advanced · Cloud Relay, MCP &amp; AI Panel</span>
+        <span>⚙️ Cloud Relay &amp; MCP (Advanced)</span>
         <span id="cloud-badge" class="badge badge-off">Disconnected</span>
       </summary>
 
       <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
-        <button id="open-sidepanel-btn" class="btn btn-primary" style="width:100%;">🤖 Open AI Side Panel</button>
-
         <p class="muted small" style="margin:2px 0;">
           Link this browser to <code>bridge.agentmine.org</code> for encrypted remote control or MCP/API access.
         </p>
