@@ -97,7 +97,7 @@ function renderFaviconSvg() {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#25f4ee"/><stop offset="1" stop-color="#fe2c55"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g)"/><text x="16" y="22" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="17" fill="#070910">B</text></svg>`;
 }
 
-function renderPrivacyHtml(baseUrl, lang = 'es') {
+function renderPrivacyHtml(baseUrl, lang = 'en') {
   const isEn = lang === 'en';
   const title = isEn
     ? 'Privacy Policy — Autonomous Browser Bridge (AgentMine)'
@@ -666,14 +666,14 @@ export default {
     }
 
     if ((pathname === '/privacy' || pathname === '/privacy/') && request.method === 'GET') {
-      const lang = url.searchParams.get('lang') === 'en' ? 'en' : 'es';
+      const lang = url.searchParams.get('lang') === 'es' ? 'es' : 'en';
       return new Response(renderPrivacyHtml(baseUrl, lang), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
       });
     }
 
     if ((pathname === '/' || pathname === '/index.html') && request.method === 'GET') {
-      const lang = url.searchParams.get('lang') === 'en' ? 'en' : 'es';
+      const lang = url.searchParams.get('lang') === 'es' ? 'es' : 'en';
       return new Response(renderHomeHtml(baseUrl, lang), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=60' },
       });
