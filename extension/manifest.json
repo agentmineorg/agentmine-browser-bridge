@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AgentMine Browser Bridge",
   "short_name": "Browser Bridge",
-  "version": "2.2.3",
+  "version": "2.3.0",
   "description": "Default-deny AI browser bridge with 1-click site rules, Cloud Relay MCP/API, bulk site controls, and zero-exposure Secret Vault.",
   "icons": {
     "16": "icons/icon16.png",

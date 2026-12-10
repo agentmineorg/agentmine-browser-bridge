@@ -85,28 +85,38 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
 
     await page.goto(`${baseUrl}/console`, { waitUntil: 'networkidle' });
 
-    // 1. Front door starts calm (1 primary Sign-In CTA); Advanced options start collapsed + Closed Vocabulary guard
+    // 1. Front door starts calm (1 primary Sign-In CTA); Advanced starts collapsed; NO orphan Create Workspace while signed out!
     assert.equal(await page.isVisible('#account-signin-btn'), true, 'Primary Sign in with AgentMine button must be visible');
-    assert.equal(await page.isVisible('#create-ws-form'), false, 'Create Workspace must be tucked inside Advanced when signed out');
+    assert.equal(await page.isVisible('#create-ws-form'), false, 'Create Workspace requires an account (zero orphan workspaces)');
     await page.click('#advanced-auth-summary');
-    await page.waitForSelector('#new-ws-name', { state: 'visible' });
+    await page.waitForSelector('#login-token', { state: 'visible' });
+    assert.equal(await page.isVisible('#create-ws-form'), false, 'Create Workspace must stay hidden while signed out even with Advanced open');
     const authCardText = (await page.textContent('#auth-card')) || '';
-    assert.match(authCardText, /Create Workspace/);
     assert.match(authCardText, /Join Workspace/);
     assert.doesNotMatch(authCardText, /Attach Existing|Standalone Workspace|Link via Access Key|Link Workspace/i, 'Closed Vocabulary: never use synonyms for Create/Join Workspace');
-    assert.equal(await page.inputValue('#new-ws-name'), '', 'Create Workspace name input must start empty with placeholder (never pre-filled dummy text)');
-    assert.equal(await page.inputValue('#new-owner-name'), '', 'Create Workspace owner input must start empty with placeholder');
-    await page.fill('#new-ws-name', 'E2E Team');
-    await page.fill('#new-owner-name', 'Owner Uno');
-    await page.click('#create-ws-btn');
-    await page.waitForSelector('#dash:not(.hidden)');
-    await page.waitForSelector('#new-token-banner:not(.hidden)');
+    assert.equal(await page.locator('#new-ws-name').inputValue(), '', 'Create Workspace name input must start empty with placeholder (never pre-filled dummy text)');
+    assert.equal(await page.locator('#new-owner-name').inputValue(), '', 'Create Workspace owner input must start empty with placeholder');
 
-    const createdJson = JSON.parse(await page.textContent('#new-token-pre'));
+    // Provision workspace via API and join via Advanced -> Join Workspace (tests guest Access Key flow + honest Guest Workspace claim banner)
+    const createRes = await fetch(`${baseUrl}/api/v1/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'E2E Team', ownerName: 'Owner Uno' }),
+    });
+    const createdJson = await createRes.json();
+    const ownerToken = createdJson.owner.token;
     const analystToken = createdJson.defaultAgent.token;
     const browserToken = createdJson.browser.token;
+    assert.ok(ownerToken.startsWith('abb_usr_'));
     assert.ok(analystToken.startsWith('abb_agt_'));
     assert.ok(browserToken.startsWith('abb_ext_'));
+
+    await page.fill('#login-token', ownerToken);
+    await page.click('#login-btn');
+    await page.waitForSelector('#dash:not(.hidden)');
+    // Honest Guest Workspace banner with 1-click "Sign in & Save" + "Copy Key" must be visible while signed out!
+    assert.equal(await page.isVisible('#guest-workspace-banner'), true, 'Guest Workspace banner must warn signed-out key users and offer Sign in & Save');
+    assert.equal(await page.isVisible('#guest-copy-key-btn'), true, 'Guest Workspace banner must offer 1-click Copy Key export');
 
     // Role warning must be hidden for owner
     assert.equal(await page.isVisible('#role-warning-banner'), false);

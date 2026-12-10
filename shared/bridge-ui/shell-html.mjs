@@ -188,22 +188,19 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
           <span class="badge ok">Signed in</span>
         </div>
         <div id="signedin-saved-slot"></div>
-        <div id="signedin-create-slot"></div>
+        <form id="create-ws-form" class="card" style="background:var(--surface-2);">
+          <h2><span class="h2-title">${svgIcon('plus', 15, 'ic')} Create Workspace</span></h2>
+          <div class="edit-fields-grid" style="margin-bottom:10px;">
+            <input id="new-ws-name" placeholder="Workspace name (e.g. Personal)" required autocomplete="off" />
+            <input id="new-owner-name" placeholder="Your name (optional)" autocomplete="name" />
+          </div>
+          <button type="submit" id="create-ws-btn" class="primary" style="width:100%;">Create Workspace</button>
+        </form>
       </div>
 
       <details id="advanced-auth-details" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
-        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: ${isExt ? 'Create, Join, or Local Mode' : 'Create or Join Workspace'}</summary>
+        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: ${isExt ? 'Join Workspace or Local Mode' : 'Join Workspace'}</summary>
         <div class="stack" style="margin-top:10px;">
-          <div id="standalone-create-slot">
-            <form id="create-ws-form" class="card" style="background:var(--surface-2);">
-              <h2><span class="h2-title">${svgIcon('plus', 15, 'ic')} Create Workspace</span></h2>
-              <div class="edit-fields-grid" style="margin-bottom:10px;">
-                <input id="new-ws-name" placeholder="Workspace name (e.g. Personal)" required autocomplete="off" />
-                <input id="new-owner-name" placeholder="Your name (optional)" autocomplete="name" />
-              </div>
-              <button type="submit" id="create-ws-btn" class="primary" style="width:100%;">Create Workspace</button>
-            </form>
-          </div>
           <form id="login-form" class="card" style="background:var(--surface-2);">
             <h2><span class="h2-title">${svgIcon('key', 15, 'ic')}<span id="login-form-title">Join Workspace</span></span></h2>
             <div id="signedout-saved-slot">
@@ -272,6 +269,21 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
              </section>`
           : ''
       }
+      <section id="guest-workspace-banner" class="card hidden" style="padding:10px 12px;background:var(--surface-2);border-color:var(--warn);">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div style="min-width:0;flex:1;">
+            <div class="row" style="gap:6px;align-items:center;">
+              <span style="font-weight:700;font-size:12.5px;">Guest Workspace</span>
+              <span class="badge warn">Not Saved to Account</span>
+            </div>
+            <div class="muted small">Only stored on this browser. Sign in to save it permanently to your AgentMine Account so you never lose access.</div>
+          </div>
+          <div class="row" style="gap:6px;">
+            <button type="button" id="guest-copy-key-btn" class="sm hidden">${svgIcon('copy', 13, 'ic')} Copy Key</button>
+            <button type="button" id="guest-claim-signin-btn" class="primary sm">${svgIcon('shield', 13, 'ic')} Sign in &amp; Save</button>
+          </div>
+        </div>
+      </section>
       <section id="role-warning-banner" class="role-banner hidden">
         <div style="flex:1;min-width:220px;">
           <strong style="font-size:14px;" id="role-warning-title">Read-Only Session</strong>

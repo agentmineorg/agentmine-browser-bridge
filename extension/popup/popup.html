@@ -43,7 +43,7 @@
         <span>Workspace</span>
         <span class="row" style="gap:4px;">
           <span id="pop-ws-role" class="badge info"></span>
-          <span id="ext-version-badge" class="badge">v2.2.3</span>
+          <span id="ext-version-badge" class="badge">v2.3.0</span>
         </span>
       </div>
       <div id="pop-ws-name" style="font-weight:700;font-size:13.5px;word-break:break-word;"></div>
@@ -148,22 +148,19 @@
           <span class="badge ok">Signed in</span>
         </div>
         <div id="signedin-saved-slot"></div>
-        <div id="signedin-create-slot"></div>
+        <form id="create-ws-form" class="card" style="background:var(--surface-2);">
+          <h2><span class="h2-title"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Create Workspace</span></h2>
+          <div class="edit-fields-grid" style="margin-bottom:10px;">
+            <input id="new-ws-name" placeholder="Workspace name (e.g. Personal)" required autocomplete="off" />
+            <input id="new-owner-name" placeholder="Your name (optional)" autocomplete="name" />
+          </div>
+          <button type="submit" id="create-ws-btn" class="primary" style="width:100%;">Create Workspace</button>
+        </form>
       </div>
 
       <details id="advanced-auth-details" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
-        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: Create, Join, or Local Mode</summary>
+        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: Join Workspace or Local Mode</summary>
         <div class="stack" style="margin-top:10px;">
-          <div id="standalone-create-slot">
-            <form id="create-ws-form" class="card" style="background:var(--surface-2);">
-              <h2><span class="h2-title"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Create Workspace</span></h2>
-              <div class="edit-fields-grid" style="margin-bottom:10px;">
-                <input id="new-ws-name" placeholder="Workspace name (e.g. Personal)" required autocomplete="off" />
-                <input id="new-owner-name" placeholder="Your name (optional)" autocomplete="name" />
-              </div>
-              <button type="submit" id="create-ws-btn" class="primary" style="width:100%;">Create Workspace</button>
-            </form>
-          </div>
           <form id="login-form" class="card" style="background:var(--surface-2);">
             <h2><span class="h2-title"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg><span id="login-form-title">Join Workspace</span></span></h2>
             <div id="signedout-saved-slot">
@@ -217,6 +214,21 @@
                  </div>
                </div>
              </section>
+      <section id="guest-workspace-banner" class="card hidden" style="padding:10px 12px;background:var(--surface-2);border-color:var(--warn);">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div style="min-width:0;flex:1;">
+            <div class="row" style="gap:6px;align-items:center;">
+              <span style="font-weight:700;font-size:12.5px;">Guest Workspace</span>
+              <span class="badge warn">Not Saved to Account</span>
+            </div>
+            <div class="muted small">Only stored on this browser. Sign in to save it permanently to your AgentMine Account so you never lose access.</div>
+          </div>
+          <div class="row" style="gap:6px;">
+            <button type="button" id="guest-copy-key-btn" class="sm hidden"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Copy Key</button>
+            <button type="button" id="guest-claim-signin-btn" class="primary sm"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> Sign in &amp; Save</button>
+          </div>
+        </div>
+      </section>
       <section id="role-warning-banner" class="role-banner hidden">
         <div style="flex:1;min-width:220px;">
           <strong style="font-size:14px;" id="role-warning-title">Read-Only Session</strong>

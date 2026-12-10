@@ -343,15 +343,8 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     if ($('auth-card-title-text')) {
       $('auth-card-title-text').textContent = signedIn ? 'Workspaces' : 'Sign In to Browser Bridge';
     }
-    // When signed in as a User, promote Your Workspaces + Create Workspace to the top and keep Join Workspace tucked in Advanced!
-    // When signed out, keep browser-cached workspaces honestly inside Join Workspace labeled "Saved on This Browser".
-    const createForm = $('create-ws-form');
-    const signedInSlot = $('signedin-create-slot');
-    const standaloneSlot = $('standalone-create-slot');
-    if (createForm && signedInSlot && standaloneSlot) {
-      if (signedIn && createForm.parentElement !== signedInSlot) signedInSlot.appendChild(createForm);
-      if (!signedIn && createForm.parentElement !== standaloneSlot) standaloneSlot.appendChild(createForm);
-    }
+    // Create Workspace lives exclusively inside #account-signedin-box (zero orphan workspaces without an account!).
+    // Saved workspaces show as "Your Workspaces" when signed in, or honestly as "Saved on This Browser" inside Join Workspace when signed out.
     const savedSec = $('saved-ws-section');
     const signedInSavedSlot = $('signedin-saved-slot');
     const signedOutSavedSlot = $('signedout-saved-slot');
@@ -365,12 +358,16 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     if ($('advanced-auth-summary')) {
       $('advanced-auth-summary').textContent = signedIn
         ? 'Advanced: Join Workspace'
-        : (isExt ? 'Advanced: Create, Join, or Local Mode' : 'Advanced: Create or Join Workspace');
+        : (isExt ? 'Advanced: Join Workspace or Local Mode' : 'Advanced: Join Workspace');
     }
     $('local-only-row')?.classList.toggle('hidden', signedIn);
     if ($('login-form-title')) {
       $('login-form-title').textContent = 'Join Workspace';
     }
+    const isGuestWorkspace = !signedIn && Boolean(workspaceId);
+    $('guest-workspace-banner')?.classList.toggle('hidden', !isGuestWorkspace);
+    const guestRawKey = sessionToken || (isExt ? extState?.cloudRelay?.ownerToken || '' : '');
+    $('guest-copy-key-btn')?.classList.toggle('hidden', !isGuestWorkspace || !guestRawKey);
     if (isExt) {
       const isLocal = !workspaceId && Boolean(extState?.localOnlyMode || extState?.nativeConnected);
       $('local-mode-banner')?.classList.toggle('hidden', !isLocal);
@@ -2148,6 +2145,17 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   $('account-signin-btn')?.addEventListener('click', () => startAccountSignIn());
   $('pop-account-signin-btn')?.addEventListener('click', () => startAccountSignIn());
   $('local-mode-signin-btn')?.addEventListener('click', () => startAccountSignIn());
+  $('guest-claim-signin-btn')?.addEventListener('click', () => {
+    // Preserve current guest Owner Key across the auth redirect so Web auto-claims this workspace into the user's account!
+    if (!isExt && sessionToken && sessionToken.startsWith('abb_usr_')) {
+      try { sessionStorage.setItem('abb_pending_claim_token', sessionToken); } catch {}
+    }
+    startAccountSignIn();
+  });
+  $('guest-copy-key-btn')?.addEventListener('click', (ev) => {
+    const raw = sessionToken || (isExt ? extState?.cloudRelay?.ownerToken || '' : '');
+    if (raw) copyWithButtonFeedback(raw, ev.currentTarget, 'Copy Key');
+  });
   $('pop-account-manage-btn')?.addEventListener('click', () => {
     const uiParam = encodeURIComponent(buildUiQueryParam());
     const target = AUTH_ORIGIN + '/account?ui=' + uiParam + (isExt ? '&from=extension' : '');
@@ -2590,6 +2598,26 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       const signedInAccount = await fetchAccountMe();
       renderAccountUi();
       if (signedInAccount) {
+        // If returning from "Sign in & Save" on a Guest Workspace, automatically claim it into the AgentMine Account!
+        let pendingClaim = '';
+        try {
+          pendingClaim = sessionStorage.getItem('abb_pending_claim_token') || '';
+          if (pendingClaim) sessionStorage.removeItem('abb_pending_claim_token');
+        } catch {}
+        if (pendingClaim && pendingClaim.startsWith('abb_usr_')) {
+          try {
+            const claimed = await api('/api/v1/me/claim-workspace', {
+              method: 'POST',
+              body: JSON.stringify({ ownerToken: pendingClaim }),
+            });
+            if (claimed?.workspaceId) {
+              try { localStorage.setItem(LAST_WS_KEY, claimed.workspaceId); } catch {}
+              saveWebSession('');
+              await fetchAccountMe();
+              showBanner('ok', 'Workspace saved permanently to your AgentMine Account.', 4500);
+            }
+          } catch {}
+        }
         let preferred = '';
         try { preferred = localStorage.getItem(LAST_WS_KEY) || ''; } catch {}
         const targetWs =
