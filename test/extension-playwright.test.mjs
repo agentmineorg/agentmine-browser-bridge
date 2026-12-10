@@ -701,7 +701,8 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
       await popup.click('#policy-form button[type="submit"]');
       await popup.waitForFunction((d) => (document.getElementById('policies-tbody')?.textContent || '').includes(d), dom);
     }
-    assert.ok(await popup.locator('#policies-tbody .site-switch').count() >= 4, 'Per-site Enable/Disable toggle switch must be present');
+    assert.ok(await popup.locator('#policies-tbody .actions-bar').count() >= 4, 'Uniform fixed-slot actions-bar must render on all Site Rules rows');
+    assert.equal(await popup.locator('#policies-tbody .site-switch').count(), 0, 'Duplicate left checkbox must be removed for 1:1 Web parity');
 
     // Filter to "google.com" -> Select all 3 matching -> 2-tap safe Bulk Delete (Confirm Delete (3)? -> Delete) -> leaves keepme.example.org intact!
     await popup.fill('#policies-dg-controls .dg-search', 'google.com');

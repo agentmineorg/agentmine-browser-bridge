@@ -380,8 +380,30 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
   let latestData = null;
   let extState = null;
   let currentTabInfo = null;
+  const KNOWN_KEYS_STORAGE = "abb_known_keys_v1";
   const knownTokensById = /* @__PURE__ */ new Map();
   let editingState = { accessKey: null, browserId: null };
+  function readPersistedKeys() {
+    if (isExt) return [];
+    try {
+      const list = JSON.parse(localStorage.getItem(KNOWN_KEYS_STORAGE) || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+  function rememberKnownRawToken(id, rawToken) {
+    if (!rawToken) return;
+    if (id) knownTokensById.set(id, rawToken);
+    if (!isExt) {
+      const list = readPersistedKeys().filter((t) => t !== rawToken);
+      list.unshift(rawToken);
+      try {
+        localStorage.setItem(KNOWN_KEYS_STORAGE, JSON.stringify(list.slice(0, 24)));
+      } catch {
+      }
+    }
+  }
   function tokenMatchesPrefix(raw, prefix) {
     if (!raw || !prefix) return false;
     const parts = String(prefix).split("\u2022\u2022\u2022\u2022");
@@ -397,7 +419,8 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     const candidates = [
       sessionToken,
       extState?.cloudRelay?.ownerToken || "",
-      extState?.cloudRelay?.defaultAgentToken || ""
+      extState?.cloudRelay?.defaultAgentToken || "",
+      ...readPersistedKeys()
     ].filter(Boolean);
     for (const c of candidates) {
       if (tokenMatchesPrefix(c, item.tokenPrefix)) return c;
@@ -1277,7 +1300,7 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       const hasChk = isAdmin && !isSelf;
       const knownRaw = resolveKnownRawToken(item, isSelf);
       rows.push(
-        '<tr><td class="' + (hasChk ? "td-chk" : "td-chk-empty") + '">' + (hasChk ? '<input type="checkbox" class="dg-chk" data-sel-access="' + esc(item.key) + '"' + (st.selected.has(item.key) ? " checked" : "") + " />" : "") + '</td><td class="td-primary"><div class="cell-name">' + esc(item.name) + (isSelf ? ' <span class="badge ok">you</span>' : "") + (item.revokedAt ? ' <span class="badge err">revoked</span>' : "") + '</div><div class="cell-sub"><code>' + esc(item.tokenPrefix) + '</code></div></td><td data-label="Role"><span class="badge ' + roleBadgeClass(item.role) + '">' + esc(normRole) + "</span>" + capInfo + '</td><td data-label="Allowed Sites">' + esc(siteLabel) + '</td><td class="td-full"><div class="actions ui-card-actions">' + (knownRaw ? '<button type="button" class="sm ok-btn" data-copy-access-key="' + esc(item.id) + '" title="Copy access key">Copy Key</button><button type="button" class="sm" data-copy-access-mcp="' + esc(item.id) + '" title="Copy MCP JSON snippet for this key">MCP JSON</button>' : "") + (!isAdmin ? "" : '<button type="button" class="sm" data-edit-access="' + esc(item.key) + '">' + (isEditing ? "Close" : "Edit") + "</button>" + (isSelf ? "" : item.revokedAt ? '<button type="button" class="ok-btn sm" data-reactivate-access="' + esc(item.key) + '">Reactivate</button><button type="button" class="danger sm" data-delete-access="' + esc(item.key) + '">Delete</button>' : '<button type="button" class="danger sm" data-revoke-access="' + esc(item.key) + '">Revoke</button>')) + "</div></td></tr>"
+        '<tr><td class="' + (hasChk ? "td-chk" : "td-chk-empty") + '">' + (hasChk ? '<input type="checkbox" class="dg-chk" data-sel-access="' + esc(item.key) + '"' + (st.selected.has(item.key) ? " checked" : "") + " />" : "") + '</td><td class="td-primary"><div class="cell-name">' + esc(item.name) + (isSelf ? ' <span class="badge ok">you</span>' : "") + (item.revokedAt ? ' <span class="badge err">revoked</span>' : "") + '</div><div class="cell-sub"><code>' + esc(item.tokenPrefix) + '</code></div></td><td data-label="Role"><span class="badge ' + roleBadgeClass(item.role) + '">' + esc(normRole) + "</span>" + capInfo + '</td><td data-label="Allowed Sites">' + esc(siteLabel) + '</td><td class="td-full"><div class="actions-bar"><div class="actions-safe">' + (!isAdmin ? "" : '<button type="button" class="sm" data-edit-access="' + esc(item.key) + '">' + (isEditing ? "Close" : "Edit") + "</button>") + (knownRaw ? '<button type="button" class="sm ok-btn" data-copy-access-key="' + esc(item.id) + '" title="Copy access key">Copy Key</button><button type="button" class="sm" data-copy-access-mcp="' + esc(item.id) + '" title="Copy MCP JSON snippet for this key">MCP JSON</button>' : "") + '</div><div class="actions-danger">' + (!isAdmin || isSelf ? "" : item.revokedAt ? '<button type="button" class="ok-btn sm" data-reactivate-access="' + esc(item.key) + '">Reactivate</button><button type="button" class="danger sm" data-delete-access="' + esc(item.key) + '">Delete</button>' : '<button type="button" class="danger sm" data-revoke-access="' + esc(item.key) + '">Revoke</button>') + "</div></div></td></tr>"
       );
       if (isEditing) {
         const isAgent = item.entity === "agent";
@@ -1385,7 +1408,7 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
         try {
           const res = await api(url, { method: "PATCH", body: JSON.stringify({ rotateToken: true }) });
           const rec = res.member || res.agent || {};
-          if (rec.id && rec.token) knownTokensById.set(rec.id, rec.token);
+          if (rec.token) rememberKnownRawToken(rec.id, rec.token);
           if (id === myId && rec.token) {
             sessionToken = rec.token;
             saveWebSession(sessionToken);
@@ -1563,7 +1586,7 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       const isEditing = isAdmin && editingState.browserId === b.id;
       const isThis = thisBrowserId && b.id === thisBrowserId;
       rows.push(
-        '<tr><td class="' + (isAdmin ? "td-chk" : "td-chk-empty") + '">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? " checked" : "") + " />" : "") + '</td><td class="td-primary"><div class="cell-name">' + esc(b.name) + (isThis ? ' <span class="badge info">this browser</span>' : "") + (b.revoked_at ? ' <span class="badge err">revoked</span>' : "") + '</div><div class="cell-sub"><code>' + esc(b.token_prefix || "") + '</code></div></td><td data-label="Status"><span class="badge ' + (b.online ? "ok" : "") + '">' + (b.online ? "ONLINE" : "offline") + '</span></td><td data-label="Last Seen" title="' + esc(b.last_seen_at || "") + '">' + esc(fmtLocalDateTime(b.last_seen_at)) + '</td><td class="td-full"><div class="actions ui-card-actions">' + (isThis ? '<button type="button" class="sm" data-reconnect-browser="1" title="Reconnect this browser to the relay">Reconnect</button>' : "") + (!isAdmin ? "" : '<button type="button" class="sm" data-edit-browser="' + esc(b.id) + '">' + (isEditing ? "Close" : "Edit") + "</button>" + (b.revoked_at ? '<button type="button" class="ok-btn sm" data-reactivate-browser="' + esc(b.id) + '">Reactivate</button><button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">Delete</button>' : '<button type="button" class="danger sm" data-revoke-browser="' + esc(b.id) + '">Revoke</button>')) + "</div></td></tr>"
+        '<tr><td class="' + (isAdmin ? "td-chk" : "td-chk-empty") + '">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? " checked" : "") + " />" : "") + '</td><td class="td-primary"><div class="cell-name">' + esc(b.name) + (isThis ? ' <span class="badge info">this browser</span>' : "") + (b.revoked_at ? ' <span class="badge err">revoked</span>' : "") + '</div><div class="cell-sub"><code>' + esc(b.token_prefix || "") + '</code></div></td><td data-label="Status"><span class="badge ' + (b.online ? "ok" : "") + '">' + (b.online ? "ONLINE" : "offline") + '</span></td><td data-label="Last Seen" title="' + esc(b.last_seen_at || "") + '">' + esc(fmtLocalDateTime(b.last_seen_at)) + '</td><td class="td-full"><div class="actions-bar"><div class="actions-safe">' + (!isAdmin ? "" : '<button type="button" class="sm" data-edit-browser="' + esc(b.id) + '">' + (isEditing ? "Close" : "Edit") + "</button>") + (isThis ? '<button type="button" class="sm" data-reconnect-browser="1" title="Reconnect this browser to the relay">Reconnect</button>' : "") + '</div><div class="actions-danger">' + (!isAdmin ? "" : b.revoked_at ? '<button type="button" class="ok-btn sm" data-reactivate-browser="' + esc(b.id) + '">Reactivate</button><button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">Delete</button>' : '<button type="button" class="danger sm" data-revoke-browser="' + esc(b.id) + '">Revoke</button>') + "</div></div></td></tr>"
       );
       if (isEditing) {
         rows.push(
@@ -1682,21 +1705,19 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
   function getSiteEntries() {
     if (isExt) {
       const map = extState?.allowlist || {};
+      const cloudPolicies = latestData?.policies || {};
       return Object.entries(map).map(([domain, p]) => ({
         domain,
         enabled: p.enabled !== false,
         level: p.level || "confirm",
-        updatedAt: p.updatedAt || "",
-        addedBy: p.addedBy || (p.syncedFromAdmin ? "Cloud" : "Manual"),
-        syncedFromAdmin: Boolean(p.syncedFromAdmin)
+        updatedAt: cloudPolicies[domain]?.updatedAt || p.updatedAt || ""
       }));
     }
     return Object.entries(latestData?.policies || {}).map(([domain, p]) => ({
       domain,
       enabled: p.enabled !== false,
       level: p.level || "confirm",
-      updatedAt: p.updatedAt || "",
-      addedBy: "Cloud"
+      updatedAt: p.updatedAt || ""
     }));
   }
   function renderPoliciesTable(skipToolbar = false) {
@@ -1733,11 +1754,11 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
         state: st,
         placeholder: "Search sites (e.g. google, auto)\u2026",
         pills: [{ key: "level", value: "", label: "All" }, { key: "level", value: "autonomous", label: "Auto" }, { key: "level", value: "confirm", label: "Ask First" }, { key: "level", value: "blocked", label: "Blocked" }],
-        sortOptions: [{ value: "domain", label: "Site (A\u2013Z)" }, { value: "level", label: "Mode" }, { value: isExt ? "addedBy" : "updatedAt", label: isExt ? "Source" : "Updated" }],
-        groupOptions: [{ value: "", label: "No grouping" }, { value: "level", label: "Mode" }, ...isExt ? [{ value: "addedBy", label: "Source" }] : []],
+        sortOptions: [{ value: "domain", label: "Site (A\u2013Z)" }, { value: "level", label: "Mode" }, { value: "updatedAt", label: "Updated" }],
+        groupOptions: [{ value: "", label: "No grouping" }, { value: "level", label: "Mode" }],
         onUpdate: (src) => renderPoliciesTable(src === "search"),
         onExportCsv: () => {
-          const csv = ["Site,Mode,Enabled,Source,Updated", ...filtered.map((r) => [r.domain, r.level, r.enabled, r.addedBy, r.updatedAt || ""].map(csvEscape).join(","))].join("\n");
+          const csv = ["Site,Mode,Enabled,Updated", ...filtered.map((r) => [r.domain, r.level, r.enabled, r.updatedAt || ""].map(csvEscape).join(","))].join("\n");
           downloadExport("workspace-site-rules.csv", csv, "text/csv;charset=utf-8");
         },
         onExportJson: () => downloadExport("workspace-site-rules.json", JSON.stringify(filtered, null, 2), "application/json;charset=utf-8"),
@@ -1830,9 +1851,8 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
         }
       }
       const levelCell = canEdit ? '<select class="inline-sel" data-update-policy-level="' + esc(dom) + '"><option value="confirm"' + (p.level === "confirm" ? " selected" : "") + '>Ask First</option><option value="autonomous"' + (p.level === "autonomous" ? " selected" : "") + '>Auto</option><option value="blocked"' + (p.level === "blocked" ? " selected" : "") + ">Blocked</option></select>" : '<span class="badge ' + (p.level === "autonomous" ? "ok" : p.level === "blocked" ? "err" : "warn") + '">' + esc(p.level) + "</span>";
-      const toggleHtml = isExt ? '<input type="checkbox" class="site-switch" data-toggle-site="' + esc(dom) + '" title="Enable or pause automation on this site"' + (p.enabled ? " checked" : "") + " />" : "";
       rows.push(
-        '<tr><td class="' + (canEdit ? "td-chk" : "td-chk-empty") + '">' + (canEdit ? '<input type="checkbox" class="dg-chk" data-sel-policy="' + esc(dom) + '"' + (st.selected.has(dom) ? " checked" : "") + " />" : "") + '</td><td class="td-primary"><div class="cell-name">' + toggleHtml + "<code>" + esc(dom) + "</code>" + (isExt && p.syncedFromAdmin ? ' <span class="badge info">Cloud</span>' : "") + '</div></td><td data-label="Mode">' + levelCell + '</td><td data-label="' + (isExt ? "Source" : "Updated") + '">' + esc(isExt ? p.addedBy : fmtLocalDateTime(p.updatedAt)) + '</td><td class="td-full"><div class="actions ui-card-actions">' + (!canEdit ? "" : '<button type="button" class="danger sm" data-delete-policy="' + esc(dom) + '">Delete</button>') + "</div></td></tr>"
+        '<tr><td class="' + (canEdit ? "td-chk" : "td-chk-empty") + '">' + (canEdit ? '<input type="checkbox" class="dg-chk" data-sel-policy="' + esc(dom) + '"' + (st.selected.has(dom) ? " checked" : "") + " />" : "") + '</td><td class="td-primary"><div class="cell-name"><code>' + esc(dom) + '</code></div></td><td data-label="Mode">' + levelCell + '</td><td data-label="Updated">' + esc(fmtLocalDateTime(p.updatedAt)) + '</td><td class="td-full"><div class="actions-bar"><div class="actions-safe"></div><div class="actions-danger">' + (!canEdit ? "" : '<button type="button" class="danger sm" data-delete-policy="' + esc(dom) + '">Delete</button>') + "</div></div></td></tr>"
       );
     }
     $("policies-tbody").innerHTML = rows.join("");
@@ -1841,14 +1861,6 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
         if (chk.checked) st.selected.add(chk.dataset.selPolicy);
         else st.selected.delete(chk.dataset.selPolicy);
         renderPoliciesTable(true);
-      });
-    });
-    document.querySelectorAll("[data-toggle-site]").forEach((chk) => {
-      chk.addEventListener("change", async () => {
-        const dom = chk.dataset.toggleSite;
-        const cur = extState?.allowlist?.[dom] || { level: "confirm" };
-        await sendBg({ type: "abb_set_domain", domain: dom, enabled: chk.checked, level: cur.level || "confirm" });
-        await reloadAll();
       });
     });
     document.querySelectorAll("[data-update-policy-level]").forEach((sel) => {
@@ -2341,6 +2353,8 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       const res = await api("/api/v1/workspaces", { method: "POST", body: JSON.stringify({ name: wsName, ownerName }) });
       sessionToken = res.owner.token;
       workspaceId = res.workspace.id;
+      rememberKnownRawToken(res.owner?.id, res.owner?.token);
+      if (res.defaultAgent?.token) rememberKnownRawToken(res.defaultAgent?.id, res.defaultAgent?.token);
       saveWebSession(sessionToken);
       closeAddWorkspacePanel();
       showTokenBanner("Workspace Created \u2014 Save Your Keys Now", res);
@@ -2425,7 +2439,7 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       const useMember = role === "owner" || role === "admin" && doms.length === 0;
       const res = useMember ? await api("/api/v1/workspaces/" + encodeURIComponent(workspaceId) + "/members", { method: "POST", body: JSON.stringify({ name, role }) }) : await api("/api/v1/workspaces/" + encodeURIComponent(workspaceId) + "/agents", { method: "POST", body: JSON.stringify({ name, role, allowedDomains: doms }) });
       const created = res.member || res.agent || { name, role };
-      if (created.id && created.token) knownTokensById.set(created.id, created.token);
+      if (created.token) rememberKnownRawToken(created.id, created.token);
       $("access-name").value = "";
       $("access-domains").value = "";
       setFormMsg("access-form-msg", "ok", 'Access key "' + created.name + '" (' + displayRole(created.role) + ") created.");
@@ -2499,7 +2513,10 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       chrome.tabs?.create?.({ url: chrome.runtime.getURL("popup/popup.html?tab=1") });
     });
     $("cloud-console-btn")?.addEventListener("click", () => {
-      const hash = sessionToken ? "#token=" + encodeURIComponent(sessionToken) : "";
+      const params = [];
+      if (sessionToken) params.push("token=" + encodeURIComponent(sessionToken));
+      if (extState?.cloudRelay?.defaultAgentToken) params.push("agent=" + encodeURIComponent(extState.cloudRelay.defaultAgentToken));
+      const hash = params.length ? "#" + params.join("&") : "";
       chrome.tabs?.create?.({ url: getApiOrigin() + "/console" + hash });
     });
     $("global-pause-btn")?.addEventListener("click", async () => {
@@ -2625,7 +2642,12 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       }
     }, 1e4);
     (async () => {
-      const hashMatch = /token=([^&]+)/.exec(window.location.hash || "");
+      const rawHash = window.location.hash || "";
+      const hashMatch = /token=([^&]+)/.exec(rawHash);
+      const agentMatch = /agent=([^&]+)/.exec(rawHash);
+      if (agentMatch) {
+        rememberKnownRawToken("", decodeURIComponent(agentMatch[1]));
+      }
       let candidate = "";
       if (hashMatch) {
         candidate = decodeURIComponent(hashMatch[1]);

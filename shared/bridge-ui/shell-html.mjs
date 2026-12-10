@@ -263,7 +263,7 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
                   <th style="width:28px;"><input type="checkbox" id="policies-sel-all" class="dg-chk" aria-label="Select all matching site rules" /></th>
                   <th class="sortable" data-sort-table="policies" data-sort-key="domain">Site</th>
                   <th class="sortable" data-sort-table="policies" data-sort-key="level">Mode</th>
-                  <th class="sortable" data-sort-table="policies" data-sort-key="updatedAt">${isExt ? 'Source' : 'Updated'}</th>
+                  <th class="sortable" data-sort-table="policies" data-sort-key="updatedAt">Updated</th>
                   <th style="text-align:right;">Actions</th>
                 </tr>
               </thead>

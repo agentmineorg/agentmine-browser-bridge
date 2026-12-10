@@ -722,6 +722,33 @@ h2 {
   justify-content: flex-end;
   align-items: center;
 }
+.actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+.actions-safe {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.actions-danger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+:root[data-hand=left] .actions-bar {
+  flex-direction: row-reverse;
+}
+:root[data-hand=left] .actions-danger {
+  margin-left: 0;
+  margin-right: auto;
+}
 input,
 select {
   background: var(--surface-2);
@@ -812,25 +839,29 @@ button.sm {
   border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 600;
-  background: var(--surface-2);
+  background: var(--surface);
   color: var(--muted);
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
 }
 .badge.ok {
   background: var(--ok-bg);
   color: var(--ok);
+  border-color: transparent;
 }
 .badge.warn {
   background: var(--warn-bg);
   color: var(--warn);
+  border-color: transparent;
 }
 .badge.err {
   background: var(--danger-bg);
   color: var(--danger);
+  border-color: transparent;
 }
 .badge.info {
   background: var(--accent-soft);
   color: var(--accent);
+  border-color: transparent;
 }
 .muted {
   color: var(--muted);
