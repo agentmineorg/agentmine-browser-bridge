@@ -21,15 +21,19 @@ const TAB_LOCK_TTL_MS = 45_000;
 const RELAY_ALARM_NAME = 'abb_cloud_relay_keepalive';
 
 // In-memory runtime state
+const IS_MOBILE_RUNTIME = /android|iphone|ipad|ipod|mobile/i.test(globalThis.navigator?.userAgent || '');
 let nativePort = null;
 let nativeConnected = false;
 let nativeLastError = null;
+let nativeHostUnavailable = false;
+let nativeRetryCount = 0;
 let reconnectTimer = null;
 
 let cloudWs = null;
 let cloudConnected = false;
 let cloudLastError = null;
 let cloudReconnectTimer = null;
+let cloudReconnectAttempts = 0;
 let cloudHeartbeatTimer = null;
 
 // Persisted state mirrors
@@ -320,22 +324,29 @@ async function syncTabOverlay(tabId) {
   const tabState = state.activeTabs[tabId];
   const approval = [...pendingApprovals.values()].find((a) => a.item.tabId === tabId)?.item || null;
   const humanStep = [...pendingHumanSteps.values()].find((h) => h.item.tabId === tabId)?.item || null;
+  const visible = Boolean(tabState || approval || humanStep);
+  const message = {
+    type: 'abb_overlay_update',
+    payload: {
+      visible,
+      paused: state.globalPaused || tabState?.status === 'paused',
+      status: tabState?.status || (humanStep ? 'human_step' : approval ? 'approval' : 'idle'),
+      actionLabel: tabState?.actionLabel || '',
+      agentName: tabState?.agentName || '',
+      agentRole: tabState?.agentRole || '',
+      approval,
+      humanStep,
+    },
+  };
   try {
-    await sendToTabContent(tabId, {
-      type: 'abb_overlay_update',
-      payload: {
-        visible: Boolean(tabState || approval || humanStep),
-        paused: state.globalPaused || tabState?.status === 'paused',
-        status: tabState?.status || (humanStep ? 'human_step' : approval ? 'approval' : 'idle'),
-        actionLabel: tabState?.actionLabel || '',
-        agentName: tabState?.agentName || '',
-        agentRole: tabState?.agentRole || '',
-        approval,
-        humanStep,
-      },
-    });
+    if (visible) {
+      await sendToTabContent(tabId, message);
+    } else {
+      // Never inject the content script into an untouched tab just to clear an idle overlay.
+      await chrome.tabs.sendMessage(tabId, message);
+    }
   } catch {
-    // Tab may not accept content scripts
+    // Tab may not accept content scripts or has no injected script yet
   }
 }
 
@@ -343,8 +354,8 @@ function setTabActive(tabId, actionLabel, principal = null) {
   const p = normalizePrincipal(principal);
   const labelWithActor =
     p.source === 'local_mcp' && p.agentId === 'local-mcp'
-      ? actionLabel || 'Procesando'
-      : `[${p.name} · ${p.role}] ${actionLabel || 'Procesando'}`;
+      ? actionLabel || 'Working'
+      : `[${p.name} · ${p.role}] ${actionLabel || 'Working'}`;
   state.activeTabs[tabId] = {
     status: state.globalPaused ? 'paused' : 'active',
     actionLabel: labelWithActor,
@@ -1156,6 +1167,7 @@ async function applySyncedAdminPolicies(policies = {}) {
 }
 
 function disconnectCloudRelay() {
+  const wasActive = Boolean(cloudConnected || cloudWs);
   if (cloudHeartbeatTimer) {
     clearInterval(cloudHeartbeatTimer);
     cloudHeartbeatTimer = null;
@@ -1163,6 +1175,12 @@ function disconnectCloudRelay() {
   if (cloudReconnectTimer) {
     clearTimeout(cloudReconnectTimer);
     cloudReconnectTimer = null;
+  }
+  cloudReconnectAttempts = 0;
+  try {
+    chrome.alarms?.clear(RELAY_ALARM_NAME)?.catch?.(() => {});
+  } catch {
+    // ignore
   }
   if (cloudWs) {
     try {
@@ -1174,7 +1192,7 @@ function disconnectCloudRelay() {
   }
   cloudConnected = false;
   updateBadge();
-  broadcastPopupUpdate();
+  if (wasActive) broadcastPopupUpdate();
 }
 
 function connectCloudRelay() {
@@ -1193,6 +1211,7 @@ function connectCloudRelay() {
     ws.addEventListener('open', () => {
       cloudConnected = true;
       cloudLastError = null;
+      cloudReconnectAttempts = 0;
       updateBadge();
       broadcastPopupUpdate();
       // Chrome MV3 Service Worker idle timer is 30s; sending 'ping' every 20s keeps
@@ -1262,6 +1281,7 @@ function connectCloudRelay() {
     });
 
     ws.addEventListener('close', () => {
+      const wasConnected = cloudConnected;
       if (cloudHeartbeatTimer) {
         clearInterval(cloudHeartbeatTimer);
         cloudHeartbeatTimer = null;
@@ -1269,19 +1289,24 @@ function connectCloudRelay() {
       cloudWs = null;
       cloudConnected = false;
       updateBadge();
-      broadcastPopupUpdate();
+      if (wasConnected) broadcastPopupUpdate();
       if (state.cloudRelay?.enabled && state.cloudRelay?.browserToken) {
         if (cloudReconnectTimer) clearTimeout(cloudReconnectTimer);
+        const delayMs = Math.min(60_000, 8_000 * Math.pow(2, Math.min(cloudReconnectAttempts, 3)));
+        cloudReconnectAttempts += 1;
         cloudReconnectTimer = setTimeout(() => {
           cloudReconnectTimer = null;
           connectCloudRelay();
-        }, 8_000);
+        }, delayMs);
       }
     });
 
     ws.addEventListener('error', () => {
-      cloudLastError = 'Could not connect to Cloud Relay.';
-      broadcastPopupUpdate();
+      const nextErr = 'Could not connect to Cloud Relay.';
+      if (cloudLastError !== nextErr) {
+        cloudLastError = nextErr;
+        broadcastPopupUpdate();
+      }
     });
   } catch (err) {
     cloudConnected = false;
@@ -1293,7 +1318,10 @@ function connectCloudRelay() {
 chrome.alarms?.onAlarm.addListener(async (alarm) => {
   if (alarm?.name !== RELAY_ALARM_NAME) return;
   await loadState();
-  if (!state.cloudRelay?.enabled || !state.cloudRelay?.browserToken) return;
+  if (!state.cloudRelay?.enabled || !state.cloudRelay?.browserToken) {
+    chrome.alarms?.clear(RELAY_ALARM_NAME)?.catch?.(() => {});
+    return;
+  }
   if (cloudWs && cloudWs.readyState === WebSocket.OPEN) {
     try {
       cloudWs.send('ping');
@@ -1307,19 +1335,26 @@ chrome.alarms?.onAlarm.addListener(async (alarm) => {
 
 // --- Native Messaging Connection (Local Mode) ---
 
-function connectNativeHost() {
+function connectNativeHost({ manual = false } = {}) {
   if (nativePort) return;
+  if (!manual && (IS_MOBILE_RUNTIME || nativeHostUnavailable)) return;
+  if (manual) {
+    nativeHostUnavailable = false;
+    nativeRetryCount = 0;
+  }
   try {
     const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
     nativePort = port;
-    nativeConnected = true;
-    nativeLastError = null;
+    let hostConfirmedReady = false;
 
     port.onMessage.addListener(async (msg) => {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'host_ready') {
+        hostConfirmedReady = true;
         nativeConnected = true;
         nativeLastError = null;
+        nativeHostUnavailable = false;
+        nativeRetryCount = 0;
         broadcastPopupUpdate();
         return;
       }
@@ -1341,27 +1376,55 @@ function connectNativeHost() {
 
     port.onDisconnect.addListener(() => {
       const errMsg = chrome.runtime.lastError?.message || 'Native Host disconnected.';
+      const wasConnected = nativeConnected;
+      const prevErr = nativeLastError;
       nativePort = null;
       nativeConnected = false;
       nativeLastError = errMsg;
-      broadcastPopupUpdate();
-      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (wasConnected || prevErr !== errMsg) {
+        broadcastPopupUpdate();
+      }
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      // On mobile browsers or when no desktop Native Host is installed, stop retrying
+      // so the MV3 service worker and background UI tabs do not wake up every 15 seconds.
+      const permanentlyMissing =
+        IS_MOBILE_RUNTIME ||
+        /not found|not supported|not available|forbidden|disabled/i.test(errMsg);
+      if (permanentlyMissing) {
+        nativeHostUnavailable = true;
+        return;
+      }
+      // On desktop where a host exists, retry with capped backoff (max 3 attempts unless previously ready).
+      if (!hostConfirmedReady && nativeRetryCount >= 3) {
+        nativeHostUnavailable = true;
+        return;
+      }
+      const delayMs = Math.min(60_000, 15_000 * Math.pow(2, Math.min(nativeRetryCount, 2)));
+      nativeRetryCount += 1;
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         connectNativeHost();
-      }, 15_000);
+      }, delayMs);
     });
 
     port.postMessage({
       type: 'extension_ready',
       version: chrome.runtime.getManifest().version,
     });
-    broadcastPopupUpdate();
   } catch (err) {
     nativePort = null;
     nativeConnected = false;
-    nativeLastError = err?.message || 'Could not connect to Native Host.';
-    broadcastPopupUpdate();
+    const errMsg = err?.message || 'Could not connect to Native Host.';
+    if (IS_MOBILE_RUNTIME || /not found|not supported|not available/i.test(errMsg)) {
+      nativeHostUnavailable = true;
+    }
+    if (nativeLastError !== errMsg) {
+      nativeLastError = errMsg;
+      broadcastPopupUpdate();
+    }
   }
 }
 
@@ -1667,7 +1730,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
           nativePort = null;
         }
-        connectNativeHost();
+        connectNativeHost({ manual: true });
         if (state.cloudRelay?.enabled && state.cloudRelay?.browserToken) {
           disconnectCloudRelay();
           connectCloudRelay();
@@ -2291,7 +2354,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       default:
-        sendResponse({ ok: false, error: 'Mensaje no reconocido.' });
+        sendResponse({ ok: false, error: 'Unknown message.' });
     }
   })().catch((err) => {
     sendResponse({ ok: false, error: err?.message || String(err) });

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   evaluateDomainPolicy,
   isActionBlocked,
@@ -114,4 +116,35 @@ test('Untrusted DOM wrapper tags content and sanitizeForLogs redacts raw secrets
   assert.equal(cleaned.rawValue, '[REDACTED]');
   assert.equal(cleaned.nested.apiKey, '[REDACTED]');
   assert.equal(cleaned.secretName, 'WAVESPEED_API_KEY');
+});
+
+test('Layer-1 Mobile Memory Guard: zero wildcard content scripts, mobile native-host stop, and hidden-tab pause', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension', 'manifest.json'), 'utf8'));
+  const scripts = Array.isArray(manifest.content_scripts) ? manifest.content_scripts : [];
+  for (const entry of scripts) {
+    for (const match of entry.matches || []) {
+      assert.doesNotMatch(
+        match,
+        /^(\*|https?:\/\/\*\/\*|<all_urls>)$/i,
+        `Static content script must never match all URLs: ${match}`
+      );
+    }
+    for (const jsFile of entry.js || []) {
+      assert.notEqual(
+        jsFile,
+        'content/content-script.js',
+        'Heavy content-script.js must be injected on-demand via chrome.scripting, never statically'
+      );
+    }
+  }
+
+  const sw = fs.readFileSync(path.join(root, 'extension', 'background', 'service-worker.js'), 'utf8');
+  assert.match(sw, /IS_MOBILE_RUNTIME/, 'Service worker must detect mobile runtimes to avoid native host loops');
+  assert.match(sw, /nativeHostUnavailable/, 'Service worker must stop retrying missing native messaging hosts');
+  assert.match(sw, /chrome\.alarms\?\.clear\(RELAY_ALARM_NAME\)/, 'Disconnect must clear keepalive alarm');
+
+  const appJs = fs.readFileSync(path.join(root, 'shared', 'bridge-ui', 'app.mjs'), 'utf8');
+  assert.match(appJs, /document\.hidden/, 'Extension UI must pause state-change refreshes while tab is hidden');
+  assert.match(appJs, /visibilitychange/, 'Extension UI must refresh once when tab returns to foreground');
 });

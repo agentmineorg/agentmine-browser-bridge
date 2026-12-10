@@ -13,7 +13,33 @@
   const BLOCKED_TEXT_RE =
     /\b(pay\s*now|place\s*order|confirm\s*payment|complete\s*purchase|submit\s*payment|wire\s*transfer|send\s*money|transfer\s*funds|delete\s*(my\s*)?account|permanently\s*delete\s*account|close\s*(my\s*)?account|deactivate\s*account|checkout\s*now)\b/i;
 
-  const refMap = new Map(); // refId -> Element
+  const refMap = new Map(); // refId -> WeakRef<Element> | Element
+  let refIdleTimer = null;
+  const REF_IDLE_TTL_MS = 5 * 60_000;
+
+  function scheduleRefCleanup() {
+    if (refIdleTimer) clearTimeout(refIdleTimer);
+    refIdleTimer = setTimeout(() => {
+      refIdleTimer = null;
+      refMap.clear();
+    }, REF_IDLE_TTL_MS);
+  }
+
+  function setRef(refId, el) {
+    refMap.set(refId, typeof WeakRef === 'function' ? new WeakRef(el) : el);
+  }
+
+  function getRef(refId) {
+    if (!refId || !refMap.has(refId)) return null;
+    const entry = refMap.get(refId);
+    const el = typeof WeakRef === 'function' && entry instanceof WeakRef ? entry.deref() : entry;
+    if (!el || !el.isConnected) {
+      refMap.delete(refId);
+      return null;
+    }
+    scheduleRefCleanup();
+    return el;
+  }
   let overlayRoot = null;
   let overlayState = {
     visible: false,
@@ -616,6 +642,7 @@
 
   function buildA11ySnapshot(maxNodes = 180, { includePopoverDebug = false } = {}) {
     refMap.clear();
+    scheduleRefCleanup();
     const nodes = [];
     let counter = 0;
 
@@ -657,7 +684,7 @@
 
       counter += 1;
       const refId = `e${counter}`;
-      refMap.set(refId, el);
+      setRef(refId, el);
 
       const node = {
         refId,
@@ -862,14 +889,14 @@
     }
 
     if (action === 'press_key') {
-      const target = (refId && refMap.get(refId)) || document.activeElement || document.body;
+      const target = (refId && getRef(refId)) || document.activeElement || document.body;
       const key = String(value || 'Enter');
       target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
       target.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
       return { ok: true, status: 'key_pressed', key };
     }
 
-    const el = refMap.get(refId);
+    const el = getRef(refId);
     if (!el || !el.isConnected) {
       throw new Error(`Element "${refId}" not found or expired. Take a new browser_snapshot_a11y.`);
     }
@@ -918,10 +945,8 @@
   }
 
   function resolveSecretElement(refId, cssSelector) {
-    if (refId && refMap.has(refId)) {
-      const el = refMap.get(refId);
-      if (el && el.isConnected) return el;
-    }
+    const el = getRef(refId);
+    if (el) return el;
     if (cssSelector) {
       try {
         const el = document.querySelector(cssSelector);
@@ -1194,254 +1219,6 @@
     };
   }
 
-  const PAIRING_MODAL_HOST_ID = 'agentmine-browser-bridge-pairing-modal-host';
-  let pairingModalOpen = false;
-
-  function showPairingConsentModal({ appName, requesterOrigin, allowDomains, openUrl }) {
-    return new Promise((resolve) => {
-      if (pairingModalOpen) {
-        resolve({ approved: false, reason: 'Ya hay una solicitud de permiso abierta.' });
-        return;
-      }
-      pairingModalOpen = true;
-
-      const existing = document.getElementById(PAIRING_MODAL_HOST_ID);
-      if (existing) existing.remove();
-
-      const host = document.createElement('div');
-      host.id = PAIRING_MODAL_HOST_ID;
-      host.style.all = 'initial';
-      host.style.position = 'fixed';
-      host.style.inset = '0';
-      host.style.zIndex = '2147483647';
-
-      const shadow = host.attachShadow({ mode: 'open' });
-      const style = document.createElement('style');
-      style.textContent = `
-        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-        .backdrop {
-          position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72);
-          backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 16px;
-        }
-        .modal {
-          width: 100%; max-width: 420px; background: #0f172a; color: #f8fafc;
-          border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 16px; padding: 20px;
-          box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
-        }
-        .badge {
-          display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700;
-          padding: 4px 10px; border-radius: 999px; background: rgba(34, 197, 94, 0.16); color: #86efac;
-          border: 1px solid rgba(34, 197, 94, 0.35); margin-bottom: 10px;
-        }
-        h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.3; color: #ffffff; }
-        p { margin: 0 0 12px; font-size: 13px; color: #cbd5e1; line-height: 1.45; }
-        .box {
-          background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148, 163, 184, 0.22);
-          border-radius: 12px; padding: 11px 12px; margin-bottom: 14px; font-size: 12.5px;
-        }
-        .row { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-        .row:last-child { margin-bottom: 0; }
-        .lbl { color: #94a3b8; }
-        .val { color: #38bdf8; font-weight: 700; word-break: break-all; text-align: right; }
-        .safe { font-size: 11.5px; color: #94a3b8; margin-bottom: 16px; line-height: 1.4; }
-        .actions { display: flex; gap: 8px; }
-        button {
-          flex: 1; border: none; border-radius: 10px; padding: 11px 14px; font-size: 13px;
-          font-weight: 700; cursor: pointer;
-        }
-        .approve { background: linear-gradient(135deg, #22c55e, #10b981); color: #052e16; }
-        .deny { background: #1e293b; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.28); flex: 0.65; }
-      `;
-
-      const backdrop = document.createElement('div');
-      backdrop.className = 'backdrop';
-      const modal = document.createElement('div');
-      modal.className = 'modal';
-
-      const badge = document.createElement('div');
-      badge.className = 'badge';
-      badge.textContent = `🛡️ Browser Bridge v${EXT_VERSION} · 1-Click Approval`;
-
-      const h2 = document.createElement('h2');
-      h2.textContent = `Allow ${appName} to access ${allowDomains.length} site${allowDomains.length === 1 ? '' : 's'}?`;
-
-      const desc = document.createElement('p');
-      desc.textContent = `${requesterOrigin} is requesting permission to connect with your Chrome profile strictly on the sites listed below.`;
-
-      const box = document.createElement('div');
-      box.className = 'box';
-
-      const r1 = document.createElement('div');
-      r1.className = 'row';
-      const l1 = document.createElement('span');
-      l1.className = 'lbl';
-      l1.textContent = 'Allowed sites';
-      const v1 = document.createElement('span');
-      v1.className = 'val';
-      v1.textContent = allowDomains.join(', ');
-      r1.append(l1, v1);
-
-      const r2 = document.createElement('div');
-      r2.className = 'row';
-      const l2 = document.createElement('span');
-      l2.className = 'lbl';
-      l2.textContent = 'Requesting app';
-      const v2 = document.createElement('span');
-      v2.className = 'val';
-      v2.textContent = requesterOrigin;
-      r2.append(l2, v2);
-
-      box.append(r1, r2);
-
-      const safe = document.createElement('div');
-      safe.className = 'safe';
-      safe.textContent = '🔒 Only these sites are enabled. Other tabs, passwords, payments, and banking remain permanently blocked. Pause or revoke anytime in 1 click.';
-
-      const actions = document.createElement('div');
-      actions.className = 'actions';
-
-      const denyBtn = document.createElement('button');
-      denyBtn.type = 'button';
-      denyBtn.className = 'deny';
-      denyBtn.textContent = 'Cancel';
-
-      const okBtn = document.createElement('button');
-      okBtn.type = 'button';
-      okBtn.className = 'approve';
-      okBtn.textContent = '✅ Allow Access';
-
-      const cleanup = (result) => {
-        pairingModalOpen = false;
-        host.remove();
-        resolve(result);
-      };
-
-      denyBtn.addEventListener('click', () => cleanup({ approved: false, cancelled: true }));
-      okBtn.addEventListener('click', () => cleanup({ approved: true }));
-      backdrop.addEventListener('click', (ev) => {
-        if (ev.target === backdrop) cleanup({ approved: false, cancelled: true });
-      });
-
-      actions.append(denyBtn, okBtn);
-      modal.append(badge, h2, desc, box, safe, actions);
-      backdrop.appendChild(modal);
-      shadow.append(style, backdrop);
-      (document.documentElement || document.body).appendChild(host);
-    });
-  }
-
-  window.addEventListener('message', async (ev) => {
-    if (ev.source !== window || !ev.data || typeof ev.data !== 'object') return;
-    const msg = ev.data;
-
-    if (msg.type === 'ABB_EXT_PING') {
-      window.postMessage(
-        {
-          type: 'ABB_EXT_PONG',
-          requestId: msg.requestId || '',
-          installed: true,
-          version: EXT_VERSION,
-        },
-        window.location.origin
-      );
-      return;
-    }
-
-    if (msg.type === 'ABB_PAIR_REQUEST') {
-      const requestId = String(msg.requestId || '');
-      const browserToken = String(msg.browserToken || '').trim();
-      const relayOrigin = String(msg.relayOrigin || 'https://bridge.agentmine.org').trim();
-      const appName = String(msg.appName || window.location.hostname || 'App externa').slice(0, 60);
-      const allowDomains = Array.isArray(msg.allowDomains)
-        ? msg.allowDomains.map((d) => String(d || '').trim().toLowerCase()).filter(Boolean)
-        : [];
-      const openUrl = String(msg.openUrl || '').trim();
-      const browserName = String(msg.browserName || '').trim();
-      const isGrantMode = msg.mode === 'grant_app' || !browserToken;
-
-      if (allowDomains.length === 0 || (!isGrantMode && !browserToken.startsWith('abb_ext_'))) {
-        window.postMessage(
-          { type: 'ABB_PAIR_RESULT', requestId, ok: false, error: 'Invalid pairing request.' },
-          window.location.origin
-        );
-        return;
-      }
-
-      const decision = await showPairingConsentModal({
-        appName,
-        requesterOrigin: window.location.origin,
-        allowDomains,
-        openUrl,
-      });
-
-      if (!decision.approved) {
-        window.postMessage(
-          {
-            type: 'ABB_PAIR_RESULT',
-            requestId,
-            ok: false,
-            cancelled: Boolean(decision.cancelled),
-            error: decision.reason || 'Permiso cancelado por el usuario.',
-          },
-          window.location.origin
-        );
-        return;
-      }
-
-      try {
-        const res = isGrantMode
-          ? await chrome.runtime.sendMessage({
-              type: 'abb_grant_app_access',
-              appName,
-              role: msg.role || 'operator',
-              relayOrigin,
-              allowDomains,
-              openUrl,
-              openActive: Boolean(msg.openActive),
-              browserName,
-              requesterOrigin: window.location.origin,
-            })
-          : await chrome.runtime.sendMessage({
-              type: 'abb_approve_app_pairing',
-              browserToken,
-              relayOrigin,
-              allowDomains,
-              openUrl,
-              openActive: Boolean(msg.openActive),
-              browserName,
-              requesterOrigin: window.location.origin,
-            });
-        window.postMessage(
-          {
-            type: 'ABB_PAIR_RESULT',
-            requestId,
-            ok: Boolean(res?.ok),
-            error: res?.error || null,
-            agentToken: res?.agentToken || null,
-            agentId: res?.agentId || null,
-            workspaceId: res?.workspaceId || null,
-            relayOrigin: res?.relayOrigin || relayOrigin,
-            browserId: res?.browserId || null,
-            browserName: res?.browserName || browserName,
-            allowedDomains: res?.allowedDomains || allowDomains,
-            openedTabId: res?.openedTabId ?? null,
-          },
-          window.location.origin
-        );
-      } catch (err) {
-        window.postMessage(
-          {
-            type: 'ABB_PAIR_RESULT',
-            requestId,
-            ok: false,
-            error: err?.message || 'Error activating pairing in the extension.',
-          },
-          window.location.origin
-        );
-      }
-    }
-  });
-
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     (async () => {
       switch (msg?.type) {
@@ -1457,7 +1234,7 @@
           return;
         }
         case 'abb_inspect_ref': {
-          const el = refMap.get(msg.refId);
+          const el = getRef(msg.refId);
           sendResponse({
             found: Boolean(el && el.isConnected),
             role: el ? inferRole(el) : null,

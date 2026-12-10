@@ -178,10 +178,12 @@ export async function launchManagedBridgeBrowser({
   const popupPage = await context.newPage();
   await popupPage.goto(`chrome-extension://${actualExtId}/popup/popup.html`, { waitUntil: 'domcontentloaded' });
 
-  // Wait for Native Host socket to come online (if not immediately up, click reconnect button)
+  // Wait for Native Host socket to come online (if not immediately up, trigger reconnect)
   let socketReady = await waitForFile(socketPath, 4000);
   if (!socketReady) {
-    await popupPage.click('#reconnect-btn').catch(() => {});
+    await popupPage
+      .evaluate(() => chrome.runtime.sendMessage({ type: 'abb_reconnect_native' }))
+      .catch(() => {});
     socketReady = await waitForFile(socketPath, 10_000);
   }
 
@@ -189,9 +191,9 @@ export async function launchManagedBridgeBrowser({
   for (const entry of allowDomains) {
     const domain = typeof entry === 'string' ? entry : entry.domain;
     const level = typeof entry === 'string' ? 'autonomous' : (entry.level || 'autonomous');
-    await popupPage.fill('#add-domain-input', domain);
-    await popupPage.selectOption('#add-domain-level', level);
-    await popupPage.click('#add-domain-form button[type="submit"]');
+    await popupPage.fill('#policy-domain', domain);
+    await popupPage.selectOption('#policy-level', level);
+    await popupPage.click('#policy-submit-btn');
     await new Promise((r) => setTimeout(r, 150));
   }
 

@@ -2135,8 +2135,28 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     });
     $('disc-cancel-btn')?.addEventListener('click', () => $('disconnect-guard-box')?.classList.add('hidden'));
 
+    let pendingBgRefresh = false;
+    let bgRefreshTimer = null;
+    const scheduleBgRefresh = () => {
+      if (document.hidden) {
+        pendingBgRefresh = true;
+        return;
+      }
+      if (bgRefreshTimer) return;
+      bgRefreshTimer = setTimeout(() => {
+        bgRefreshTimer = null;
+        pendingBgRefresh = false;
+        reloadAll().catch(() => {});
+      }, 250);
+    };
     chrome.runtime?.onMessage?.addListener((msg) => {
-      if (msg?.type === 'abb_state_changed') reloadAll().catch(() => {});
+      if (msg?.type === 'abb_state_changed') scheduleBgRefresh();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && pendingBgRefresh) {
+        pendingBgRefresh = false;
+        reloadAll().catch(() => {});
+      }
     });
 
     setMobileSection('sites');
