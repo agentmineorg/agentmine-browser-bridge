@@ -143,7 +143,32 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   let latestData = null;
   let extState = null;
   let currentTabInfo = null;
+  const knownTokensById = new Map();
   let editingState = { accessKey: null, browserId: null };
+
+  function tokenMatchesPrefix(raw, prefix) {
+    if (!raw || !prefix) return false;
+    const parts = String(prefix).split('••••');
+    if (parts.length === 2) {
+      return raw.startsWith(parts[0]) && raw.endsWith(parts[1]);
+    }
+    return raw.startsWith(String(prefix));
+  }
+
+  function resolveKnownRawToken(item, isSelf) {
+    if (!item || item.revokedAt) return '';
+    if (knownTokensById.has(item.id)) return knownTokensById.get(item.id) || '';
+    if (isSelf && sessionToken) return sessionToken;
+    const candidates = [
+      sessionToken,
+      extState?.cloudRelay?.ownerToken || '',
+      extState?.cloudRelay?.defaultAgentToken || '',
+    ].filter(Boolean);
+    for (const c of candidates) {
+      if (tokenMatchesPrefix(c, item.tokenPrefix)) return c;
+    }
+    return '';
+  }
   let currentPerms = { isAdmin: false, canPairBrowser: false };
   let bannerTimer = null;
   let auditDebounce = null;
@@ -410,6 +435,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     sessionToken = '';
     workspaceId = '';
     latestData = null;
+    knownTokensById.clear();
     editingState = { accessKey: null, browserId: null };
     currentPerms = { isAdmin: false, canPairBrowser: false };
     saveWebSession('');
@@ -899,6 +925,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       const capInfo = item.capabilities?.length ? ' <span class="badge info">' + item.capabilities.length + ' custom</span>' : '';
       const siteLabel = item.allowedDomains?.length ? item.allowedDomains.join(', ') : 'All allowed';
       const hasChk = isAdmin && !isSelf;
+      const knownRaw = resolveKnownRawToken(item, isSelf);
 
       rows.push(
         '<tr>' +
@@ -908,6 +935,10 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         '<td data-label="Role"><span class="badge ' + roleBadgeClass(item.role) + '">' + esc(normRole) + '</span>' + capInfo + '</td>' +
         '<td data-label="Allowed Sites">' + esc(siteLabel) + '</td>' +
         '<td class="td-full"><div class="actions ui-card-actions">' +
+        (knownRaw
+          ? '<button type="button" class="sm ok-btn" data-copy-access-key="' + esc(item.id) + '" title="Copy access key">Copy Key</button>' +
+            '<button type="button" class="sm" data-copy-access-mcp="' + esc(item.id) + '" title="Copy MCP JSON snippet for this key">MCP JSON</button>'
+          : '') +
         (!isAdmin ? '' : (
           '<button type="button" class="sm" data-edit-access="' + esc(item.key) + '">' + (isEditing ? 'Close' : 'Edit') + '</button>' +
           (isSelf ? '' : (item.revokedAt
@@ -946,6 +977,29 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
 
     $('access-tbody').innerHTML = rows.join('');
 
+    document.querySelectorAll('[data-copy-access-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = allItems.find((x) => x.id === btn.dataset.copyAccessKey);
+        const tok = item ? resolveKnownRawToken(item, item.id === myId) : '';
+        if (!tok) return;
+        copyWithButtonFeedback(tok, btn, (item?.name || 'Access') + ' key');
+        setAdminStatus((item?.name || 'Access') + ' key copied.');
+      });
+    });
+    document.querySelectorAll('[data-copy-access-mcp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = allItems.find((x) => x.id === btn.dataset.copyAccessMcp);
+        const tok = item ? resolveKnownRawToken(item, item.id === myId) : '';
+        if (!tok) return;
+        const snippet = JSON.stringify(
+          { mcpServers: { 'browser-bridge-cloud': { url: getApiOrigin() + '/mcp', headers: { Authorization: 'Bearer ' + tok } } } },
+          null,
+          2
+        );
+        copyWithButtonFeedback(snippet, btn, 'MCP JSON config');
+        setAdminStatus('MCP JSON config copied — ready to paste into Cursor, Claude, or Antigravity.');
+      });
+    });
     document.querySelectorAll('[data-sel-access]').forEach((chk) => {
       chk.addEventListener('change', () => {
         if (chk.checked) st.selected.add(chk.dataset.selAccess); else st.selected.delete(chk.dataset.selAccess);
@@ -1005,6 +1059,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         try {
           const res = await api(url, { method: 'PATCH', body: JSON.stringify({ rotateToken: true }) });
           const rec = res.member || res.agent || {};
+          if (rec.id && rec.token) knownTokensById.set(rec.id, rec.token);
           if (id === myId && rec.token) { sessionToken = rec.token; saveWebSession(sessionToken); }
           editingState.accessKey = null;
           showTokenBanner('New Access Key (' + (rec.name || '') + ' · ' + displayRole(rec.role) + ')', res);
@@ -1133,6 +1188,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         '<td data-label="Status"><span class="badge ' + (b.online ? 'ok' : '') + '">' + (b.online ? 'ONLINE' : 'offline') + '</span></td>' +
         '<td data-label="Last Seen" title="' + esc(b.last_seen_at || '') + '">' + esc(fmtLocalDateTime(b.last_seen_at)) + '</td>' +
         '<td class="td-full"><div class="actions ui-card-actions">' +
+        (isThis ? '<button type="button" class="sm" data-reconnect-browser="1" title="Reconnect this browser to the relay">Reconnect</button>' : '') +
         (!isAdmin ? '' : (
           '<button type="button" class="sm" data-edit-browser="' + esc(b.id) + '">' + (isEditing ? 'Close' : 'Edit') + '</button>' +
           (b.revoked_at
@@ -1155,6 +1211,21 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     }
     $('browsers-tbody').innerHTML = rows.join('');
 
+    document.querySelectorAll('[data-reconnect-browser]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        btn.textContent = 'Reconnecting…';
+        try {
+          await sendBg({ type: 'abb_reconnect_native' });
+          await reloadAll();
+          showBanner('ok', 'Browser relay reconnected.', 3000);
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = 'Reconnect';
+          showBanner('err', err.message);
+        }
+      });
+    });
     document.querySelectorAll('[data-sel-browser]').forEach((chk) => {
       chk.addEventListener('change', () => {
         if (chk.checked) st.selected.add(chk.dataset.selBrowser); else st.selected.delete(chk.dataset.selBrowser);
@@ -1527,29 +1598,14 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   function renderExtensionPanels() {
     if (!isExt || !extState) return;
     const cloud = extState.cloudRelay || {};
-    const cloudConnected = Boolean(extState.cloudConnected || cloud.connected);
-    const cloudReconnecting = Boolean(extState.cloudConnecting || (cloud.enabled && !cloudConnected));
-    const nativeConnected = Boolean(extState.nativeConnected);
 
-    // Top bar connection pill
-    const pillDot = $('status-pill-dot');
-    const pillLabel = $('status-pill-label');
-    if (pillDot && pillLabel) {
-      if (cloudConnected) { pillDot.className = 'dot dot-green'; pillLabel.textContent = 'Cloud ON'; }
-      else if (cloudReconnecting) { pillDot.className = 'dot dot-amber'; pillLabel.textContent = 'Syncing…'; }
-      else if (nativeConnected) { pillDot.className = 'dot dot-green'; pillLabel.textContent = 'Local ON'; }
-      else { pillDot.className = 'dot dot-muted'; pillLabel.textContent = 'Offline'; }
-    }
-    if ($('cloud-dot')) $('cloud-dot').className = 'dot ' + (cloudConnected ? 'dot-green' : cloudReconnecting ? 'dot-amber' : 'dot-muted');
-    if ($('cloud-label')) $('cloud-label').textContent = cloudConnected ? ('Connected (' + (cloud.workspaceId || '') + ')') : cloudReconnecting ? 'Reconnecting…' : 'Not connected';
-    if ($('native-dot')) $('native-dot').className = 'dot ' + (nativeConnected ? 'dot-green' : 'dot-muted');
-    if ($('native-label')) $('native-label').textContent = nativeConnected ? 'Connected' : 'Desktop-only (optional)';
-
-    // Pause / Stop All
+    // Pause / Stop All — auto-hidden when idle so extension & web stay 100% identical
     const activeCount = Object.keys(extState.tabLocks || {}).length;
     const ctrlBar = $('control-bar');
     if (ctrlBar) {
-      ctrlBar.classList.toggle('idle', activeCount === 0 && !extState.globalPaused);
+      const isIdle = activeCount === 0 && !extState.globalPaused;
+      ctrlBar.classList.toggle('hidden', isIdle);
+      ctrlBar.classList.toggle('idle', isIdle);
       ctrlBar.classList.toggle('has-active', activeCount > 0);
     }
     if ($('global-pause-btn')) $('global-pause-btn').textContent = extState.globalPaused ? 'Resume Automation' : 'Pause';
@@ -1656,27 +1712,9 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       }
     }
 
-    // This Site card
-    const host = currentTabInfo?.host || '';
-    const entry = host ? extState.allowlist?.[host] : null;
-    if ($('current-host')) $('current-host').textContent = host || 'Open a web page to configure site access';
-    if ($('current-controls')) $('current-controls').classList.toggle('hidden', !host);
-    if ($('current-enable-toggle')) $('current-enable-toggle').checked = Boolean(entry && entry.enabled !== false && entry.level !== 'blocked');
-    const badge = $('current-policy-badge');
-    if (badge) {
-      if (!host || !entry || entry.enabled === false) { badge.className = 'badge'; badge.textContent = 'Inactive'; }
-      else if (entry.level === 'autonomous') { badge.className = 'badge ok'; badge.textContent = 'Auto'; }
-      else if (entry.level === 'blocked') { badge.className = 'badge err'; badge.textContent = 'Blocked'; }
-      else { badge.className = 'badge warn'; badge.textContent = 'Ask First'; }
-    }
-    document.querySelectorAll('#current-risk-group .risk-btn').forEach((b) => {
-      b.classList.toggle('active', Boolean(entry && entry.level === b.dataset.level));
-    });
-
-    // Extension workspace controls live inside the unified top-bar Controls popover!
+    // Extension workspace controls inside the unified top-bar Controls popover
     const hasWs = Boolean(cloud.workspaceId);
     const hasOwner = Boolean(cloud.ownerToken);
-    const hasViewer = Boolean(cloud.defaultAgentToken);
     $('cloud-disconnected-box')?.classList.toggle('hidden', hasWs);
     $('admin-unlock-box')?.classList.toggle('hidden', !hasWs || hasOwner);
     $('pop-ws-info')?.classList.toggle('hidden', !hasWs);
@@ -1686,9 +1724,6 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     if ($('cloud-ws-id')) $('cloud-ws-id').textContent = cloud.workspaceId || '—';
     if ($('pop-ws-name')) $('pop-ws-name').textContent = latestData?.workspace?.name || cloud.workspaceName || 'Cloud Workspace';
     if ($('pop-ws-role')) $('pop-ws-role').textContent = hasOwner ? displayRole(latestData?.viewer?.role || 'owner') : 'browser';
-    $('cloud-copy-admin-btn')?.classList.toggle('hidden', !hasOwner);
-    $('cloud-copy-token-btn')?.classList.toggle('hidden', !hasViewer);
-    $('cloud-copy-mcp-btn')?.classList.toggle('hidden', !(hasOwner || hasViewer));
   }
 
   /* ==================== LOAD & SYNC ALL DATA ==================== */
@@ -1718,11 +1753,6 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       $('mobile-bottom-nav')?.classList.remove('hidden');
       $('pop-logout-btn')?.classList.remove('hidden');
       $('cloud-disconnect-btn')?.classList.add('hidden');
-      const onlineCount = (data.browsers || []).filter((b) => b.online && !b.revoked_at).length;
-      if ($('status-pill-dot')) $('status-pill-dot').className = 'dot ' + (onlineCount > 0 ? 'dot-green' : 'dot-muted');
-      if ($('status-pill-label')) $('status-pill-label').textContent = onlineCount + ' online';
-      if ($('cloud-dot')) $('cloud-dot').className = 'dot ' + (onlineCount > 0 ? 'dot-green' : 'dot-muted');
-      if ($('cloud-label')) $('cloud-label').textContent = onlineCount + ' browser(s) online · ' + wsIdStr;
       if (window.innerWidth <= 780 && !document.body.classList.contains('mobile-tabbed')) {
         setMobileSection('sites');
       }
@@ -1808,19 +1838,6 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   $('top-refresh-btn')?.addEventListener('click', () => reloadAll().catch((e) => showBanner('err', e.message)));
 
   $('copy-mcp-url-btn')?.addEventListener('click', (ev) => copyWithButtonFeedback(getApiOrigin() + '/mcp', ev.currentTarget, 'MCP URL'));
-  $('pop-copy-mcp-btn')?.addEventListener('click', (ev) => copyWithButtonFeedback(getApiOrigin() + '/mcp', ev.currentTarget, 'MCP URL'));
-
-  $('status-pill-btn')?.addEventListener('click', () => {
-    const d = $('connection-drawer');
-    if (!d) return;
-    const willOpen = d.classList.contains('hidden');
-    d.classList.toggle('hidden', !willOpen);
-    $('status-pill-btn').setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-  });
-  $('drawer-manage-cloud-btn')?.addEventListener('click', () => {
-    $('connection-drawer')?.classList.add('hidden');
-    setMobileSection(isExt ? 'access' : 'browsers');
-  });
 
   $('logout-btn')?.addEventListener('click', () => {
     if (isExt) {
@@ -1960,6 +1977,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         ? await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members', { method: 'POST', body: JSON.stringify({ name, role }) })
         : await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents', { method: 'POST', body: JSON.stringify({ name, role, allowedDomains: doms }) });
       const created = res.member || res.agent || { name, role };
+      if (created.id && created.token) knownTokensById.set(created.id, created.token);
       $('access-name').value = ''; $('access-domains').value = '';
       setFormMsg('access-form-msg', 'ok', 'Access key "' + created.name + '" (' + displayRole(created.role) + ') created.');
       showTokenBanner('Access Key Generated (' + created.name + ' · ' + displayRole(created.role) + ')', res);
@@ -2024,13 +2042,6 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       const hash = sessionToken ? '#token=' + encodeURIComponent(sessionToken) : '';
       chrome.tabs?.create?.({ url: getApiOrigin() + '/console' + hash });
     });
-    $('reconnect-btn')?.addEventListener('click', async (ev) => {
-      const btn = ev.currentTarget;
-      btn.disabled = true; btn.textContent = 'Reconnecting…';
-      await sendBg({ type: 'abb_reconnect_native' });
-      await reloadAll();
-      setTimeout(() => { btn.disabled = false; btn.textContent = 'Reconnect'; }, 700);
-    });
     $('global-pause-btn')?.addEventListener('click', async () => {
       await sendBg({ type: 'abb_set_global_paused', paused: !extState?.globalPaused });
       await reloadAll();
@@ -2038,22 +2049,6 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     $('stop-all-btn')?.addEventListener('click', async () => {
       await sendBg({ type: 'abb_stop_all' });
       await reloadAll();
-    });
-    $('current-enable-toggle')?.addEventListener('change', async (ev) => {
-      const host = currentTabInfo?.host;
-      if (!host) return;
-      const cur = extState?.allowlist?.[host];
-      await sendBg({ type: 'abb_set_domain', domain: host, enabled: ev.target.checked, level: cur?.level || 'confirm' });
-      await reloadAll();
-    });
-    document.querySelectorAll('#current-risk-group .risk-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const host = currentTabInfo?.host;
-        if (!host) return;
-        const level = btn.dataset.level;
-        await sendBg({ type: 'abb_set_domain', domain: host, enabled: level !== 'blocked', level });
-        await reloadAll();
-      });
     });
 
     $('cloud-create-btn')?.addEventListener('click', async (ev) => {
@@ -2094,24 +2089,6 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       $('admin-unlock-input').value = '';
       await reloadAll();
       setAdminStatus('Workspace unlocked.');
-    });
-    $('cloud-copy-admin-btn')?.addEventListener('click', async () => {
-      const tok = extState?.cloudRelay?.ownerToken || '';
-      if (!tok) return;
-      await copyRaw(tok);
-      setAdminStatus('Owner Key copied — paste in Bridge Dashboard or another browser.');
-    });
-    $('cloud-copy-token-btn')?.addEventListener('click', async () => {
-      const tok = extState?.cloudRelay?.defaultAgentToken || '';
-      if (!tok) return;
-      await copyRaw(tok);
-      setAdminStatus('Viewer Key copied.');
-    });
-    $('cloud-copy-mcp-btn')?.addEventListener('click', async () => {
-      const tok = extState?.cloudRelay?.defaultAgentToken || extState?.cloudRelay?.ownerToken || '';
-      const snippet = JSON.stringify({ mcpServers: { 'browser-bridge-cloud': { url: getApiOrigin() + '/mcp', headers: { Authorization: 'Bearer ' + tok } } } }, null, 2);
-      await copyRaw(snippet);
-      setAdminStatus('MCP JSON config copied — ready to paste into Cursor, Claude, or Antigravity.');
     });
     $('cloud-disconnect-btn')?.addEventListener('click', async () => {
       if (extState?.cloudRelay?.ownerToken) {

@@ -335,7 +335,8 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     popoutPage.on('pageerror', (err) => pageErrors.push(`[fulltab] ${err.message}`));
     await popoutPage.goto(`chrome-extension://${extId}/popup/popup.html?tab=1`, { waitUntil: 'domcontentloaded' });
     await popoutPage.waitForSelector('body.popout-mode', { state: 'attached' });
-    await popoutPage.waitForSelector('#global-pause-btn', { state: 'visible' });
+    await popoutPage.waitForSelector('#policy-form', { state: 'visible' });
+    assert.equal(await popoutPage.isHidden('#popout-btn'), true, 'Open-in-new-tab button hides automatically when already in full tab');
     await popoutPage.click('#mobile-bottom-nav button[data-mobile-tab="access"]');
     await popoutPage.waitForSelector('#access-section', { state: 'visible' });
     await popoutPage.close();
@@ -650,8 +651,10 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
 
     const statusMsg = await popup.textContent('#admin-status-msg');
     assert.equal((statusMsg || '').trim(), '', `Expected zero error after self-healing stale token, got: "${statusMsg}"`);
-    assert.equal(await popup.isHidden('#cloud-copy-admin-btn'), true, 'Stale Admin button must be hidden');
-    assert.equal(await popup.isHidden('#cloud-copy-token-btn'), true, 'Stale Agent button must be hidden');
+    assert.equal(await popup.locator('#status-pill-btn').count(), 0, 'Confusing top-bar status pill must be removed');
+    assert.equal(await popup.locator('#current-tab-card').count(), 0, 'Extra This Site card must be removed for 1:1 Web parity');
+    assert.equal(await popup.isHidden('#control-bar'), true, 'Pause/Stop All bar must stay hidden while idle');
+    assert.equal(await popup.isVisible('#popout-btn'), true, '1-click Open in New Tab button must be directly in the top bar');
     assert.equal(await popup.isVisible('#admin-unlock-box'), true, 'Inline Admin Unlock box must be shown for browser-only link');
 
     // Verify ZERO 403 cross-workspace requests were sent
@@ -672,32 +675,22 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     assert.equal(await popup.isVisible('#access-section'), true, 'Unified Access & Keys section should load after unlock');
     assert.equal(await popup.isHidden('#admin-unlock-box'), true, 'Unlock box should hide once unlocked');
 
-    // 3b. Open unified top-bar Controls popover -> Copy Owner Key & Copy MCP Config show clear status feedback!
-    await popup.click('#ui-menu-btn');
-    await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
-    assert.equal(await popup.isVisible('#cloud-copy-admin-btn'), true, 'Owner Key copy button is inside unified Controls popover');
-    await popup.click('#cloud-copy-admin-btn');
-    await popup.waitForFunction(() => /Owner Key copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
-    assert.match(await popup.textContent('#admin-status-msg'), /Owner Key copied/i);
+    // 3b. Copy Key & Copy MCP JSON live directly on the corresponding Access & Keys row (not cluttering top-right Controls)!
+    assert.equal(await popup.locator('#access-tbody [data-copy-access-key]').count(), 1, 'Copy Key button lives on the row in Access & Keys');
+    await popup.click('#access-tbody [data-copy-access-key]');
+    await popup.waitForFunction(() => /key copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
+    assert.match(await popup.textContent('#admin-status-msg'), /key copied/i);
 
-    await popup.click('#cloud-copy-mcp-btn');
+    await popup.click('#access-tbody [data-copy-access-mcp]');
     await popup.waitForFunction(() => /MCP JSON config copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
     assert.match(await popup.textContent('#admin-status-msg'), /MCP JSON config copied/i);
-    await popup.click('#ui-menu-btn');
 
-    // 3b2. Verify unified Access & Keys and Connected Browsers both render SQL search bars and "this browser" badge
+    // 3b2. Verify unified Access & Keys and Connected Browsers both render SQL search bars, "this browser" badge, and row-level Reconnect!
     assert.equal(await popup.locator('#access-dg-controls .dg-search').count(), 1, 'Access & Keys must render unified SQL search');
     await popup.click('#mobile-bottom-nav button[data-mobile-tab="browsers"]');
     assert.equal(await popup.locator('#browsers-dg-controls .dg-search').count(), 1, 'Connected Browsers must render unified SQL search');
     assert.match(await popup.textContent('#browsers-tbody'), /this browser/i);
-
-    // 3c. Clicking the header status pill toggles the Connection Details drawer cleanly
-    assert.equal(await popup.isHidden('#connection-drawer'), true, 'Connection drawer starts hidden');
-    await popup.click('#status-pill-btn');
-    assert.equal(await popup.isVisible('#connection-drawer'), true, 'Tapping status pill opens Connection Details drawer');
-    assert.equal(await popup.isVisible('#reconnect-btn'), true, 'Explicit Reconnect button is inside drawer');
-    await popup.click('#status-pill-btn');
-    assert.equal(await popup.isHidden('#connection-drawer'), true, 'Tapping status pill again closes Connection Details drawer');
+    assert.equal(await popup.locator('#browsers-tbody [data-reconnect-browser]').count(), 1, 'Reconnect lives directly on the this-browser row');
 
     // 3d. Verify generic extension has NO hardcoded Google AI Ultra button, per-site toggle exists, and 2-tap safe bulk delete works!
     await popup.click('#mobile-bottom-nav button[data-mobile-tab="sites"]');

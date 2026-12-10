@@ -35,15 +35,10 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
           ? ''
           : `<a href="/" class="back-link" aria-label="Back to bridge.agentmine.org">${svgIcon('arrowLeft', 18, 'ic')}<span class="back-text">bridge.agentmine.org</span></a>`
       }
-      <button type="button" id="status-pill-btn" class="status-pill-btn" aria-expanded="false" aria-controls="connection-drawer" title="Connection &amp; workspace status">
-        <span id="status-pill-dot" class="dot dot-muted"></span>
-        <span id="status-pill-label">${isExt ? 'Offline' : '0 online'}</span>
-      </button>
       <h1 class="brand-title">Bridge Dashboard</h1>
       <select id="ws-switcher" class="ws-switcher hidden" aria-label="Switch workspace"></select>
     </div>
     <div class="top-right">
-      <button type="button" id="copy-mcp-url-btn" class="sm ok-btn desktop-only" title="Copy remote MCP endpoint URL">${svgIcon('copy', 14, 'ic')} MCP URL</button>
       <button type="button" id="logout-btn" class="danger sm desktop-only hidden">${svgIcon('logOut', 14, 'ic')} ${isExt ? 'Disconnect' : 'Sign Out'}</button>
       <button type="button" id="top-refresh-btn" class="icon-trigger ${isExt ? '' : 'hidden'}" aria-label="Refresh workspace" title="Refresh workspace">${svgIcon('refresh', 16, 'ic')}</button>
       ${
@@ -51,7 +46,7 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
           ? `<button type="button" id="popout-btn" class="icon-trigger" aria-label="Open in new tab" title="Open in new tab">${svgIcon('externalLink', 16, 'ic')}</button>`
           : ''
       }
-      <button type="button" id="ui-menu-btn" class="icon-trigger" aria-expanded="false" aria-controls="ui-menu-popover" aria-label="Workspace and appearance menu" title="Workspace, Keys, Theme, Skin & Hand Mode">${svgIcon('sliders', 17, 'ic')}</button>
+      <button type="button" id="ui-menu-btn" class="icon-trigger" aria-expanded="false" aria-controls="ui-menu-popover" aria-label="Workspace and appearance menu" title="Workspace, Theme, Skin &amp; Hand Mode">${svgIcon('sliders', 17, 'ic')}</button>
     </div>
   </header>
 
@@ -72,19 +67,11 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
       </form>
       <div class="pop-actions" style="margin-top:2px;">
         <button type="button" id="pop-ws-rename-btn" class="sm hidden">${svgIcon('edit', 13, 'ic')} Rename</button>
-        <button type="button" id="pop-copy-mcp-btn" class="sm ok-btn">${svgIcon('copy', 13, 'ic')} MCP URL</button>
-        <button type="button" id="cloud-copy-admin-btn" class="sm ok-btn hidden">${svgIcon('key', 13, 'ic')} Owner Key</button>
-        <button type="button" id="cloud-copy-token-btn" class="sm hidden">${svgIcon('key', 13, 'ic')} Viewer Key</button>
-        <button type="button" id="cloud-copy-mcp-btn" class="sm hidden">${svgIcon('copy', 13, 'ic')} MCP JSON</button>
-      </div>
-      ${
-        isExt
-          ? `<div class="pop-actions">
-               <button type="button" id="cloud-console-btn" class="sm">${svgIcon('externalLink', 13, 'ic')} Web Dashboard</button>
-             </div>`
-          : ''
-      }
-      <div class="pop-actions">
+        ${
+          isExt
+            ? `<button type="button" id="cloud-console-btn" class="sm">${svgIcon('externalLink', 13, 'ic')} Web Dashboard</button>`
+            : ''
+        }
         <button type="button" id="cloud-disconnect-btn" class="sm danger hidden">${svgIcon('logOut', 13, 'ic')} Disconnect</button>
         <button type="button" id="pop-logout-btn" class="sm danger hidden">${svgIcon('logOut', 13, 'ic')} Sign Out</button>
       </div>
@@ -133,31 +120,10 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
       <button type="button" id="status-banner-close" class="sm">${svgIcon('x', 13, 'ic')}</button>
     </div>
 
-    <section id="connection-drawer" class="conn-drawer hidden" aria-label="Connection details">
-      <div class="conn-row">
-        <span class="conn-row-left"><span id="cloud-dot" class="dot dot-muted"></span>Cloud Relay</span>
-        <span id="cloud-label" class="conn-row-val">Not connected</span>
-      </div>
-      ${
-        isExt
-          ? `<div class="conn-row">
-               <span class="conn-row-left"><span id="native-dot" class="dot dot-muted"></span>Local Desktop</span>
-               <span id="native-label" class="conn-row-val">Desktop-only (optional)</span>
-             </div>
-             <div class="row">
-               <button type="button" id="reconnect-btn" class="sm" style="flex:1;">Reconnect</button>
-               <button type="button" id="drawer-manage-cloud-btn" class="sm" style="flex:1;">Open Access</button>
-             </div>`
-          : `<div class="row">
-               <button type="button" id="drawer-manage-cloud-btn" class="sm" style="flex:1;">View Connected Browsers</button>
-             </div>`
-      }
-    </section>
-
     ${
       isExt
         ? `
-    <section id="control-bar" class="control-bar idle">
+    <section id="control-bar" class="control-bar idle hidden">
       <button type="button" id="global-pause-btn" title="Hold new automated actions until resumed">Pause</button>
       <button type="button" id="stop-all-btn" class="danger" title="Abort any running automation and release tab locks">Stop All</button>
     </section>
@@ -258,26 +224,6 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
           <h2><span>Connected Apps</span><span id="connected-apps-count" class="badge ok">0</span></h2>
           <div id="connected-apps-list" class="stack"></div>
         </section>
-
-        <section id="current-tab-card" class="card">
-          <h2>
-            <span id="current-site-heading">This Site</span>
-            <span id="current-policy-badge" class="badge">Inactive</span>
-          </h2>
-          <div id="current-host" class="host-name">—</div>
-          <p id="current-reason" class="muted small"></p>
-          <div id="current-controls" class="hidden" style="margin-top:8px;">
-            <label class="toggle-row">
-              <span>Allow on this site</span>
-              <input type="checkbox" id="current-enable-toggle" />
-            </label>
-            <div class="risk-group" id="current-risk-group">
-              <button type="button" class="risk-btn risk-green" data-level="autonomous">Auto</button>
-              <button type="button" class="risk-btn risk-yellow" data-level="confirm">Ask First</button>
-              <button type="button" class="risk-btn risk-red" data-level="blocked">Blocked</button>
-            </div>
-          </div>
-        </section>
         `
             : ''
         }
@@ -352,7 +298,10 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
         <section id="access-section" class="card">
           <h2>
             <span class="h2-title">${svgIcon('key', 16, 'ic')} Access &amp; Keys</span>
-            <span id="access-lock-badge" class="badge warn hidden">Admin only</span>
+            <span class="row" style="gap:6px;">
+              <button type="button" id="copy-mcp-url-btn" class="sm ok-btn" title="Copy remote MCP endpoint URL">${svgIcon('copy', 13, 'ic')} MCP URL</button>
+              <span id="access-lock-badge" class="badge warn hidden">Admin only</span>
+            </span>
           </h2>
           <p class="muted small" style="margin-bottom:10px;">
             One unified list for teammates, AI apps, and MCP clients. Choose a role and optionally restrict access to specific sites.
