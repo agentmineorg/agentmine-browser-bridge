@@ -2241,22 +2241,26 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     btn.disabled = true; btn.textContent = 'Creating…';
     try {
       const wsName = $('new-ws-name').value.trim();
-      const ownerName = $('new-owner-name').value.trim();
+      const ownerName = $('new-owner-name').value.trim() || accountUser?.name || 'Owner';
       if (isExt) {
         const res = await sendBg({
           type: 'abb_cloud_create_workspace',
           relayOrigin: getApiOrigin(),
-          workspaceName: wsName || 'My Browser Workspace',
-          ownerName: ownerName || 'Owner',
+          workspaceName: wsName || 'Personal Workspace',
+          ownerName,
           browserName: 'Chrome Browser',
         });
         if (!res?.ok) throw new Error(res?.error || 'Could not create workspace');
+        $('new-ws-name').value = '';
+        $('new-owner-name').value = '';
         closeAddWorkspacePanel();
         await reloadAll();
-        showBanner('ok', 'Workspace "' + (wsName || 'My Browser Workspace') + '" created & connected.', 4500);
+        showBanner('ok', 'Workspace "' + (wsName || 'Personal Workspace') + '" created.', 4000);
         return;
       }
       const res = await api('/api/v1/workspaces', { method: 'POST', body: JSON.stringify({ name: wsName, ownerName }) });
+      $('new-ws-name').value = '';
+      $('new-owner-name').value = '';
       workspaceId = res.workspace.id;
       if (accountUser) {
         await fetchAccountMe();
@@ -2590,9 +2594,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
             if ($('auth-error')) $('auth-error').textContent = 'Could not load workspace: ' + err.message;
           }
         } else {
-          // Signed in with 0 workspaces yet: show explicit 1-tap Create Workspace screen (no silent background mutations!)
-          if ($('new-ws-name') && !$('new-ws-name').value) $('new-ws-name').value = 'Personal Workspace';
-          if ($('new-owner-name') && accountUser?.name) $('new-owner-name').value = accountUser.name;
+          // Signed in with 0 workspaces yet: show explicit 1-tap Create Workspace screen (no silent background mutations, no dummy pre-filled values!)
           openAddWorkspacePanel();
           return;
         }

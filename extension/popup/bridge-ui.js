@@ -2610,22 +2610,26 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     btn.textContent = "Creating\u2026";
     try {
       const wsName = $("new-ws-name").value.trim();
-      const ownerName = $("new-owner-name").value.trim();
+      const ownerName = $("new-owner-name").value.trim() || accountUser?.name || "Owner";
       if (isExt) {
         const res2 = await sendBg({
           type: "abb_cloud_create_workspace",
           relayOrigin: getApiOrigin(),
-          workspaceName: wsName || "My Browser Workspace",
-          ownerName: ownerName || "Owner",
+          workspaceName: wsName || "Personal Workspace",
+          ownerName,
           browserName: "Chrome Browser"
         });
         if (!res2?.ok) throw new Error(res2?.error || "Could not create workspace");
+        $("new-ws-name").value = "";
+        $("new-owner-name").value = "";
         closeAddWorkspacePanel();
         await reloadAll();
-        showBanner("ok", 'Workspace "' + (wsName || "My Browser Workspace") + '" created & connected.', 4500);
+        showBanner("ok", 'Workspace "' + (wsName || "Personal Workspace") + '" created.', 4e3);
         return;
       }
       const res = await api("/api/v1/workspaces", { method: "POST", body: JSON.stringify({ name: wsName, ownerName }) });
+      $("new-ws-name").value = "";
+      $("new-owner-name").value = "";
       workspaceId = res.workspace.id;
       if (accountUser) {
         await fetchAccountMe();
@@ -2997,8 +3001,6 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
             if ($("auth-error")) $("auth-error").textContent = "Could not load workspace: " + err.message;
           }
         } else {
-          if ($("new-ws-name") && !$("new-ws-name").value) $("new-ws-name").value = "Personal Workspace";
-          if ($("new-owner-name") && accountUser?.name) $("new-owner-name").value = accountUser.name;
           openAddWorkspacePanel();
           return;
         }

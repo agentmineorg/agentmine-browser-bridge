@@ -202,8 +202,8 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
             <form id="create-ws-form" class="card" style="background:var(--surface-2);">
               <h2><span class="h2-title">${svgIcon('plus', 15, 'ic')} Create Workspace</span></h2>
               <div class="edit-fields-grid" style="margin-bottom:10px;">
-                <input id="new-ws-name" placeholder="Workspace name" value="Personal Workspace" required />
-                <input id="new-owner-name" placeholder="Your name (Owner)" value="Owner" required />
+                <input id="new-ws-name" placeholder="Workspace name (e.g. Personal)" required autocomplete="off" />
+                <input id="new-owner-name" placeholder="Your name (optional)" autocomplete="name" />
               </div>
               <button type="submit" id="create-ws-btn" class="primary">Create Workspace</button>
             </form>

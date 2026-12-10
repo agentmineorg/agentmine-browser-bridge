@@ -94,6 +94,8 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     assert.match(authCardText, /Create Workspace/);
     assert.match(authCardText, /Join Workspace/);
     assert.doesNotMatch(authCardText, /Attach Existing|Standalone Workspace|Link via Access Key|Link Workspace/i, 'Closed Vocabulary: never use synonyms for Create/Join Workspace');
+    assert.equal(await page.inputValue('#new-ws-name'), '', 'Create Workspace name input must start empty with placeholder (never pre-filled dummy text)');
+    assert.equal(await page.inputValue('#new-owner-name'), '', 'Create Workspace owner input must start empty with placeholder');
     await page.fill('#new-ws-name', 'E2E Team');
     await page.fill('#new-owner-name', 'Owner Uno');
     await page.click('#create-ws-btn');
