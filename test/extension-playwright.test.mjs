@@ -724,14 +724,43 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     await popup.waitForFunction(() => (document.getElementById('policies-tbody')?.textContent || '').includes('keepme.example.org'));
     assert.equal((await popup.textContent('#policies-tbody')).includes('alpha.google.com'), false);
 
-    // Switch back to Access tab, open unified Controls popover -> Safe Disconnect Guard warns before wiping Owner Key
+    // 4. Unified Mode Switching E2E: Cloud -> Local (non-destructive) -> Cloud (1-tap reconnect) -> Disconnect -> Sign-In screen (zero ghost state!)
+    await popup.click('#ui-menu-btn');
+    await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
+    assert.equal(await popup.textContent('#pop-mode-badge'), 'Cloud', 'Controls popover must show Cloud mode active');
+    await popup.click('[data-set-mode="local"]');
+    await popup.waitForSelector('#local-mode-banner:not(.hidden)', { state: 'visible' });
+    assert.match(await popup.textContent('#local-mode-badge'), /Offline|Native Host/i);
+
+    // Switch back from Local -> Cloud via Controls popover: automatically reconnects saved workspace!
+    await popup.click('#ui-menu-btn');
+    await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
+    assert.equal(await popup.textContent('#pop-mode-badge'), 'Local', 'Controls popover must show Local mode active');
+    await popup.click('[data-set-mode="cloud"]');
+    await popup.waitForSelector('#local-mode-banner.hidden', { state: 'attached' });
+    await popup.waitForFunction((id) => document.getElementById('cloud-ws-id')?.textContent === id, wsB.workspace.id);
+
+    // Switch to Local again, then tap "Switch Mode" on banner -> cleanly returns to calm 1-CTA Sign-In screen even with site rules present!
+    await popup.click('#ui-menu-btn');
+    await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
+    await popup.click('[data-set-mode="local"]');
+    await popup.waitForSelector('#local-mode-banner:not(.hidden)', { state: 'visible' });
+    await popup.click('#local-mode-exit-btn');
+    await popup.waitForSelector('#auth-card:not(.hidden)', { state: 'visible' });
+    assert.equal(await popup.isVisible('#account-signin-btn'), true, 'Switch Mode returns cleanly to 1-CTA Sign-In screen');
+    assert.equal(await popup.isVisible('#saved-ws-section'), true, 'Saved workspace 1-click chip remains available');
+
+    // Click saved workspace chip to re-enter wsA in 1 tap, then test Safe Disconnect Guard -> Forget -> returns cleanly to Sign-In screen!
+    await popup.click('#saved-ws-list button');
+    await popup.waitForSelector('#dash:not(.hidden)', { state: 'visible' });
     await popup.click('#mobile-bottom-nav button[data-mobile-tab="access"]');
     await popup.click('#ui-menu-btn');
     await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
     await popup.click('#cloud-disconnect-btn');
     await popup.waitForSelector('#disconnect-guard-box:not(.hidden)');
     await popup.click('#disc-forget-btn');
-    await popup.waitForSelector('#cloud-disconnected-box:not(.hidden)');
+    await popup.waitForSelector('#auth-card:not(.hidden)', { state: 'visible' });
+    assert.equal(await popup.isVisible('#account-signin-btn'), true, 'Forgetting workspace returns cleanly to Sign-In screen (zero ghost state)');
     const afterDisc = await popup.evaluate(async () => {
       const res = await chrome.storage.local.get('abb_state_v1');
       return res?.abb_state_v1?.cloudRelay;

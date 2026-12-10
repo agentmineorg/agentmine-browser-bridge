@@ -1797,6 +1797,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, error: data?.error || `HTTP ${res.status}` });
           return;
         }
+        state.localOnlyMode = false;
         state.cloudRelay = {
           enabled: true,
           relayOrigin,
@@ -1848,6 +1849,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const ovData = await ovRes.json().catch(() => ({}));
             if (ovRes.ok && ovData?.workspace?.name) workspaceName = ovData.workspace.name;
           } catch {}
+          state.localOnlyMode = false;
           state.cloudRelay = {
             enabled: true,
             relayOrigin,
@@ -1876,6 +1878,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         const savedMatch = (state.savedWorkspaces || []).find((w) => w.workspaceId === wsId);
         const sameWorkspace = state.cloudRelay.workspaceId === wsId;
+        state.localOnlyMode = false;
         state.cloudRelay = {
           enabled: true,
           relayOrigin,
@@ -1939,6 +1942,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, error: 'Saved workspace not found.' });
           return;
         }
+        state.localOnlyMode = false;
         state.cloudRelay = {
           enabled: true,
           relayOrigin: entry.relayOrigin || DEFAULT_RELAY_ORIGIN,
@@ -1990,6 +1994,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         } else if (prevWs && state.cloudRelay.browserToken) {
           upsertSavedWorkspace(state.cloudRelay);
         }
+        state.localOnlyMode = false;
         state.cloudRelay = {
           enabled: false,
           relayOrigin: state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN,
@@ -2396,6 +2401,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         const relayOrigin = String(state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+        state.localOnlyMode = false;
         state.account = {
           sessionToken: rawSes,
           user: msg.user || null,
@@ -2429,45 +2435,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
         } catch {}
 
-        // Brand-new account with 0 workspaces -> auto-create "Personal Workspace" and pair this browser!
-        if (!state.cloudRelay?.workspaceId && state.account.workspaces.length === 0) {
-          try {
-            const createRes = await fetch(`${relayOrigin}/api/v1/workspaces`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rawSes}` },
-              body: JSON.stringify({
-                name: 'Personal Workspace',
-                ownerName: state.account.user?.name || 'Owner',
-                browserName: state.cloudRelay.browserName || 'Chrome Browser',
-              }),
-            });
-            const created = await createRes.json().catch(() => ({}));
-            if (createRes.ok && created?.ok && created?.workspace?.id && created?.browser?.token) {
-              state.cloudRelay = {
-                enabled: true,
-                relayOrigin,
-                workspaceId: created.workspace.id,
-                workspaceName: created.workspace.name || 'Personal Workspace',
-                browserId: created.browser.id || '',
-                browserName: created.browser.name || 'Chrome Browser',
-                browserToken: created.browser.token,
-                ownerToken: '',
-                defaultAgentToken: created.defaultAgent?.token || '',
-              };
-              upsertSavedWorkspace(state.cloudRelay);
-              state.account.workspaces = [
-                {
-                  workspaceId: created.workspace.id,
-                  workspaceName: created.workspace.name || 'Personal Workspace',
-                  role: 'owner',
-                  updatedAt: new Date().toISOString(),
-                },
-              ];
-            }
-          } catch {}
-        }
-
-        // If no browser relay is connected yet and the user has a workspace, silently pair this browser to it!
+        // If no browser relay is connected yet and the user ALREADY has a workspace, silently pair this browser to it.
+        // (If the user has 0 workspaces yet, never silently auto-create one — show the explicit 1-tap Create Workspace screen!)
         if (!state.cloudRelay?.workspaceId && state.account.workspaces.length > 0) {
           const firstWs = state.account.workspaces[0];
           const existingSaved = (state.savedWorkspaces || []).find((w) => w.workspaceId === firstWs.workspaceId && w.browserToken);
@@ -2519,6 +2488,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         const saved = (state.savedWorkspaces || []).find((w) => w.workspaceId === targetWsId && w.browserToken);
         const wsMeta = (state.account?.workspaces || []).find((w) => w.workspaceId === targetWsId);
+        state.localOnlyMode = false;
         if (saved) {
           state.cloudRelay = {
             ...saved,
@@ -2562,10 +2532,63 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       case 'abb_set_local_only_mode': {
-        state.localOnlyMode = Boolean(msg.enabled);
+        const enableLocal = Boolean(msg.enabled);
+        const relayOrigin = String(state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+        if (enableLocal) {
+          // Non-destructive switch Cloud -> Local: preserve any active workspace in savedWorkspaces before pausing Cloud relay
+          if (state.cloudRelay?.workspaceId && state.cloudRelay?.browserToken) {
+            upsertSavedWorkspace(state.cloudRelay);
+          }
+          disconnectCloudRelay();
+          state.cloudRelay = {
+            enabled: false,
+            relayOrigin,
+            workspaceId: '',
+            workspaceName: '',
+            browserId: '',
+            browserName: state.cloudRelay.browserName || 'My Browser',
+            browserToken: '',
+            ownerToken: '',
+            defaultAgentToken: '',
+          };
+          state.localOnlyMode = true;
+          await saveState();
+          broadcastPopupUpdate();
+          sendResponse({ ok: true, localOnlyMode: true, reconnected: false });
+          return;
+        }
+
+        // Switching Local -> Cloud (or returning to Mode / Sign-In screen)
+        state.localOnlyMode = false;
+        let reconnected = false;
+        if (msg.reconnectCloud === true && !state.cloudRelay?.workspaceId) {
+          const preferredWsId = state.account?.workspaces?.[0]?.workspaceId || '';
+          const candidate =
+            (preferredWsId && (state.savedWorkspaces || []).find((w) => w.workspaceId === preferredWsId && w.browserToken)) ||
+            (state.savedWorkspaces || []).find((w) => w.browserToken);
+          if (candidate) {
+            state.cloudRelay = {
+              enabled: true,
+              relayOrigin: candidate.relayOrigin || relayOrigin,
+              workspaceId: candidate.workspaceId,
+              workspaceName: candidate.workspaceName || 'Cloud Workspace',
+              browserId: candidate.browserId || '',
+              browserName: candidate.browserName || state.cloudRelay.browserName || 'My Browser',
+              browserToken: candidate.browserToken,
+              ownerToken: candidate.ownerToken || '',
+              defaultAgentToken: candidate.defaultAgentToken || '',
+            };
+            sanitizeCloudRelayState(state.cloudRelay);
+            reconnected = true;
+          }
+        }
         await saveState();
+        if (reconnected) {
+          disconnectCloudRelay();
+          connectCloudRelay();
+        }
         broadcastPopupUpdate();
-        sendResponse({ ok: true, localOnlyMode: state.localOnlyMode });
+        sendResponse({ ok: true, localOnlyMode: false, reconnected, workspaceId: state.cloudRelay?.workspaceId || '' });
         return;
       }
 
@@ -2578,6 +2601,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             headers: { Authorization: `Bearer ${rawSes}` },
           }).catch(() => {});
         }
+        state.localOnlyMode = false;
         state.account = { sessionToken: '', user: null, workspaces: [] };
         disconnectCloudRelay();
         state.cloudRelay = {

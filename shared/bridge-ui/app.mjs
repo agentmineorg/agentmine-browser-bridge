@@ -354,7 +354,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     if ($('advanced-auth-summary')) {
       $('advanced-auth-summary').textContent = signedIn
         ? 'Advanced: Attach an existing workspace (Owner Key)'
-        : (isExt ? 'Advanced: Access Key or Local Desktop Mode' : 'Advanced: Access Key or Standalone Workspace');
+        : (isExt ? 'Advanced: Access Key or Local Mode' : 'Advanced: Access Key or Standalone Workspace');
     }
     $('local-only-row')?.classList.toggle('hidden', signedIn);
     if ($('login-form-title')) {
@@ -363,8 +363,25 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         : (isExt ? 'Link via Access Key' : 'Sign In with an Access Key');
     }
     if (isExt) {
-      const showLocalBanner = !signedIn && !workspaceId && Boolean(extState?.localOnlyMode);
-      $('local-mode-banner')?.classList.toggle('hidden', !showLocalBanner);
+      const isLocal = !workspaceId && Boolean(extState?.localOnlyMode || extState?.nativeConnected);
+      $('local-mode-banner')?.classList.toggle('hidden', !isLocal);
+      const badge = $('local-mode-badge');
+      if (badge) {
+        badge.textContent = extState?.nativeConnected ? 'Native Host Online' : 'Offline · No Cloud';
+        badge.className = extState?.nativeConnected ? 'badge ok' : 'badge';
+      }
+      if ($('local-mode-signin-btn')) {
+        $('local-mode-signin-btn').classList.toggle('hidden', signedIn);
+      }
+      const modeBadge = $('pop-mode-badge');
+      if (modeBadge) {
+        modeBadge.textContent = isLocal ? 'Local' : (workspaceId ? 'Cloud' : 'Not Connected');
+        modeBadge.className = isLocal ? 'badge' : (workspaceId ? 'badge ok' : 'badge');
+      }
+      document.querySelectorAll('[data-set-mode]').forEach((btn) => {
+        const m = btn.dataset.setMode;
+        btn.classList.toggle('active', (m === 'local' && isLocal) || (m === 'cloud' && !isLocal && Boolean(workspaceId)));
+      });
     }
   }
 
@@ -461,7 +478,10 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     sec.classList.remove('hidden');
   }
 
-  function openAddWorkspacePanel() {
+  let manualAddWsOpen = false;
+
+  function openAddWorkspacePanel({ manual = false } = {}) {
+    manualAddWsOpen = Boolean(manual);
     const hasCurrent = isExt
       ? Boolean(extState?.cloudRelay?.workspaceId || workspaceId)
       : Boolean(workspaceId && (sessionToken || accountUser));
@@ -478,6 +498,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   }
 
   function closeAddWorkspacePanel() {
+    manualAddWsOpen = false;
     $('auth-card')?.classList.add('hidden');
     $('auth-cancel-btn')?.classList.add('hidden');
     $('dash')?.classList.remove('hidden');
@@ -1939,7 +1960,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     // Extension workspace controls inside the unified top-bar Controls popover
     const hasWs = Boolean(cloud.workspaceId || workspaceId);
     const hasOwner = Boolean(cloud.ownerToken || accountSessionToken);
-    $('cloud-disconnected-box')?.classList.toggle('hidden', hasWs || Boolean(accountUser));
+    $('cloud-disconnected-box')?.classList.add('hidden');
     $('admin-unlock-box')?.classList.toggle('hidden', !hasWs || hasOwner);
     $('pop-ws-info')?.classList.toggle('hidden', !hasWs);
     $('cloud-disconnect-btn')?.classList.toggle('hidden', !hasWs || Boolean(accountUser));
@@ -2015,25 +2036,26 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         if (accountSessionToken) {
           await fetchAccountMe();
         }
-        workspaceId = cloud.workspaceId || accountWorkspaces[0]?.workspaceId || '';
-        sessionToken = cloud.ownerToken || '';
+        workspaceId = extState.localOnlyMode ? '' : (cloud.workspaceId || accountWorkspaces[0]?.workspaceId || '');
+        sessionToken = extState.localOnlyMode ? '' : (cloud.ownerToken || '');
         if (workspaceId) document.body.classList.add('has-session');
         else document.body.classList.remove('has-session');
         renderAccountUi();
         renderWorkspaceSwitcher();
         renderExtensionPanels();
-        // First-run onboarding: brand-new Extension users see the same Sign-In screen as Web
-        // (unless they already have a workspace, local allowlist, Native Host, or opted into Local-Only Mode).
-        const isFirstRunExt =
-          !accountUser &&
-          !workspaceId &&
-          !extState.localOnlyMode &&
-          !extState.nativeConnected &&
-          Object.keys(extState.allowlist || {}).length === 0;
-        if (isFirstRunExt) {
-          openAddWorkspacePanel();
+        // Clean 3-state machine (Zero Ghost States):
+        // 1) Cloud Mode: active workspaceId -> Dashboard
+        // 2) Local Mode: explicit localOnlyMode or active Native Host -> Dashboard + honest Local Mode banner
+        // 3) Signed Out / Setup: neither Cloud workspace nor Local Mode -> calm 1-CTA Sign-In / Create Workspace screen
+        const isLocalMode = !workspaceId && Boolean(extState.localOnlyMode || extState.nativeConnected);
+        const needsSetupScreen = !workspaceId && !isLocalMode;
+        if (needsSetupScreen) {
+          openAddWorkspacePanel({ manual: false });
           lastSyncAt = Date.now();
           return;
+        }
+        if (!manualAddWsOpen) {
+          closeAddWorkspacePanel();
         }
         if ((sessionToken || accountSessionToken) && workspaceId) {
           try {
@@ -2146,13 +2168,38 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     closeAddWorkspacePanel();
     await reloadAll();
   });
+  $('local-mode-exit-btn')?.addEventListener('click', async () => {
+    await sendBg({ type: 'abb_set_local_only_mode', enabled: false, reconnectCloud: false });
+    manualAddWsOpen = false;
+    await reloadAll();
+  });
+  document.querySelectorAll('[data-set-mode]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const targetMode = btn.dataset.setMode;
+      $('ui-menu-popover')?.classList.add('hidden');
+      $('ui-menu-btn')?.setAttribute('aria-expanded', 'false');
+      if (targetMode === 'local') {
+        await sendBg({ type: 'abb_set_local_only_mode', enabled: true });
+        manualAddWsOpen = false;
+        await reloadAll();
+        showBanner('ok', 'Switched to Local Mode. Your Cloud account & workspaces stay saved.', 3500);
+      } else if (targetMode === 'cloud') {
+        const res = await sendBg({ type: 'abb_set_local_only_mode', enabled: false, reconnectCloud: true });
+        manualAddWsOpen = false;
+        await reloadAll();
+        if (res?.reconnected || workspaceId) {
+          showBanner('ok', 'Switched to Cloud Mode.', 3000);
+        }
+      }
+    });
+  });
 
   $('ws-switcher')?.addEventListener('change', async (ev) => {
     const target = ev.target.value;
     if (target === '__add__') {
       // Reset selector back to current workspace and open unified Add Workspace panel WITHOUT logging out!
       if (workspaceId) ev.target.value = workspaceId;
-      openAddWorkspacePanel();
+      openAddWorkspacePanel({ manual: true });
       return;
     }
     await switchToWorkspace(target);

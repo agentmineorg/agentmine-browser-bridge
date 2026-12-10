@@ -101,6 +101,18 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
       </div>
       <div class="pop-divider"></div>
     </div>
+    ${
+      isExt
+        ? `<div id="pop-mode-sec" class="pop-sec">
+             <div class="pop-label"><span>Connection Mode</span><span id="pop-mode-badge" class="badge">Cloud</span></div>
+             <div class="seg-row">
+               <button type="button" class="seg-btn" data-set-mode="cloud">${svgIcon('globe', 13, 'ic')} Cloud</button>
+               <button type="button" class="seg-btn" data-set-mode="local">${svgIcon('shield', 13, 'ic')} Local</button>
+             </div>
+             <div class="pop-divider"></div>
+           </div>`
+        : ''
+    }
     <div class="pop-sec">
       <div class="pop-label"><span>Theme</span></div>
       <div class="seg-row">
@@ -184,7 +196,7 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
       </div>
 
       <details id="advanced-auth-details" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
-        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: Access Key${isExt ? ' or Local Desktop Mode' : ' / Create Standalone Workspace'}</summary>
+        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: Access Key${isExt ? ' or Local Mode' : ' / Create Standalone Workspace'}</summary>
         <div class="stack" style="margin-top:10px;">
           <div id="standalone-create-slot">
             <form id="create-ws-form" class="card" style="background:var(--surface-2);">
@@ -213,8 +225,14 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
           </form>
           ${
             isExt
-              ? `<div id="local-only-row" style="text-align:center;">
-                   <button type="button" id="local-only-btn" class="sm">Use Local Desktop Mode (no cloud account)</button>
+              ? `<div id="local-only-row" class="card" style="background:var(--surface-2);padding:10px 12px;">
+                   <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                     <div style="min-width:0;flex:1;">
+                       <div style="font-weight:700;font-size:12.5px;">Local Mode (Offline / Native Host)</div>
+                       <div class="muted small">Stay 100% local without cloud sync. Switch back anytime.</div>
+                     </div>
+                     <button type="button" id="local-only-btn" class="sm">Use Local Mode</button>
+                   </div>
                  </div>`
               : ''
           }
@@ -242,10 +260,16 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
           ? `<section id="local-mode-banner" class="card hidden" style="padding:10px 12px;background:var(--surface-2);border-color:var(--border);">
                <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                  <div style="min-width:0;flex:1;">
-                   <div style="font-weight:700;font-size:12.5px;">Local Desktop Mode (Signed Out)</div>
-                   <div class="muted small">Site rules stay on this browser only. Sign in to sync across devices.</div>
+                   <div class="row" style="gap:6px;align-items:center;">
+                     <span style="font-weight:700;font-size:12.5px;">Local Mode</span>
+                     <span id="local-mode-badge" class="badge">Offline · No Cloud</span>
+                   </div>
+                   <div class="muted small">Site rules stay on this browser. Switch to Cloud anytime to sync across devices.</div>
                  </div>
-                 <button type="button" id="local-mode-signin-btn" class="primary sm">${svgIcon('shield', 13, 'ic')} Sign In</button>
+                 <div class="row" style="gap:6px;">
+                   <button type="button" id="local-mode-exit-btn" class="sm">Switch Mode</button>
+                   <button type="button" id="local-mode-signin-btn" class="primary sm">${svgIcon('shield', 13, 'ic')} Sign In</button>
+                 </div>
                </div>
              </section>`
           : ''
