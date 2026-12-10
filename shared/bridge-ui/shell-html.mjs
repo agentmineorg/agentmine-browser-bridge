@@ -158,67 +158,70 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
 
     <section id="auth-card" class="card ${isExt ? 'hidden' : ''}">
       <h2>
-        <span class="h2-title">Connect to a Workspace</span>
+        <span class="h2-title" id="auth-card-title">${svgIcon('shield', 16, 'ic')}<span id="auth-card-title-text">Sign In to Browser Bridge</span></span>
         <button type="button" id="auth-cancel-btn" class="sm hidden">${svgIcon('arrowLeft', 13, 'ic')} Back to Workspace</button>
       </h2>
-      <div id="account-signin-box" class="card" style="background:var(--surface-2);margin-bottom:12px;">
-        <div class="row" style="justify-content:space-between;align-items:center;">
-          <div style="min-width:0;flex:1;">
-            <div style="font-weight:700;font-size:13.5px;">Shared AgentMine Account</div>
-            <div class="muted small">Sign in once with Google or Magic Link to sync all your Workspaces across Web &amp; Extension.</div>
-          </div>
-          <button type="button" id="account-signin-btn" class="primary">${svgIcon('shield', 14, 'ic')} Sign in with AgentMine</button>
-        </div>
+
+      <div id="account-signin-box" class="stack" style="gap:10px;margin-bottom:4px;">
+        <p class="muted">Sign in once with Google, Passkey, or Email Magic Link to sync your Workspaces, Site Rules, and Browsers across Web and the Extension.</p>
+        <button type="button" id="account-signin-btn" class="primary" style="width:100%;padding:11px 14px;font-size:13.5px;">${svgIcon('shield', 15, 'ic')} Sign in with AgentMine</button>
       </div>
-      <div id="account-signedin-box" class="card hidden" style="background:var(--surface-2);margin-bottom:12px;">
-        <div class="row" style="justify-content:space-between;align-items:center;">
+
+      <div id="account-signedin-box" class="stack hidden" style="gap:10px;margin-bottom:10px;">
+        <div class="row" style="justify-content:space-between;align-items:center;padding:10px 12px;border-radius:var(--radius-btn);background:var(--surface-2);border:1px solid var(--border);">
           <div style="min-width:0;flex:1;">
             <div id="account-signedin-name" style="font-weight:700;font-size:13.5px;"></div>
             <div id="account-signedin-email" class="muted small"></div>
           </div>
           <span class="badge ok">Signed in</span>
         </div>
+        <div id="signedin-create-slot"></div>
       </div>
-      <div id="saved-ws-section" class="hidden" style="margin-bottom:12px;">
+
+      <div id="saved-ws-section" class="hidden" style="margin-top:10px;">
         <div class="muted small" style="margin-bottom:6px;font-weight:600;">Your Workspaces (1-click switch)</div>
         <div id="saved-ws-list" class="row"></div>
       </div>
-      <p class="muted" style="margin-bottom:12px;">
-        Each workspace runs isolated in its own Cloudflare Durable Object SQLite instance with role-based access keys, synced site rules, and WebSocket-connected browsers.
-      </p>
-      <div class="grid-2">
-        <form id="create-ws-form" class="card" style="background:var(--surface-2);">
-          <h2><span class="h2-title">${svgIcon('plus', 16, 'ic')} Create New Workspace</span></h2>
-          <div class="edit-fields-grid" style="margin-bottom:10px;">
-            <input id="new-ws-name" placeholder="Workspace name" value="My Browser Workspace" required />
-            <input id="new-owner-name" placeholder="Your name (Owner)" value="Owner" required />
+
+      <details id="advanced-auth-details" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
+        <summary class="muted small" style="cursor:pointer;font-weight:600;" id="advanced-auth-summary">Advanced: Access Key${isExt ? ' or Local Desktop Mode' : ' / Create Standalone Workspace'}</summary>
+        <div class="stack" style="margin-top:10px;">
+          <div id="standalone-create-slot">
+            <form id="create-ws-form" class="card" style="background:var(--surface-2);">
+              <h2><span class="h2-title">${svgIcon('plus', 15, 'ic')} Create New Workspace</span></h2>
+              <div class="edit-fields-grid" style="margin-bottom:10px;">
+                <input id="new-ws-name" placeholder="Workspace name" value="Personal Workspace" required />
+                <input id="new-owner-name" placeholder="Your name (Owner)" value="Owner" required />
+              </div>
+              <button type="submit" id="create-ws-btn" class="primary">Create Workspace</button>
+            </form>
           </div>
-          <button type="submit" id="create-ws-btn" class="primary">Create Workspace</button>
-        </form>
-        <form id="login-form" class="card" style="background:var(--surface-2);">
-          <h2><span class="h2-title">${svgIcon('key', 16, 'ic')} ${isExt ? 'Link Browser or Owner Key' : 'Sign In with an Access Key'}</span></h2>
-          <div style="margin-bottom:8px;">
-            <input id="login-token" type="password" placeholder="${isExt ? 'Paste Browser Key or Owner Key' : 'Paste your workspace Owner or Admin key'}" required autocomplete="off" />
-          </div>
+          <form id="login-form" class="card" style="background:var(--surface-2);">
+            <h2><span class="h2-title">${svgIcon('key', 15, 'ic')}<span id="login-form-title">${isExt ? 'Link via Access Key' : 'Sign In with an Access Key'}</span></span></h2>
+            <div style="margin-bottom:8px;">
+              <input id="login-token" type="password" placeholder="${isExt ? 'Paste Owner Key or Browser Key' : 'Paste your workspace Owner or Admin key'}" required autocomplete="off" />
+            </div>
+            ${
+              isExt
+                ? ''
+                : `<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:10px;cursor:pointer;">
+                     <input type="checkbox" id="remember-session-chk" checked style="width:auto;" />
+                     Stay signed in on this browser
+                   </label>`
+            }
+            <button type="submit" id="login-btn" class="primary">${isExt ? 'Link Workspace' : 'Sign In'}</button>
+          </form>
           ${
             isExt
-              ? ''
-              : `<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:10px;cursor:pointer;">
-                   <input type="checkbox" id="remember-session-chk" checked style="width:auto;" />
-                   Stay signed in on this browser (enables 1-tap workspace switching)
-                 </label>`
+              ? `<div id="local-only-row" style="text-align:center;">
+                   <button type="button" id="local-only-btn" class="sm">Use Local Desktop Mode (no cloud account)</button>
+                 </div>`
+              : ''
           }
-          <button type="submit" id="login-btn" class="primary">${isExt ? 'Link Workspace' : 'Sign In'}</button>
-        </form>
-      </div>
+        </div>
+      </details>
+
       <p id="auth-error" class="muted" style="color:var(--danger);margin-top:10px;"></p>
-      ${
-        isExt
-          ? `<div id="local-only-row" style="margin-top:10px;text-align:center;">
-               <button type="button" id="local-only-btn" class="sm">Use Local-Only Mode (desktop without cloud)</button>
-             </div>`
-          : ''
-      }
     </section>
 
     <section id="new-token-banner" class="card hidden" style="border-color:var(--ok);">
@@ -234,6 +237,19 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
     </section>
 
     <div id="dash" class="${isExt ? '' : 'hidden'}" style="display:flex;flex-direction:column;gap:12px;">
+      ${
+        isExt
+          ? `<section id="local-mode-banner" class="card hidden" style="padding:10px 12px;background:var(--surface-2);border-color:var(--border);">
+               <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                 <div style="min-width:0;flex:1;">
+                   <div style="font-weight:700;font-size:12.5px;">Local Desktop Mode (Signed Out)</div>
+                   <div class="muted small">Site rules stay on this browser only. Sign in to sync across devices.</div>
+                 </div>
+                 <button type="button" id="local-mode-signin-btn" class="primary sm">${svgIcon('shield', 13, 'ic')} Sign In</button>
+               </div>
+             </section>`
+          : ''
+      }
       <section id="role-warning-banner" class="role-banner hidden">
         <div style="flex:1;min-width:220px;">
           <strong style="font-size:14px;" id="role-warning-title">Read-Only Session</strong>

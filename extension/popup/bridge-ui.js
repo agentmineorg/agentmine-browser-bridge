@@ -636,9 +636,26 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     }
     $("account-signin-box")?.classList.toggle("hidden", signedIn);
     $("account-signedin-box")?.classList.toggle("hidden", !signedIn);
-    const loginHeading = $("login-form")?.querySelector("h2");
-    if (loginHeading && signedIn) {
-      loginHeading.textContent = "Attach Existing Workspace (Owner Key)";
+    if ($("auth-card-title-text")) {
+      $("auth-card-title-text").textContent = signedIn ? "Workspaces" : "Sign In to Browser Bridge";
+    }
+    const createForm = $("create-ws-form");
+    const signedInSlot = $("signedin-create-slot");
+    const standaloneSlot = $("standalone-create-slot");
+    if (createForm && signedInSlot && standaloneSlot) {
+      if (signedIn && createForm.parentElement !== signedInSlot) signedInSlot.appendChild(createForm);
+      if (!signedIn && createForm.parentElement !== standaloneSlot) standaloneSlot.appendChild(createForm);
+    }
+    if ($("advanced-auth-summary")) {
+      $("advanced-auth-summary").textContent = signedIn ? "Advanced: Attach an existing workspace (Owner Key)" : isExt ? "Advanced: Access Key or Local Desktop Mode" : "Advanced: Access Key or Standalone Workspace";
+    }
+    $("local-only-row")?.classList.toggle("hidden", signedIn);
+    if ($("login-form-title")) {
+      $("login-form-title").textContent = signedIn ? "Attach Existing Workspace (Owner Key)" : isExt ? "Link via Access Key" : "Sign In with an Access Key";
+    }
+    if (isExt) {
+      const showLocalBanner = !signedIn && !workspaceId && Boolean(extState?.localOnlyMode);
+      $("local-mode-banner")?.classList.toggle("hidden", !showLocalBanner);
     }
   }
   function startAccountSignIn() {
@@ -735,6 +752,8 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     const hasCurrent = isExt ? Boolean(extState?.cloudRelay?.workspaceId || workspaceId) : Boolean(workspaceId && (sessionToken || accountUser));
     renderAccountUi();
     renderSavedWorkspaceChips();
+    const adv = $("advanced-auth-details");
+    if (adv) adv.open = false;
     $("auth-cancel-btn")?.classList.toggle("hidden", !hasCurrent);
     if ($("auth-error")) $("auth-error").textContent = "";
     $("auth-card")?.classList.remove("hidden");
@@ -938,6 +957,9 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     $("role-warning-banner")?.classList.add("hidden");
     $("ws-rename-form")?.classList.add("hidden");
     $("auth-cancel-btn")?.classList.add("hidden");
+    const adv = $("advanced-auth-details");
+    if (adv) adv.open = Boolean(focusLogin);
+    renderAccountUi();
     renderSavedWorkspaceChips();
     hideBanner();
     if (focusLogin && $("login-token")) {
@@ -2445,6 +2467,7 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
   });
   $("account-signin-btn")?.addEventListener("click", () => startAccountSignIn());
   $("pop-account-signin-btn")?.addEventListener("click", () => startAccountSignIn());
+  $("local-mode-signin-btn")?.addEventListener("click", () => startAccountSignIn());
   $("pop-account-manage-btn")?.addEventListener("click", () => {
     const uiParam = encodeURIComponent(buildUiQueryParam());
     const target = AUTH_ORIGIN + "/account?ui=" + uiParam + (isExt ? "&from=extension" : "");

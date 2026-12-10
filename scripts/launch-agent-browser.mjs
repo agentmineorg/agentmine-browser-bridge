@@ -188,7 +188,8 @@ export async function launchManagedBridgeBrowser({
   }
 
   // Optionally allowlist domains explicitly requested by the caller
-  if (allowDomains.length > 0 && (await popupPage.isVisible('#local-only-btn').catch(() => false))) {
+  if (allowDomains.length > 0 && (await popupPage.isVisible('#advanced-auth-summary').catch(() => false))) {
+    await popupPage.click('#advanced-auth-summary').catch(() => {});
     await popupPage.click('#local-only-btn').catch(() => {});
   }
   for (const entry of allowDomains) {

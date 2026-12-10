@@ -85,7 +85,11 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
 
     await page.goto(`${baseUrl}/console`, { waitUntil: 'networkidle' });
 
-    // 1. Create workspace
+    // 1. Front door starts calm (1 primary Sign-In CTA); Advanced options start collapsed
+    assert.equal(await page.isVisible('#account-signin-btn'), true, 'Primary Sign in with AgentMine button must be visible');
+    assert.equal(await page.isVisible('#create-ws-form'), false, 'Standalone Create Workspace must be tucked inside Advanced when signed out');
+    await page.click('#advanced-auth-summary');
+    await page.waitForSelector('#new-ws-name', { state: 'visible' });
     await page.fill('#new-ws-name', 'E2E Team');
     await page.fill('#new-owner-name', 'Owner Uno');
     await page.click('#create-ws-btn');
@@ -240,7 +244,6 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.waitForSelector('#auth-card:not(.hidden)');
     assert.equal(await page.isVisible('#auth-cancel-btn'), true, 'Back to Workspace button must be visible');
     assert.equal(await page.isVisible('#ws-switcher'), true, 'Workspace switcher must remain visible');
-    assert.equal(await page.isVisible('#saved-ws-section'), true, 'Saved Workspaces 1-click list must be visible');
     await page.click('#auth-cancel-btn');
     await page.waitForSelector('#dash:not(.hidden)');
     assert.equal(await page.isHidden('#auth-card'), true, 'Clicking Back to Workspace restores active workspace');
@@ -248,6 +251,8 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     // 9. Logout and attempt login with browser token (abb_ext_...) -> clear English error
     await page.click('#logout-btn');
     await page.waitForSelector('#auth-card:not(.hidden)');
+    await page.click('#advanced-auth-summary');
+    await page.waitForSelector('#login-token', { state: 'visible' });
     await page.fill('#login-token', browserToken);
     await page.click('#login-btn');
     assert.match(await page.textContent('#auth-error'), /browser token/i);

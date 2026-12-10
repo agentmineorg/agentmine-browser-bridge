@@ -163,11 +163,15 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     });
     popupPage.on('pageerror', (err) => pageErrors.push(`[popup] ${err.message}`));
     await popupPage.goto(`chrome-extension://${extId}/popup/popup.html`, { waitUntil: 'domcontentloaded' });
-    // First-run onboarding must greet brand-new Extension users with Sign in with AgentMine + Local-Only Mode!
+    // First-run onboarding must show ONE clean primary CTA (Sign in with AgentMine) with Advanced collapsed!
     await popupPage.waitForSelector('#auth-card:not(.hidden)', { state: 'visible' });
     assert.equal(await popupPage.isVisible('#account-signin-btn'), true, 'Brand-new Extension must show Sign in with AgentMine upfront');
+    assert.equal(await popupPage.isHidden('#local-only-btn'), true, 'Local Desktop Mode must stay collapsed under Advanced');
+    await popupPage.click('#advanced-auth-summary');
+    await popupPage.waitForSelector('#local-only-btn', { state: 'visible' });
     await popupPage.click('#local-only-btn');
     await popupPage.waitForSelector('#policy-form', { state: 'visible' });
+    assert.equal(await popupPage.isVisible('#local-mode-banner'), true, 'Local Desktop Mode must clearly show signed-out status banner + Sign In CTA');
 
     // Helper to call extension's internal RPC handler from popup context
     const rpc = (method, params = {}) =>
