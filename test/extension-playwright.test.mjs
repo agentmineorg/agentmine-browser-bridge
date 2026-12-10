@@ -327,15 +327,17 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
       _principal: { agentId: 'agent-a', name: 'Agent A', role: 'operator', source: 'cloud_mcp' },
     });
 
-    // 10c. Open unified Detached Window mode (?popout=1) and verify 0 console errors & responsive popout-mode class
+    // 10c. Open unified Full-Tab mode (?tab=1) and verify 0 console errors & responsive popout-mode class + Admin view
     const popoutPage = await context.newPage();
     popoutPage.on('console', (msg) => {
-      if (msg.type() === 'error') consoleErrors.push(`[popout] ${msg.text()}`);
+      if (msg.type() === 'error') consoleErrors.push(`[fulltab] ${msg.text()}`);
     });
-    popoutPage.on('pageerror', (err) => pageErrors.push(`[popout] ${err.message}`));
-    await popoutPage.goto(`chrome-extension://${extId}/popup/popup.html?popout=1`, { waitUntil: 'domcontentloaded' });
+    popoutPage.on('pageerror', (err) => pageErrors.push(`[fulltab] ${err.message}`));
+    await popoutPage.goto(`chrome-extension://${extId}/popup/popup.html?tab=1`, { waitUntil: 'domcontentloaded' });
     await popoutPage.waitForSelector('body.popout-mode', { state: 'attached' });
     await popoutPage.waitForSelector('#global-pause-btn', { state: 'visible' });
+    await popoutPage.click('.mode-tab[data-view="admin"]');
+    await popoutPage.waitForSelector('#view-admin:not(.hidden)', { state: 'visible' });
     await popoutPage.close();
 
     // 11. Test 1-click approval flow for capture_secret_to_vault via popup UI

@@ -17,6 +17,9 @@ const GOOGLE_AI_ULTRA_DOMAINS = [
 ];
 
 let latestState = null;
+let activeView = 'sites';
+let latestOverview = null;
+let adminLoading = false;
 
 function sendBg(msg) {
   return chrome.runtime.sendMessage(msg);
@@ -26,10 +29,254 @@ function el(id) {
   return document.getElementById(id);
 }
 
+function setAdminMsg(text, isError = false) {
+  const msgEl = el('admin-status-msg');
+  if (!msgEl) return;
+  if (!text) {
+    msgEl.textContent = '';
+    msgEl.classList.add('hidden');
+    return;
+  }
+  msgEl.textContent = text;
+  msgEl.style.color = isError ? '#fca5a5' : '#86efac';
+  msgEl.classList.remove('hidden');
+}
+
+function setView(viewName) {
+  activeView = viewName === 'admin' ? 'admin' : 'sites';
+  for (const btn of document.querySelectorAll('.mode-tab')) {
+    const on = btn.dataset.view === activeView;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  el('view-sites')?.classList.toggle('hidden', activeView !== 'sites');
+  el('view-admin')?.classList.toggle('hidden', activeView !== 'admin');
+  if (activeView === 'admin') {
+    loadWorkspaceOverview().catch(() => {});
+  }
+}
+
+async function relayApi(path, opts = {}) {
+  const relay = latestState?.cloudRelay || {};
+  const origin = (relay.relayOrigin || 'https://bridge.agentmine.org').replace(/\/$/, '');
+  const token = relay.ownerToken || relay.defaultAgentToken || '';
+  if (!token) throw new Error('Connect a Cloud Workspace first.');
+  const headers = Object.assign(
+    { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    opts.headers || {}
+  );
+  const res = await fetch(`${origin}${path}`, Object.assign({}, opts, { headers }));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function renderLocalAuditFallback(state) {
+  const listEl = el('admin-audit-list');
+  const countEl = el('admin-audit-count');
+  if (!listEl) return;
+  const items = Array.isArray(state?.auditLog) ? state.auditLog.slice(0, 12) : [];
+  if (countEl) countEl.textContent = String(items.length);
+  listEl.textContent = '';
+  if (items.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'muted small';
+    empty.textContent = 'No recent activity recorded yet.';
+    listEl.appendChild(empty);
+    return;
+  }
+  for (const ev of items) {
+    const row = document.createElement('div');
+    row.className = 'audit-row';
+    const left = document.createElement('div');
+    left.style.minWidth = '0';
+    const title = document.createElement('div');
+    title.style.fontWeight = '600';
+    title.textContent = `${ev.method || 'event'}${ev.domain ? ` · ${ev.domain}` : ''}`;
+    const sub = document.createElement('div');
+    sub.className = 'muted small';
+    sub.textContent = `${ev.actorName || ev.actor || 'local'} · ${ev.detail || ''}`.trim();
+    left.append(title, sub);
+    const badge = document.createElement('span');
+    badge.className = `badge ${ev.status === 'ok' ? 'badge-green' : 'badge-red'}`;
+    badge.textContent = ev.status || 'ok';
+    row.append(left, badge);
+    listEl.appendChild(row);
+  }
+}
+
+function renderWorkspaceOverview(data) {
+  latestOverview = data;
+  const relay = latestState?.cloudRelay || {};
+  const wsId = relay.workspaceId || data?.workspace?.id || '';
+  const isAdmin = Boolean(data?.permissions ? data.permissions.isAdmin : true);
+
+  if (data?.workspace?.name && el('admin-ws-name')) {
+    el('admin-ws-name').textContent = data.workspace.name;
+  }
+  el('admin-rename-toggle-btn')?.classList.toggle('hidden', !isAdmin);
+
+  // Agents
+  const agentsCard = el('admin-agents-card');
+  const agentsList = el('admin-agents-list');
+  const agents = Array.isArray(data?.agents) ? data.agents : [];
+  if (agentsCard && agentsList) {
+    agentsCard.classList.remove('hidden');
+    el('admin-agents-count').textContent = String(agents.length);
+    agentsList.textContent = '';
+    if (agents.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'muted small';
+      empty.textContent = 'No agent tokens yet.';
+      agentsList.appendChild(empty);
+    } else {
+      for (const a of agents) {
+        const row = document.createElement('div');
+        row.className = 'admin-row';
+
+        const main = document.createElement('div');
+        main.className = 'admin-row-main';
+        const title = document.createElement('div');
+        title.className = 'admin-row-title';
+        title.textContent = a.name || 'Agent';
+        if (a.revokedAt) {
+          const rev = document.createElement('span');
+          rev.className = 'badge badge-red';
+          rev.style.marginLeft = '6px';
+          rev.textContent = 'revoked';
+          title.appendChild(rev);
+        }
+        const sub = document.createElement('div');
+        sub.className = 'admin-row-sub';
+        const doms = a.allowedDomains?.length ? a.allowedDomains.join(', ') : 'all allowed sites';
+        sub.textContent = `${a.role || 'operator'} · ${doms}`;
+        main.append(title, sub);
+        row.appendChild(main);
+
+        if (isAdmin) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-danger';
+          btn.style.cssText = 'padding:4px 8px;font-size:11px;flex-shrink:0;';
+          btn.textContent = a.revokedAt ? 'Delete' : 'Revoke';
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+              const suffix = a.revokedAt ? '?permanent=1' : '';
+              await relayApi(
+                `/api/v1/workspaces/${encodeURIComponent(wsId)}/agents/${encodeURIComponent(a.id)}${suffix}`,
+                { method: 'DELETE' }
+              );
+              setAdminMsg(a.revokedAt ? 'Agent deleted.' : 'Agent revoked.');
+              await loadWorkspaceOverview();
+            } catch (err) {
+              setAdminMsg(err.message, true);
+              btn.disabled = false;
+            }
+          });
+          row.appendChild(btn);
+        }
+        agentsList.appendChild(row);
+      }
+    }
+  }
+
+  // Browsers
+  const browsersCard = el('admin-browsers-card');
+  const browsersList = el('admin-browsers-list');
+  const browsers = Array.isArray(data?.browsers) ? data.browsers : [];
+  if (browsersCard && browsersList) {
+    browsersCard.classList.remove('hidden');
+    el('admin-browsers-count').textContent = String(browsers.length);
+    browsersList.textContent = '';
+    if (browsers.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'muted small';
+      empty.textContent = 'No paired browsers yet.';
+      browsersList.appendChild(empty);
+    } else {
+      for (const b of browsers) {
+        const row = document.createElement('div');
+        row.className = 'admin-row';
+        const main = document.createElement('div');
+        main.className = 'admin-row-main';
+        const title = document.createElement('div');
+        title.className = 'admin-row-title';
+        title.textContent = b.name || 'Browser';
+        const sub = document.createElement('div');
+        sub.className = 'admin-row-sub';
+        sub.textContent = b.last_seen_at ? `Last seen ${b.last_seen_at.replace('T', ' ').slice(0, 16)}` : 'Never seen';
+        main.append(title, sub);
+
+        const badge = document.createElement('span');
+        badge.className = `badge ${b.revoked_at ? 'badge-red' : b.online ? 'badge-green' : 'badge-neutral'}`;
+        badge.textContent = b.revoked_at ? 'revoked' : b.online ? 'ONLINE' : 'offline';
+        row.append(main, badge);
+        browsersList.appendChild(row);
+      }
+    }
+  }
+
+  // Audit Log
+  const auditList = el('admin-audit-list');
+  const audit = Array.isArray(data?.audit) ? data.audit.slice(0, 12) : [];
+  if (auditList) {
+    el('admin-audit-count').textContent = String(audit.length);
+    auditList.textContent = '';
+    if (audit.length === 0) {
+      renderLocalAuditFallback(latestState);
+    } else {
+      for (const ev of audit) {
+        const row = document.createElement('div');
+        row.className = 'audit-row';
+        const left = document.createElement('div');
+        left.style.minWidth = '0';
+        const title = document.createElement('div');
+        title.style.fontWeight = '600';
+        title.textContent = `${ev.method || 'event'}${ev.domain ? ` · ${ev.domain}` : ''}`;
+        const sub = document.createElement('div');
+        sub.className = 'muted small';
+        const ts = String(ev.ts || '').slice(11, 19);
+        sub.textContent = `${ts ? `${ts} · ` : ''}${ev.actor_name || 'actor'} (${ev.actor_role || ''})`;
+        left.append(title, sub);
+        const badge = document.createElement('span');
+        badge.className = `badge ${ev.status === 'ok' ? 'badge-green' : 'badge-red'}`;
+        badge.textContent = ev.status || 'ok';
+        row.append(left, badge);
+        auditList.appendChild(row);
+      }
+    }
+  }
+}
+
+async function loadWorkspaceOverview() {
+  const relay = latestState?.cloudRelay || {};
+  const isCloudConfigured = Boolean(relay.enabled && relay.hasBrowserToken && relay.workspaceId);
+  if (!isCloudConfigured || !relay.ownerToken) {
+    el('admin-agents-card')?.classList.add('hidden');
+    el('admin-browsers-card')?.classList.add('hidden');
+    renderLocalAuditFallback(latestState);
+    return;
+  }
+  if (adminLoading) return;
+  adminLoading = true;
+  try {
+    const data = await relayApi(`/api/v1/workspaces/${encodeURIComponent(relay.workspaceId)}/overview`);
+    renderWorkspaceOverview(data);
+  } catch (err) {
+    setAdminMsg(`Could not load workspace details: ${err.message}`, true);
+    renderLocalAuditFallback(latestState);
+  } finally {
+    adminLoading = false;
+  }
+}
+
 function render(state) {
   latestState = state;
 
-  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.2.0';
+  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.3.1';
   const verBadge = el('ext-version-badge');
   if (verBadge) verBadge.textContent = `v${extVer}`;
   const footerHint = el('footer-hint');
@@ -41,11 +288,11 @@ function render(state) {
     if (state.currentTab?.policy?.hostname) {
       tabVerBadge.classList.remove('hidden');
       if (sv === extVer) {
-        tabVerBadge.textContent = `Ready`;
+        tabVerBadge.textContent = 'Ready';
         tabVerBadge.className = 'badge badge-info';
         tabVerBadge.title = 'This tab is running the latest Browser Bridge version.';
       } else if (sv) {
-        tabVerBadge.textContent = `Reload tab`;
+        tabVerBadge.textContent = 'Reload tab';
         tabVerBadge.className = 'badge badge-warn';
         tabVerBadge.title = `Tab is on v${sv} (extension is v${extVer}). Refresh tab to update.`;
       } else {
@@ -81,7 +328,7 @@ function render(state) {
   }
   label.title = state.nativeLastError || state.hostName || 'Local Native Host';
 
-  // Cloud Workspace controls (inside Advanced accordion)
+  // Cloud Workspace controls (inside unified Admin view)
   const cloudBadge = el('cloud-badge');
   const cloudDisc = el('cloud-disconnected-box');
   const cloudConn = el('cloud-connected-box');
@@ -92,16 +339,21 @@ function render(state) {
     if (isCloudConfigured) {
       cloudDisc.classList.add('hidden');
       cloudConn.classList.remove('hidden');
-      cloudBadge.textContent = state.cloudConnected ? 'Connected' : 'Reconnecting…';
+      cloudBadge.textContent = state.cloudConnected ? 'ON' : 'Sync';
       cloudBadge.className = `badge ${state.cloudConnected ? 'badge-green' : 'badge-warn'}`;
       el('cloud-ws-id').textContent = relayCfg.workspaceId || 'Connected';
+      if (!latestOverview?.workspace?.name && el('admin-ws-name')) {
+        el('admin-ws-name').textContent = relayCfg.workspaceName || 'My Browser';
+      }
       el('cloud-copy-admin-btn')?.classList.toggle('hidden', !relayCfg.ownerToken);
       el('cloud-copy-token-btn')?.classList.toggle('hidden', !relayCfg.defaultAgentToken);
     } else {
       cloudDisc.classList.remove('hidden');
       cloudConn.classList.add('hidden');
-      cloudBadge.textContent = 'Disconnected';
+      cloudBadge.textContent = 'Off';
       cloudBadge.className = 'badge badge-off';
+      el('admin-agents-card')?.classList.add('hidden');
+      el('admin-browsers-card')?.classList.add('hidden');
     }
   }
 
@@ -116,7 +368,7 @@ function render(state) {
     for (const app of apps) {
       const row = document.createElement('div');
       row.className = 'approval-item';
-      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;';
+      row.style.cssText = 'display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;';
 
       const info = document.createElement('div');
       info.style.minWidth = '0';
@@ -248,17 +500,22 @@ function render(state) {
     humanList.appendChild(card);
   }
 
-  // Current Site section
+  // Current Site section (or Last Active Site when running in a full tab)
   const tab = state.currentTab;
+  const headingEl = el('current-site-heading');
   const hostEl = el('current-host');
   const reasonEl = el('current-reason');
   const badgeEl = el('current-policy-badge');
   const controlsEl = el('current-controls');
   const toggleEl = el('current-enable-toggle');
 
+  if (headingEl) {
+    headingEl.textContent = tab?.isLastWebTab ? 'Last Active Site' : 'This Site';
+  }
+
   if (!tab || !tab.policy || !tab.policy.hostname) {
-    hostEl.textContent = 'Browser page (not a website)';
-    reasonEl.textContent = 'Open any http/https website to configure permissions.';
+    hostEl.textContent = 'No website tab open yet';
+    reasonEl.textContent = 'Open any website tab (or enable sites below) to configure permissions.';
     badgeEl.textContent = 'Inactive';
     badgeEl.className = 'badge badge-off';
     controlsEl.classList.add('hidden');
@@ -370,6 +627,10 @@ function render(state) {
       listEl.appendChild(row);
     }
   }
+
+  if (activeView === 'admin') {
+    loadWorkspaceOverview().catch(() => {});
+  }
 }
 
 async function refresh() {
@@ -379,24 +640,112 @@ async function refresh() {
   }
 }
 
-const isPopout = new URLSearchParams(window.location.search).get('popout') === '1';
-if (isPopout) {
+// Detect full-tab mode (?tab=1 or legacy ?popout=1)
+const params = new URLSearchParams(window.location.search);
+const isFullTab = params.get('tab') === '1' || params.get('popout') === '1';
+if (isFullTab) {
   document.body.classList.add('popout-mode');
   el('popout-btn')?.classList.add('hidden');
 }
+if (params.get('view') === 'admin') {
+  setView('admin');
+}
 
-el('popout-btn')?.addEventListener('click', () => {
-  const url = chrome.runtime.getURL('popup/popup.html?popout=1');
-  if (chrome.windows?.create) {
-    chrome.windows
-      .create({ url, type: 'popup', width: 430, height: 740 })
-      .then(() => window.close())
-      .catch(() => {
-        chrome.tabs.create({ url }).finally(() => window.close());
-      });
-    return;
+// Mode tab switcher (Sites & Apps | Admin & Relay)
+for (const btn of document.querySelectorAll('.mode-tab')) {
+  btn.addEventListener('click', () => setView(btn.dataset.view));
+}
+
+// Open or focus real browser tab (works identically on Android mobile & Desktop Chrome)
+el('popout-btn')?.addEventListener('click', async () => {
+  const baseUrl = chrome.runtime.getURL('popup/popup.html');
+  const targetUrl = `${baseUrl}?tab=1${activeView === 'admin' ? '&view=admin' : ''}`;
+  try {
+    const existing = await chrome.tabs.query({ url: `${baseUrl}*` });
+    if (existing.length > 0 && existing[0].id) {
+      await chrome.tabs.update(existing[0].id, { active: true, url: targetUrl });
+      window.close();
+      return;
+    }
+  } catch {}
+  await chrome.tabs.create({ url: targetUrl });
+  window.close();
+});
+
+el('admin-refresh-btn')?.addEventListener('click', async () => {
+  setAdminMsg('');
+  await refresh();
+  await loadWorkspaceOverview();
+});
+
+el('admin-rename-toggle-btn')?.addEventListener('click', () => {
+  const form = el('admin-rename-form');
+  const willShow = form.classList.contains('hidden');
+  form.classList.toggle('hidden', !willShow);
+  if (willShow) {
+    el('admin-rename-input').value = el('admin-ws-name')?.textContent || '';
+    el('admin-rename-input').focus();
   }
-  chrome.tabs.create({ url }).finally(() => window.close());
+});
+
+el('admin-rename-cancel-btn')?.addEventListener('click', () => {
+  el('admin-rename-form')?.classList.add('hidden');
+});
+
+el('admin-rename-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const wsId = latestState?.cloudRelay?.workspaceId;
+  const name = el('admin-rename-input').value.trim();
+  if (!wsId || !name) return;
+  try {
+    await relayApi(`/api/v1/workspaces/${encodeURIComponent(wsId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    });
+    el('admin-rename-form').classList.add('hidden');
+    el('admin-ws-name').textContent = name;
+    setAdminMsg(`Workspace renamed to "${name}".`);
+    await loadWorkspaceOverview();
+  } catch (err) {
+    setAdminMsg(err.message, true);
+  }
+});
+
+el('admin-create-agent-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const wsId = latestState?.cloudRelay?.workspaceId;
+  const name = el('admin-agent-name').value.trim();
+  const role = el('admin-agent-role').value;
+  if (!wsId || !name) return;
+  try {
+    const res = await relayApi(`/api/v1/workspaces/${encodeURIComponent(wsId)}/agents`, {
+      method: 'POST',
+      body: JSON.stringify({ name, role, allowedDomains: [] }),
+    });
+    el('admin-agent-name').value = '';
+    if (res?.agent?.token) {
+      el('admin-new-token-val').textContent = res.agent.token;
+      el('admin-new-token-card').classList.remove('hidden');
+    }
+    setAdminMsg(`Created agent "${name}" (${role}).`);
+    await loadWorkspaceOverview();
+  } catch (err) {
+    setAdminMsg(err.message, true);
+  }
+});
+
+el('admin-close-token-btn')?.addEventListener('click', () => {
+  el('admin-new-token-card')?.classList.add('hidden');
+});
+
+el('admin-copy-new-token-btn')?.addEventListener('click', async (ev) => {
+  const token = el('admin-new-token-val')?.textContent || '';
+  if (!token) return;
+  try {
+    await navigator.clipboard.writeText(token);
+    ev.currentTarget.textContent = '✓ Copied';
+    setTimeout(() => { ev.currentTarget.textContent = '📋 Copy Token'; }, 1400);
+  } catch {}
 });
 
 el('cloud-create-btn')?.addEventListener('click', async (ev) => {
@@ -408,8 +757,8 @@ el('cloud-create-btn')?.addEventListener('click', async (ev) => {
   try {
     const res = await sendBg({
       type: 'abb_cloud_create_workspace',
-      workspaceName: 'My Browser Workspace',
-      ownerName: 'Admin',
+      workspaceName: 'My Browser (Personal)',
+      ownerName: 'Browser Owner',
       browserName: navigator.userAgent.includes('Brave') ? 'Brave Browser' : 'Chrome Browser',
     });
     if (!res?.ok) {
@@ -417,6 +766,7 @@ el('cloud-create-btn')?.addEventListener('click', async (ev) => {
       errEl.classList.remove('hidden');
     } else {
       await refresh();
+      await loadWorkspaceOverview();
     }
   } catch (err) {
     errEl.textContent = err?.message || 'Network error connecting to bridge.agentmine.org.';
@@ -442,6 +792,7 @@ el('cloud-pair-form')?.addEventListener('submit', async (e) => {
   }
   tokenInput.value = '';
   await refresh();
+  await loadWorkspaceOverview();
 });
 
 el('cloud-copy-admin-btn')?.addEventListener('click', async (ev) => {
@@ -497,6 +848,7 @@ el('cloud-console-btn')?.addEventListener('click', async () => {
 });
 
 el('cloud-disconnect-btn')?.addEventListener('click', async () => {
+  latestOverview = null;
   await sendBg({ type: 'abb_cloud_disconnect' });
   await refresh();
 });

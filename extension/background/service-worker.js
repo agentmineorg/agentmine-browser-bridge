@@ -1263,7 +1263,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     switch (msg?.type) {
       case 'abb_get_state': {
         pruneExpiredLocks();
-        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        const [rawActiveTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        let activeTab = rawActiveTab || null;
+        let isLastWebTab = false;
+        if (!activeTab?.url || !/^https?:\/\//i.test(activeTab.url)) {
+          const allTabs = await chrome.tabs.query({});
+          const webTabs = allTabs
+            .filter((t) => t?.url && /^https?:\/\//i.test(t.url))
+            .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+          if (webTabs.length > 0) {
+            activeTab = webTabs[0];
+            isLastWebTab = true;
+          }
+        }
         const currentPolicy = activeTab?.url
           ? evaluateDomainPolicy(activeTab.url, state.allowlist)
           : null;
@@ -1311,6 +1323,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                   windowId: activeTab.windowId,
                   url: activeTab.url || '',
                   title: activeTab.title || '',
+                  isLastWebTab,
                   scriptVersion: tabScriptVersion,
                   policy: currentPolicy,
                 }
@@ -1866,18 +1879,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       case 'abb_open_sidepanel': {
-        const popoutUrl = chrome.runtime.getURL('popup/popup.html?popout=1');
-        if (chrome.windows?.create) {
-          try {
-            await chrome.windows.create({ url: popoutUrl, type: 'popup', width: 430, height: 740 });
-            sendResponse({ ok: true, detachedWindow: true });
-            return;
-          } catch {
-            // Fall through to tab fallback on mobile browsers where popup windows are unsupported
-          }
+        const tabUrl = chrome.runtime.getURL('popup/popup.html?tab=1');
+        const existing = await chrome.tabs.query({ url: `${chrome.runtime.getURL('popup/popup.html')}*` });
+        if (existing.length > 0 && existing[0].id) {
+          await chrome.tabs.update(existing[0].id, { active: true });
+          sendResponse({ ok: true, reusedTab: true });
+          return;
         }
-        await chrome.tabs.create({ url: popoutUrl });
-        sendResponse({ ok: true, fallbackTab: true });
+        await chrome.tabs.create({ url: tabUrl });
+        sendResponse({ ok: true, openedTab: true });
         return;
       }
 

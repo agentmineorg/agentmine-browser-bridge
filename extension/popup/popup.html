@@ -13,7 +13,7 @@
         <div>
           <h1 style="display:flex;align-items:center;gap:6px;">
             Browser Bridge
-            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.3.0</span>
+            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.3.1</span>
           </h1>
           <p class="subtitle">Default-Deny AI Bridge</p>
         </div>
@@ -24,7 +24,7 @@
         <span style="opacity:0.35;">|</span>
         <span id="native-dot" class="dot dot-off"></span>
         <span id="native-label">Standby</span>
-        <button id="popout-btn" class="icon-btn" title="Pop out to detached window">↗</button>
+        <button id="popout-btn" class="icon-btn" title="Open in a full browser tab">↗</button>
         <button id="reconnect-btn" class="icon-btn" title="Refresh connection">↻</button>
       </div>
     </header>
@@ -33,6 +33,15 @@
       <button id="global-pause-btn" class="btn btn-secondary">⏸ Pause</button>
       <button id="stop-all-btn" class="btn btn-danger">🛑 Stop All</button>
     </section>
+
+    <nav class="mode-tabs" role="tablist" aria-label="Control views">
+      <button type="button" class="mode-tab active" data-view="sites" role="tab" aria-selected="true">
+        🌐 Sites &amp; Apps
+      </button>
+      <button type="button" class="mode-tab" data-view="admin" role="tab" aria-selected="false">
+        🛡️ Admin &amp; Relay <span id="cloud-badge" class="badge badge-off">Off</span>
+      </button>
+    </nav>
 
     <section id="approvals-section" class="card card-warn hidden">
       <div class="section-head">
@@ -50,83 +59,86 @@
       <div id="human-list" class="stack"></div>
     </section>
 
-    <section id="connected-apps-section" class="card hidden">
-      <div class="section-head">
-        <h2>🔗 Connected Apps</h2>
-        <span id="connected-apps-count" class="badge badge-green">0</span>
-      </div>
-      <div id="connected-apps-list" class="stack"></div>
-    </section>
-
-    <section class="card" id="current-tab-card">
-      <div class="section-head">
-        <h2>This Site</h2>
-        <div style="display:flex;align-items:center;gap:5px;">
-          <span id="current-tab-version" class="badge badge-neutral hidden" style="text-transform:none;"></span>
-          <span id="current-policy-badge" class="badge badge-off">Inactive</span>
+    <!-- VIEW 1: SITES & APPS -->
+    <div id="view-sites" class="tab-pane">
+      <section id="connected-apps-section" class="card hidden">
+        <div class="section-head">
+          <h2>🔗 Connected Apps</h2>
+          <span id="connected-apps-count" class="badge badge-green">0</span>
         </div>
-      </div>
-      <div id="current-host" class="host-name">—</div>
-      <p id="current-reason" class="muted small"></p>
+        <div id="connected-apps-list" class="stack"></div>
+      </section>
 
-      <div id="current-controls" class="current-controls hidden">
-        <label class="toggle-row">
-          <span>Allow on this site</span>
-          <input type="checkbox" id="current-enable-toggle" />
-        </label>
-
-        <div class="risk-group" id="current-risk-group">
-          <button type="button" class="risk-btn risk-green" data-level="autonomous">
-            <span class="risk-dot"></span>Auto
-          </button>
-          <button type="button" class="risk-btn risk-yellow" data-level="confirm">
-            <span class="risk-dot"></span>Ask First
-          </button>
-          <button type="button" class="risk-btn risk-red" data-level="blocked">
-            <span class="risk-dot"></span>Blocked
-          </button>
+      <section class="card" id="current-tab-card">
+        <div class="section-head">
+          <h2 id="current-site-heading">This Site</h2>
+          <div style="display:flex;align-items:center;gap:5px;">
+            <span id="current-tab-version" class="badge badge-neutral hidden" style="text-transform:none;"></span>
+            <span id="current-policy-badge" class="badge badge-off">Inactive</span>
+          </div>
         </div>
-      </div>
-    </section>
+        <div id="current-host" class="host-name">—</div>
+        <p id="current-reason" class="muted small"></p>
 
-    <section class="card">
-      <div class="section-head">
-        <h2>Allowed Sites</h2>
-        <span id="allowlist-count" class="badge badge-neutral">0</span>
-      </div>
-      <button type="button" id="enable-ultra-bundle-btn" class="btn btn-approve" style="width:100%;margin-bottom:8px;">
-        💎 Enable Google AI Ultra (9 sites)
-      </button>
-      <form id="add-domain-form" class="add-form">
-        <input
-          id="add-domain-input"
-          type="text"
-          placeholder="e.g., flow.google.com"
-          autocomplete="off"
-        />
-        <select id="add-domain-level" aria-label="Permission mode">
-          <option value="autonomous">Auto</option>
-          <option value="confirm" selected>Ask First</option>
-          <option value="blocked">Blocked</option>
-        </select>
-        <button type="submit" class="btn btn-primary">+</button>
-      </form>
-      <p id="add-domain-error" class="error-text hidden"></p>
-      <div id="allowlist-list" class="allowlist"></div>
-    </section>
+        <div id="current-controls" class="current-controls hidden">
+          <label class="toggle-row">
+            <span>Allow on this site</span>
+            <input type="checkbox" id="current-enable-toggle" />
+          </label>
 
-    <details class="card" id="advanced-card">
-      <summary style="cursor:pointer;font-size:12px;font-weight:700;color:#cbd5e1;list-style:none;display:flex;align-items:center;justify-content:space-between;">
-        <span>⚙️ Cloud Relay &amp; MCP (Advanced)</span>
-        <span id="cloud-badge" class="badge badge-off">Disconnected</span>
-      </summary>
+          <div class="risk-group" id="current-risk-group">
+            <button type="button" class="risk-btn risk-green" data-level="autonomous">
+              <span class="risk-dot"></span>Auto
+            </button>
+            <button type="button" class="risk-btn risk-yellow" data-level="confirm">
+              <span class="risk-dot"></span>Ask First
+            </button>
+            <button type="button" class="risk-btn risk-red" data-level="blocked">
+              <span class="risk-dot"></span>Blocked
+            </button>
+          </div>
+        </div>
+      </section>
 
-      <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
-        <p class="muted small" style="margin:2px 0;">
-          Link this browser to <code>bridge.agentmine.org</code> for encrypted remote control or MCP/API access.
-        </p>
+      <section class="card">
+        <div class="section-head">
+          <h2>Allowed Sites</h2>
+          <span id="allowlist-count" class="badge badge-neutral">0</span>
+        </div>
+        <button type="button" id="enable-ultra-bundle-btn" class="btn btn-approve" style="width:100%;margin-bottom:4px;">
+          💎 Enable Google AI Ultra (9 sites)
+        </button>
+        <form id="add-domain-form" class="add-form">
+          <input
+            id="add-domain-input"
+            type="text"
+            placeholder="e.g., flow.google.com"
+            autocomplete="off"
+          />
+          <select id="add-domain-level" aria-label="Permission mode">
+            <option value="autonomous">Auto</option>
+            <option value="confirm" selected>Ask First</option>
+            <option value="blocked">Blocked</option>
+          </select>
+          <button type="submit" class="btn btn-primary">+</button>
+        </form>
+        <p id="add-domain-error" class="error-text hidden"></p>
+        <div id="allowlist-list" class="allowlist"></div>
+      </section>
+    </div>
+
+    <!-- VIEW 2: UNIFIED WORKSPACE ADMIN & CLOUD RELAY -->
+    <div id="view-admin" class="tab-pane hidden">
+      <section class="card">
+        <div class="section-head">
+          <h2>☁️ Cloud Relay Workspace</h2>
+          <button type="button" id="admin-refresh-btn" class="icon-btn" title="Refresh workspace data">↻</button>
+        </div>
 
         <div id="cloud-disconnected-box" class="stack">
+          <p class="muted small">
+            Connect this browser to <code>bridge.agentmine.org</code> for encrypted remote control or MCP/API access.
+          </p>
           <button type="button" id="cloud-create-btn" class="btn btn-approve">⚡ Create Cloud Workspace (1 Click)</button>
           <form id="cloud-pair-form" class="add-form">
             <input
@@ -141,19 +153,82 @@
         </div>
 
         <div id="cloud-connected-box" class="stack hidden">
-          <div class="muted small">
-            Workspace: <strong id="cloud-ws-id" style="color:var(--text);">—</strong>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="min-width:0;">
+              <div id="admin-ws-name" style="font-weight:700;font-size:13px;word-break:break-word;">My Browser</div>
+              <div class="muted small">ID: <code id="cloud-ws-id">—</code></div>
+            </div>
+            <button type="button" id="admin-rename-toggle-btn" class="btn btn-secondary" style="padding:4px 8px;font-size:11px;">✏️ Rename</button>
           </div>
+
+          <form id="admin-rename-form" class="add-form hidden">
+            <input id="admin-rename-input" type="text" placeholder="Workspace name" required />
+            <button type="submit" class="btn btn-primary" style="font-size:11px;">Save</button>
+            <button type="button" id="admin-rename-cancel-btn" class="btn btn-secondary" style="font-size:11px;">✕</button>
+          </form>
+
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button type="button" id="cloud-console-btn" class="btn btn-primary" style="flex:1;font-size:11px;">🛡️ Console</button>
             <button type="button" id="cloud-copy-admin-btn" class="btn btn-approve hidden" style="flex:1;font-size:11px;" title="Copy Admin Token (abb_usr_...)">👑 Admin</button>
             <button type="button" id="cloud-copy-token-btn" class="btn btn-secondary hidden" style="flex:1;font-size:11px;" title="Copy Agent Token (abb_agt_...)">🤖 Agent</button>
             <button type="button" id="cloud-copy-mcp-btn" class="btn btn-secondary" style="flex:1;font-size:11px;">📋 MCP JSON</button>
             <button type="button" id="cloud-disconnect-btn" class="btn btn-danger" style="font-size:11px;">Disconnect</button>
           </div>
+          <p id="admin-status-msg" class="muted small hidden"></p>
         </div>
+      </section>
+
+      <section id="admin-new-token-card" class="card hidden">
+        <div class="section-head">
+          <h2>🔑 New Agent Token (Shown Once)</h2>
+          <button type="button" id="admin-close-token-btn" class="icon-btn">✕</button>
+        </div>
+        <div class="admin-token-box">
+          <div id="admin-new-token-val" class="admin-token-val"></div>
+          <button type="button" id="admin-copy-new-token-btn" class="btn btn-primary" style="font-size:11px;">📋 Copy Token</button>
+        </div>
+      </section>
+
+      <section id="admin-agents-card" class="card hidden">
+        <div class="section-head">
+          <h2>🤖 Agents &amp; Tokens</h2>
+          <span id="admin-agents-count" class="badge badge-neutral">0</span>
+        </div>
+        <form id="admin-create-agent-form" class="add-form">
+          <input id="admin-agent-name" type="text" placeholder="Agent name (e.g. Flow Studio)" required />
+          <select id="admin-agent-role" aria-label="Agent role">
+            <option value="analyst">analyst</option>
+            <option value="drafter">drafter</option>
+            <option value="operator" selected>operator</option>
+            <option value="publisher">publisher</option>
+            <option value="admin">admin</option>
+          </select>
+          <button type="submit" class="btn btn-primary">+</button>
+        </form>
+        <div id="admin-agents-list" class="stack"></div>
+      </section>
+
+      <section id="admin-browsers-card" class="card hidden">
+        <div class="section-head">
+          <h2>🌐 Connected Browsers</h2>
+          <span id="admin-browsers-count" class="badge badge-neutral">0</span>
+        </div>
+        <div id="admin-browsers-list" class="stack"></div>
+      </section>
+
+      <section id="admin-audit-card" class="card">
+        <div class="section-head">
+          <h2>📜 Recent Activity</h2>
+          <span id="admin-audit-count" class="badge badge-neutral">0</span>
+        </div>
+        <div id="admin-audit-list" class="stack"></div>
+      </section>
+
+      <div style="text-align:center;">
+        <button type="button" id="cloud-console-btn" class="icon-btn" style="font-size:11px;text-decoration:underline;">
+          Open Team Web Console on bridge.agentmine.org ↗
+        </button>
       </div>
-    </details>
+    </div>
 
     <footer class="footer">
       <span id="footer-hint">Default-deny · Payments &amp; banking permanently blocked.</span>
