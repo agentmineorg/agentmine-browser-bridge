@@ -1,14 +1,55 @@
 :root {
-  --bg: #0b1120;
-  --surface: #111827;
-  --surface-2: #1e293b;
-  --border: #263248;
-  --text: #f8fafc;
-  --muted: #94a3b8;
-  --green: #22c55e;
-  --yellow: #f59e0b;
-  --red: #ef4444;
-  --blue: #38bdf8;
+  --green: var(--ok, #00ba7c);
+  --yellow: var(--warn, #ffd400);
+  --red: var(--danger, #f4212e);
+  --blue: var(--accent, #1d9bf0);
+}
+
+.ui-pref-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ui-pref-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.ui-seg-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.ui-seg-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.ui-seg-btn {
+  padding: 5px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: var(--radius-btn, 8px);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  cursor: pointer;
+}
+.ui-seg-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+:root[data-hand="left"] .header,
+:root[data-hand="left"] .control-bar,
+:root[data-hand="left"] .add-form {
+  flex-direction: row-reverse;
+}
+:root[data-hand="left"] .site-row,
+:root[data-hand="left"] .admin-row {
+  flex-direction: row-reverse;
 }
 
 * {
@@ -695,7 +736,7 @@ h2 {
     border-right: none;
     border-bottom: none;
     padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
-    background: rgba(15, 23, 42, 0.64);
+    background: var(--chrome-bg, rgba(0, 0, 0, 0.72));
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
   }

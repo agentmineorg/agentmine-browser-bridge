@@ -207,11 +207,27 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.waitForSelector('#dash:not(.hidden)');
     assert.match(await page.textContent('#ws-title'), /E2E Team Renamed/);
 
-    // 8b. Permanent Layer-1 Mobile QA Guard (390x844): thumb-zone nav, 4-tab switching, mobile cards, 0 horizontal overflow
+    // 8b. Permanent Layer-1 Mobile QA Guard (390x844): slim top bar <= 48px, thumb-zone nav, 6 skins, Dark/Light, Left/Right hand, 0 emojis, 0 horizontal overflow
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForSelector('#mobile-bottom-nav:not(.hidden)', { state: 'visible' });
+    const topRect = await page.locator('#top-bar').boundingBox();
+    assert.ok(topRect && topRect.height <= 48, `Expected slim mobile top bar <= 48px, got height=${topRect?.height}`);
+    assert.equal(await page.isVisible('.ws-summary-card'), false, 'Redundant workspace summary card must be hidden on mobile <= 780px');
     const navRect = await page.locator('#mobile-bottom-nav').boundingBox();
     assert.ok(navRect && navRect.y >= 700, `Expected mobile bottom nav in lower thumb zone, got y=${navRect?.y}`);
+    // Verify Appearance popover: Light mode, Google skin, Left hand arc
+    await page.click('#ui-menu-btn');
+    await page.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
+    await page.click('[data-set-theme="light"]');
+    await page.click('[data-set-skin="google"]');
+    await page.click('[data-set-hand="left"]');
+    const uiAttrs = await page.evaluate(() => ({
+      theme: document.documentElement.getAttribute('data-theme'),
+      skin: document.documentElement.getAttribute('data-skin'),
+      hand: document.documentElement.getAttribute('data-hand'),
+    }));
+    assert.deepEqual(uiAttrs, { theme: 'light', skin: 'google', hand: 'left' });
+    await page.click('#ui-menu-btn');
     for (const tab of ['access', 'browsers', 'sites', 'activity']) {
       await page.click(`#mobile-bottom-nav button[data-mobile-tab="${tab}"]`);
       const sw = await page.evaluate(() => document.documentElement.scrollWidth);

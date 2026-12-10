@@ -44,7 +44,7 @@ test('bridge.agentmine.org Worker serves bilingual homepage, /privacy, /api/reci
   const consoleRes = await worker.fetch(new Request('https://bridge.agentmine.org/console'), {});
   assert.equal(consoleRes.status, 200);
   const consoleHtml = await consoleRes.text();
-  assert.match(consoleHtml, /Workspace Console/);
+  assert.match(consoleHtml, /Bridge Dashboard/);
   assert.match(consoleHtml, /Access &amp; Keys/);
   assert.doesNotMatch(consoleHtml, /Multi-Admin/);
   assert.match(consoleHtml, /id="status-banner"/);

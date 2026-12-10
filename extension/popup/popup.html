@@ -1,20 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-skin="x" data-theme="dark" data-hand="right">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AgentMine Browser Bridge</title>
+    <link rel="stylesheet" href="../shared/ui-shell.css" />
     <link rel="stylesheet" href="popup.css" />
     <link rel="stylesheet" href="../shared/data-grid.css" />
   </head>
   <body>
-    <header class="header">
+    <header class="header ui-top-bar">
       <div class="brand">
         <img src="../icons/icon48.png" alt="AgentMine Logo" class="logo" />
         <div>
           <h1 style="display:flex;align-items:center;gap:6px;">
             Browser Bridge
-            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.5.0</span>
+            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.5.1</span>
           </h1>
           <p class="subtitle">Default-Deny AI Bridge</p>
         </div>
@@ -25,9 +26,40 @@
           <span id="status-pill-label">Offline</span>
           <span class="status-pill-caret">▾</span>
         </button>
+        <button type="button" id="ui-menu-btn" class="icon-btn" aria-expanded="false" aria-controls="ui-appearance-drawer" title="Theme, Skin &amp; Hand Mode">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        </button>
         <button type="button" id="popout-btn" class="icon-btn" title="Open in a full browser tab">↗</button>
       </div>
     </header>
+
+    <section id="ui-appearance-drawer" class="conn-drawer hidden" aria-label="Appearance and hand mode">
+      <div class="ui-pref-row">
+        <span class="ui-pref-lbl">Theme</span>
+        <div class="ui-seg-2">
+          <button type="button" class="ui-seg-btn" data-set-theme="dark">Dark</button>
+          <button type="button" class="ui-seg-btn" data-set-theme="light">Light</button>
+        </div>
+      </div>
+      <div class="ui-pref-row">
+        <span class="ui-pref-lbl">Skin</span>
+        <div class="ui-seg-3">
+          <button type="button" class="ui-seg-btn" data-set-skin="x">X</button>
+          <button type="button" class="ui-seg-btn" data-set-skin="tiktok">TikTok</button>
+          <button type="button" class="ui-seg-btn" data-set-skin="google">Google</button>
+          <button type="button" class="ui-seg-btn" data-set-skin="reddit">Reddit</button>
+          <button type="button" class="ui-seg-btn" data-set-skin="facebook">Facebook</button>
+          <button type="button" class="ui-seg-btn" data-set-skin="microsoft">Microsoft</button>
+        </div>
+      </div>
+      <div class="ui-pref-row">
+        <span class="ui-pref-lbl">Hand Arc</span>
+        <div class="ui-seg-2">
+          <button type="button" class="ui-seg-btn" data-set-hand="left">Left</button>
+          <button type="button" class="ui-seg-btn" data-set-hand="right">Right</button>
+        </div>
+      </div>
+    </section>
 
     <section id="connection-drawer" class="conn-drawer hidden" aria-label="Connection details">
       <div class="conn-row">
@@ -39,24 +71,27 @@
         <span id="native-label" class="conn-row-val">Desktop-only (optional)</span>
       </div>
       <div class="conn-drawer-actions">
-        <button type="button" id="reconnect-btn" class="btn btn-secondary" style="flex:1;font-size:11px;padding:5px 8px;">↻ Reconnect</button>
-        <button type="button" id="drawer-manage-cloud-btn" class="btn btn-secondary" style="flex:1;font-size:11px;padding:5px 8px;">⚙️ Open Workspace</button>
+        <button type="button" id="reconnect-btn" class="btn btn-secondary" style="flex:1;font-size:11px;padding:5px 8px;">Reconnect</button>
+        <button type="button" id="drawer-manage-cloud-btn" class="btn btn-secondary" style="flex:1;font-size:11px;padding:5px 8px;">Open Workspace</button>
       </div>
     </section>
 
     <section id="control-bar" class="control-bar idle">
-      <button id="global-pause-btn" class="btn btn-secondary" title="Hold new automated actions until resumed">⏸ Pause</button>
-      <button id="stop-all-btn" class="btn btn-danger" title="Abort any running automation and release tab locks">🛑 Stop All</button>
+      <button id="global-pause-btn" class="btn btn-secondary" title="Hold new automated actions until resumed">Pause</button>
+      <button id="stop-all-btn" class="btn btn-danger" title="Abort any running automation and release tab locks">Stop All</button>
     </section>
 
-    <nav class="mode-tabs" role="tablist" aria-label="Control views">
+    <nav class="mode-tabs ui-bottom-nav" id="ext-mode-tabs" role="tablist" aria-label="Control views">
       <button type="button" class="mode-tab active" data-view="sites" role="tab" aria-selected="true">
-        🌐 Sites &amp; Apps
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        Sites &amp; Apps
       </button>
       <button type="button" class="mode-tab" data-view="admin" role="tab" aria-selected="false">
-        ⚙️ Workspace <span id="cloud-badge" class="badge badge-off">Off</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        Workspace <span id="cloud-badge" class="badge badge-off">Off</span>
       </button>
     </nav>
+    <div id="ui-hand-toast" class="ui-hand-toast" role="status" aria-live="polite"></div>
 
     <section id="approvals-section" class="card card-warn hidden">
       <div class="section-head">
@@ -78,7 +113,7 @@
     <div id="view-sites" class="tab-pane">
       <section id="connected-apps-section" class="card hidden">
         <div class="section-head">
-          <h2>🔗 Connected Apps</h2>
+          <h2>Connected Apps</h2>
           <span id="connected-apps-count" class="badge badge-green">0</span>
         </div>
         <div id="connected-apps-list" class="stack"></div>
@@ -143,7 +178,7 @@
     <div id="view-admin" class="tab-pane hidden">
       <section class="card">
         <div class="section-head">
-          <h2>☁️ Workspace</h2>
+          <h2>Workspace</h2>
           <button type="button" id="admin-refresh-btn" class="icon-btn" title="Refresh workspace data">↻</button>
         </div>
 
@@ -156,7 +191,7 @@
           <p class="muted small">
             Connect this browser to <code>bridge.agentmine.org</code> for encrypted remote control or MCP/API access.
           </p>
-          <button type="button" id="cloud-create-btn" class="btn btn-approve">⚡ Create Cloud Workspace (1 Click)</button>
+          <button type="button" id="cloud-create-btn" class="btn btn-approve">Create Cloud Workspace (1 Click)</button>
           <form id="cloud-pair-form" class="add-form">
             <input
               id="cloud-token-input"
@@ -175,7 +210,7 @@
               <div id="admin-ws-name" style="font-weight:700;font-size:13px;word-break:break-word;">Cloud Workspace</div>
               <div class="muted small">ID: <code id="cloud-ws-id">—</code></div>
             </div>
-            <button type="button" id="admin-rename-toggle-btn" class="btn btn-secondary hidden" style="padding:4px 8px;font-size:11px;">✏️ Rename</button>
+            <button type="button" id="admin-rename-toggle-btn" class="btn btn-secondary hidden" style="padding:4px 8px;font-size:11px;">Rename</button>
           </div>
 
           <form id="admin-rename-form" class="add-form hidden">
@@ -188,9 +223,9 @@
             Tap a button to copy keys or MCP config to your clipboard:
           </p>
           <div class="admin-actions-grid">
-            <button type="button" id="cloud-copy-admin-btn" class="btn btn-approve hidden" title="Copy Owner Key to manage this workspace in the Web Console or another browser">📋 Copy Owner Key</button>
-            <button type="button" id="cloud-copy-token-btn" class="btn btn-secondary hidden" title="Copy Default Viewer Key for read-only AI apps">🔑 Copy Viewer Key</button>
-            <button type="button" id="cloud-copy-mcp-btn" class="btn btn-secondary hidden" title="Copy ready-to-paste MCP JSON config for Cursor, Claude, or Antigravity">🔌 Copy MCP Config</button>
+            <button type="button" id="cloud-copy-admin-btn" class="btn btn-approve hidden" title="Copy Owner Key to manage this workspace in the Web Console or another browser">Copy Owner Key</button>
+            <button type="button" id="cloud-copy-token-btn" class="btn btn-secondary hidden" title="Copy Default Viewer Key for read-only AI apps">Copy Viewer Key</button>
+            <button type="button" id="cloud-copy-mcp-btn" class="btn btn-secondary hidden" title="Copy ready-to-paste MCP JSON config for Cursor, Claude, or Antigravity">Copy MCP Config</button>
             <button type="button" id="cloud-disconnect-btn" class="btn btn-danger">Disconnect</button>
           </div>
 
@@ -199,7 +234,7 @@
               <strong>Save your Owner Key before forgetting this workspace.</strong> You can pause &amp; keep it in your workspace switcher, or forget it permanently.
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" id="disc-copy-owner-btn" class="btn btn-approve" style="font-size:11px;padding:5px 8px;">📋 Copy Owner Key</button>
+              <button type="button" id="disc-copy-owner-btn" class="btn btn-approve" style="font-size:11px;padding:5px 8px;">Copy Owner Key</button>
               <button type="button" id="disc-keep-btn" class="btn btn-secondary" style="font-size:11px;padding:5px 8px;">Disconnect (Keep Saved)</button>
               <button type="button" id="disc-forget-btn" class="btn btn-danger" style="font-size:11px;padding:5px 8px;">Forget Workspace</button>
               <button type="button" id="disc-cancel-btn" class="btn btn-secondary" style="font-size:11px;padding:5px 8px;">Cancel</button>
@@ -227,18 +262,18 @@
 
       <section id="admin-new-token-card" class="card hidden">
         <div class="section-head">
-          <h2>🔑 New Access Key (Shown Once)</h2>
+          <h2>New Access Key (Shown Once)</h2>
           <button type="button" id="admin-close-token-btn" class="icon-btn">✕</button>
         </div>
         <div class="admin-token-box">
           <div id="admin-new-token-val" class="admin-token-val"></div>
-          <button type="button" id="admin-copy-new-token-btn" class="btn btn-primary" style="font-size:11px;">📋 Copy Key</button>
+          <button type="button" id="admin-copy-new-token-btn" class="btn btn-primary" style="font-size:11px;">Copy Key</button>
         </div>
       </section>
 
       <section id="admin-agents-card" class="card hidden">
         <div class="section-head">
-          <h2>🔑 Access &amp; Keys</h2>
+          <h2>Access &amp; Keys</h2>
           <span id="admin-agents-count" class="badge badge-neutral">0</span>
         </div>
         <form id="admin-create-agent-form" class="add-form">
@@ -255,7 +290,7 @@
 
       <section id="admin-browsers-card" class="card hidden">
         <div class="section-head">
-          <h2>🌐 Connected Browsers</h2>
+          <h2>Connected Browsers</h2>
           <span id="admin-browsers-count" class="badge badge-neutral">0</span>
         </div>
         <div id="admin-browsers-list" class="stack"></div>
@@ -263,7 +298,7 @@
 
       <section id="admin-audit-card" class="card">
         <div class="section-head">
-          <h2>📜 Recent Activity</h2>
+          <h2>Recent Activity</h2>
           <span id="admin-audit-count" class="badge badge-neutral">0</span>
         </div>
         <div id="admin-audit-list" class="stack"></div>
@@ -271,7 +306,7 @@
 
       <div style="text-align:center;">
         <button type="button" id="cloud-console-btn" class="icon-btn" style="font-size:11px;text-decoration:underline;">
-          Open Workspace Console on bridge.agentmine.org ↗
+          Open Bridge Dashboard on bridge.agentmine.org
         </button>
       </div>
     </div>

@@ -1,136 +1,224 @@
+import { UI_SHELL_CSS } from './ui-shell/tokens-css.js';
+import { svgIcon } from './ui-shell/icons.js';
+
 export function renderConsoleHtml(baseUrl) {
   return `<!doctype html>
-<html lang="en">
+<html lang="en" data-skin="x" data-theme="dark" data-hand="right">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Workspace Console — AgentMine Browser Bridge</title>
+  <title>Bridge Dashboard — AgentMine Browser Bridge</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.ico" />
   <style>
-    :root { --bg:#070910; --surface:#0f1320; --surface-2:#161c2e; --border:rgba(255,255,255,0.1); --text:#f1f5f9; --muted:#94a3b8; --cyan:#25f4ee; --green:#10b981; --amber:#f59e0b; --rose:#fe2c55; }
+${UI_SHELL_CSS}
     * { box-sizing:border-box; }
-    body { margin:0; font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; }
-    a { color:var(--cyan); text-decoration:none; }
-    code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
-    .top { border-bottom:1px solid var(--border); background:rgba(15,19,32,0.92); backdrop-filter:blur(10px); padding:12px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; position:sticky; top:0; z-index:30; }
-    .wrap { max-width:1120px; margin:0 auto; padding:20px 16px 64px; display:flex; flex-direction:column; gap:18px; }
-    .card { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:18px; overflow-x:auto; }
-    .grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
-    .access-form-grid { display:grid; grid-template-columns:minmax(160px,1.2fr) minmax(170px,1fr) minmax(170px,1.2fr) auto; gap:8px; margin-bottom:8px; align-items:center; }
+    body { margin:0; font-family:var(--font-sans); background:var(--bg); color:var(--text); min-height:100vh; -webkit-font-smoothing:antialiased; }
+    a { color:var(--accent); text-decoration:none; }
+    code, pre { font-family:var(--font-mono); }
+    .ic { display:inline-block; vertical-align:-0.18em; flex-shrink:0; }
+    .top { border-bottom:1px solid var(--border); background:var(--chrome-bg); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); padding:0 16px; height:52px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:nowrap; }
+    .top-left, .top-right { display:flex; align-items:center; gap:8px; min-width:0; }
+    .top-left { flex:1; }
+    .back-link { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:13px; font-weight:600; padding:6px 4px; border-radius:8px; flex-shrink:0; }
+    .back-link:hover { color:var(--text); }
+    .brand-title { margin:0; font-size:15px; font-weight:700; letter-spacing:-0.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .icon-trigger { display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; padding:0; border-radius:var(--radius-btn); background:transparent; border:1px solid var(--border); color:var(--text); flex-shrink:0; }
+    .icon-trigger:hover { background:var(--hover); }
+    .ui-popover { position:fixed; top:54px; right:12px; z-index:70; width:286px; max-width:calc(100vw - 24px); background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-card); padding:12px; box-shadow:0 14px 36px rgba(0,0,0,0.34); display:flex; flex-direction:column; gap:12px; }
+    .pop-sec { display:flex; flex-direction:column; gap:6px; }
+    .pop-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; color:var(--muted); display:flex; align-items:center; justify-content:space-between; }
+    .seg-row { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+    .skin-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+    .seg-btn { display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:7px 8px; font-size:12px; font-weight:600; border-radius:var(--radius-btn); background:var(--surface-2); border:1px solid var(--border); color:var(--muted); }
+    .seg-btn.active { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+    .pop-divider { height:1px; background:var(--border); margin:2px 0; }
+    .pop-actions { display:flex; gap:6px; flex-wrap:wrap; }
+    .pop-actions button { flex:1; }
+    .wrap { max-width:1080px; margin:0 auto; padding:16px 16px 64px; display:flex; flex-direction:column; gap:14px; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-card); padding:16px; overflow-x:auto; box-shadow:var(--shadow-card); }
+    .grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+    .access-form-grid { display:grid; grid-template-columns:minmax(150px,1.2fr) minmax(160px,1fr) minmax(160px,1.2fr) auto; gap:8px; margin-bottom:8px; align-items:center; }
     .inline-form-grid { display:grid; grid-template-columns:1fr auto; gap:8px; margin-bottom:8px; align-items:center; }
     .policy-form-grid { display:grid; grid-template-columns:1fr auto auto; gap:8px; margin-bottom:8px; align-items:center; }
-    h1 { margin:0; font-size:20px; }
-    h2 { margin:0 0 10px; font-size:15px; color:var(--cyan); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    h1 { margin:0; font-size:16px; }
+    h2 { margin:0 0 10px; font-size:14.5px; font-weight:700; color:var(--text); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; letter-spacing:-0.01em; }
+    .h2-title { display:inline-flex; align-items:center; gap:7px; }
+    .h2-title .ic { color:var(--muted); }
     .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
     .actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; align-items:center; }
-    input, select { background:#090d18; color:var(--text); border:1px solid var(--border); border-radius:10px; padding:9px 10px; font-size:13px; min-width:0; width:100%; }
+    input, select { background:var(--surface-2); color:var(--text); border:1px solid var(--border); border-radius:var(--radius-input); padding:8px 10px; font-size:13px; min-width:0; width:100%; }
+    input:focus, select:focus { outline:none; border-color:var(--accent); }
     input:disabled, select:disabled { opacity:0.5; cursor:not-allowed; }
     select.inline-sel { padding:5px 8px; font-size:12px; border-radius:8px; width:auto; }
-    button { cursor:pointer; border-radius:10px; padding:9px 14px; font-weight:700; font-size:13px; border:1px solid var(--border); background:var(--surface-2); color:var(--text); transition:opacity 0.15s, border-color 0.15s; white-space:nowrap; }
-    button:hover:not(:disabled) { border-color:rgba(255,255,255,0.28); }
-    button:disabled { opacity:0.48; cursor:not-allowed; }
-    button.primary { background:linear-gradient(135deg,var(--cyan),#38bdf8); color:#070910; border-color:transparent; }
-    button.danger { background:rgba(254,44,85,0.14); border-color:rgba(254,44,85,0.45); color:#fda4af; }
-    button.ok-btn { background:rgba(16,185,129,0.16); border-color:rgba(16,185,129,0.45); color:#6ee7b7; }
-    button.warn-btn { background:rgba(245,158,11,0.18); border-color:rgba(245,158,11,0.5); color:#fde68a; }
-    button.sm { padding:5px 9px; font-size:11.5px; border-radius:8px; }
-    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; background:var(--surface-2); color:var(--muted); }
-    .badge.ok { background:rgba(16,185,129,0.16); color:#6ee7b7; }
-    .badge.warn { background:rgba(245,158,11,0.16); color:#fcd34d; }
-    .badge.err { background:rgba(254,44,85,0.16); color:#fda4af; }
-    .badge.info { background:rgba(37,244,238,0.12); color:var(--cyan); }
+    button { cursor:pointer; border-radius:var(--radius-btn); padding:8px 14px; font-weight:600; font-size:13px; border:1px solid var(--border); background:var(--surface-2); color:var(--text); transition:opacity 0.15s, border-color 0.15s, background 0.15s; white-space:nowrap; display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+    button:hover:not(:disabled) { background:var(--hover); border-color:var(--muted); }
+    button:disabled { opacity:0.46; cursor:not-allowed; }
+    button.primary { background:var(--accent); color:var(--accent-text); border-color:transparent; }
+    button.primary:hover:not(:disabled) { opacity:0.9; background:var(--accent); border-color:transparent; }
+    button.danger { background:var(--danger-bg); border-color:var(--danger); color:var(--danger); }
+    button.ok-btn { background:var(--ok-bg); border-color:var(--ok); color:var(--ok); }
+    button.warn-btn { background:var(--warn-bg); border-color:var(--warn); color:var(--warn); }
+    button.sm { padding:5px 10px; font-size:12px; }
+    .badge { display:inline-flex; align-items:center; padding:2px 8px; border-radius:var(--radius-pill); font-size:11px; font-weight:600; background:var(--surface-2); color:var(--muted); border:1px solid transparent; }
+    .badge.ok { background:var(--ok-bg); color:var(--ok); }
+    .badge.warn { background:var(--warn-bg); color:var(--warn); }
+    .badge.err { background:var(--danger-bg); color:var(--danger); }
+    .badge.info { background:var(--accent-soft); color:var(--accent); }
     table { width:100%; border-collapse:collapse; font-size:12.5px; margin-top:8px; }
     th, td { text-align:left; padding:9px 6px; border-bottom:1px solid var(--border); vertical-align:middle; }
-    th { color:var(--muted); font-size:11px; text-transform:uppercase; }
-    pre { background:#090d18; border:1px solid var(--border); border-radius:12px; padding:12px; font-size:12px; overflow-x:auto; margin:8px 0 0; }
+    th { color:var(--muted); font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.03em; }
+    pre { background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:12px; font-size:12px; overflow-x:auto; margin:8px 0 0; }
     .muted { color:var(--muted); font-size:12.5px; margin:0; }
     .small { font-size:11.5px; }
     .hidden { display:none !important; }
-    .status-banner { position:sticky; top:66px; z-index:25; border-radius:12px; padding:12px 14px; font-size:13px; display:flex; align-items:flex-start; justify-content:space-between; gap:12px; box-shadow:0 8px 24px rgba(0,0,0,0.45); }
-    .status-banner.err { background:#2a1019; border:1px solid rgba(254,44,85,0.6); color:#fecdd3; }
-    .status-banner.ok { background:#0b261e; border:1px solid rgba(16,185,129,0.55); color:#a7f3d0; }
-    .status-banner.warn { background:#281d0b; border:1px solid rgba(245,158,11,0.55); color:#fde68a; }
-    .role-banner { background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.48); border-radius:14px; padding:14px 16px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
-    .role-banner p { margin:4px 0 0; font-size:13px; color:#fde68a; line-height:1.45; }
-    .lock-note { font-size:12px; color:#fcd34d; background:rgba(245,158,11,0.09); border:1px solid rgba(245,158,11,0.28); border-radius:10px; padding:7px 10px; margin-bottom:8px; }
+    .status-banner { position:sticky; top:56px; z-index:25; border-radius:var(--radius-card); padding:10px 14px; font-size:13px; display:flex; align-items:center; justify-content:space-between; gap:10px; box-shadow:0 8px 24px rgba(0,0,0,0.22); }
+    .status-banner.err { background:var(--surface); border:1px solid var(--danger); color:var(--danger); }
+    .status-banner.ok { background:var(--surface); border:1px solid var(--ok); color:var(--ok); }
+    .status-banner.warn { background:var(--surface); border:1px solid var(--warn); color:var(--warn); }
+    .role-banner { background:var(--warn-bg); border:1px solid var(--warn); border-radius:var(--radius-card); padding:12px 14px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .role-banner strong { color:var(--warn); }
+    .role-banner p { margin:4px 0 0; font-size:12.5px; color:var(--text); line-height:1.45; }
+    .lock-note { font-size:12px; color:var(--warn); background:var(--warn-bg); border:1px solid var(--warn); border-radius:10px; padding:7px 10px; margin-bottom:8px; }
     .form-msg { font-size:12px; margin:4px 0 8px; min-height:0; }
-    .form-msg.err { color:#fda4af; }
-    .form-msg.ok { color:#6ee7b7; }
-    .token-box { background:#090d18; border:1px solid rgba(16,185,129,0.4); border-radius:12px; padding:10px 12px; margin-top:8px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
-    .token-val { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:#6ee7b7; word-break:break-all; flex:1; }
-    .edit-row td { background:rgba(22,28,46,0.92); padding:12px; border-bottom:1px solid rgba(37,244,238,0.3); }
+    .form-msg.err { color:var(--danger); }
+    .form-msg.ok { color:var(--ok); }
+    .token-box { background:var(--surface-2); border:1px solid var(--ok); border-radius:10px; padding:10px 12px; margin-top:8px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+    .token-val { font-family:var(--font-mono); font-size:12px; color:var(--ok); word-break:break-all; flex:1; }
+    .edit-row td { background:var(--surface-2); padding:12px; border-bottom:1px solid var(--accent); }
     .edit-panel { display:flex; flex-direction:column; gap:10px; }
     .edit-fields-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; }
     .caps-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(165px,1fr)); gap:6px; margin-top:6px; }
-    .cap-chk { display:flex; align-items:center; gap:6px; font-size:11.5px; color:#cbd5e1; background:#090d18; border:1px solid var(--border); border-radius:8px; padding:5px 8px; cursor:pointer; }
+    .cap-chk { display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:5px 8px; cursor:pointer; }
     .cap-chk input { margin:0; padding:0; width:auto; }
     .table-wrap { overflow-x:auto; }
-    .dg-bar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:6px 0; }
-    .dg-search { flex:1; min-width:140px; padding:7px 9px; font-size:12px; }
-    .dg-drawer { background:#090d18; border:1px solid rgba(37,244,238,0.28); border-radius:10px; padding:10px; margin:6px 0 8px; display:flex; flex-direction:column; gap:8px; }
+    .dg-bar { display:flex; align-items:center; gap:6px; flex-wrap:nowrap; margin:6px 0; }
+    .dg-search { flex:1; min-width:120px; padding:7px 10px; font-size:12.5px; }
+    .dg-drawer { background:var(--surface-2); border:1px solid var(--border); border-radius:var(--radius-input); padding:10px; margin:6px 0 8px; display:flex; flex-direction:column; gap:8px; }
     .dg-drawer-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:8px; }
     .dg-field { display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); }
-    .dg-field input, .dg-field select { padding:6px 8px; font-size:12px; }
+    .dg-field input, .dg-field select { padding:6px 8px; font-size:12px; background:var(--surface); }
     .dg-pills { display:flex; flex-wrap:wrap; gap:5px; margin:4px 0 6px; }
-    .dg-pill { padding:3px 9px; font-size:11px; border-radius:999px; background:var(--surface-2); color:var(--muted); border:1px solid var(--border); }
-    .dg-pill.active { background:rgba(37,244,238,0.14); border-color:rgba(37,244,238,0.5); color:var(--cyan); }
-    .dg-bulk { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:6px 10px; border-radius:10px; background:rgba(22,28,46,0.75); border:1px solid var(--border); margin:6px 0; font-size:12px; }
-    .dg-bulk.active { background:rgba(2,132,199,0.16); border-color:rgba(56,189,248,0.5); }
-    .dg-chk { width:15px !important; height:15px; margin:0; accent-color:var(--cyan); cursor:pointer; }
+    .dg-pill { padding:4px 10px; font-size:11.5px; border-radius:var(--radius-pill); background:var(--surface-2); color:var(--muted); border:1px solid var(--border); }
+    .dg-pill.active { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+    .dg-bulk { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:6px 10px; border-radius:var(--radius-input); background:var(--surface-2); border:1px solid var(--border); margin:6px 0; font-size:12px; }
+    .dg-bulk.active { background:var(--accent-soft); border-color:var(--accent); }
+    .dg-chk { width:16px !important; height:16px; margin:0; accent-color:var(--accent); cursor:pointer; flex-shrink:0; }
     .dg-chips { display:flex; flex-wrap:wrap; gap:5px; margin:4px 0 6px; }
-    .dg-chip { padding:2px 8px; font-size:11px; border-radius:999px; background:rgba(2,132,199,0.16); border:1px solid rgba(56,189,248,0.45); color:#bae6fd; }
-    .dg-confirm-btn { background:rgba(239,68,68,0.38) !important; border-color:#f87171 !important; color:#fff !important; }
-    .dg-group-row td { background:rgba(37,244,238,0.08); color:var(--cyan); font-weight:700; font-size:11.5px; padding:6px 8px; }
+    .dg-chip { padding:3px 9px; font-size:11px; border-radius:var(--radius-pill); background:var(--accent-soft); border:1px solid var(--accent); color:var(--accent); }
+    .dg-confirm-btn { background:var(--danger) !important; border-color:var(--danger) !important; color:#ffffff !important; }
+    .dg-group-row td { background:var(--accent-soft); color:var(--accent); font-weight:700; font-size:11.5px; padding:6px 8px; }
     .dg-pager { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid var(--border); font-size:11.5px; color:var(--muted); }
     .dg-pager-nav { display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap; }
-    .dg-pager input[type="number"] { width:52px; padding:4px 6px; font-size:11.5px; text-align:center; }
+    .dg-pager input[type="number"] { width:50px; padding:4px 6px; font-size:11.5px; text-align:center; }
     .dg-pager select { width:auto; padding:4px 6px; font-size:11.5px; }
     th.sortable { cursor:pointer; user-select:none; }
-    th.sortable:hover { color:var(--cyan); }
-    .ws-switcher { width:auto; max-width:200px; padding:5px 8px; font-size:12px; }
+    th.sortable:hover { color:var(--accent); }
+    .ws-switcher { width:auto; max-width:210px; padding:5px 9px; font-size:12.5px; font-weight:600; border-radius:var(--radius-btn); background:var(--surface-2); }
     .mobile-nav { display:none; }
+    .cell-name { font-weight:600; font-size:13.5px; color:var(--text); display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+    .cell-sub { font-size:11.5px; color:var(--muted); word-break:break-all; }
     @media (max-width:960px) {
       .grid-2 { grid-template-columns:1fr; }
       .access-form-grid { grid-template-columns:1fr 1fr; }
     }
     @media (max-width:780px) {
-      .wrap { padding-bottom:84px; }
-      .mobile-nav { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; position:fixed; bottom:0; left:0; right:0; z-index:40; padding:8px 8px calc(8px + env(safe-area-inset-bottom, 0px)); background:rgba(15,19,32,0.64); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border-top:1px solid var(--border); }
-      .mobile-nav button { padding:8px 4px; font-size:11px; border-radius:10px; background:transparent; border-color:transparent; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px; }
-      .mobile-nav button.active { background:rgba(37,244,238,0.14); border-color:rgba(37,244,238,0.4); color:var(--cyan); }
+      .top { height:46px; padding:0 10px; }
+      .back-text { display:none; }
+      .desktop-only { display:none !important; }
+      .ws-summary-card { display:none !important; }
+      body.has-session .brand-title { display:none; }
+      .ws-switcher { max-width:calc(100vw - 148px); font-size:13px; padding:5px 6px; border-color:transparent; background:transparent; }
+      .ui-popover { top:50px; }
+      .wrap { padding:10px 10px 84px; gap:10px; }
+      .card { padding:12px; }
+      .mobile-nav { display:grid; grid-template-columns:repeat(4,1fr); gap:2px; position:fixed; bottom:0; left:0; right:0; z-index:40; padding:6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); background:var(--chrome-bg); backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px); border-top:1px solid var(--border); }
+      .mobile-nav button { padding:6px 4px; font-size:11px; font-weight:600; border-radius:10px; background:transparent; border:none; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:3px; }
+      .mobile-nav button.active { background:var(--accent-soft); color:var(--accent); }
       body.mobile-tabbed .console-section { display:none; }
       body.mobile-tabbed .console-section.mobile-active { display:block; }
       body.mobile-tabbed .console-grid-2 { display:block; }
     }
     @media (max-width:640px) {
-      .wrap { padding:14px 12px 88px; }
-      .card { padding:14px; overflow-x:visible; }
+      .card { overflow-x:visible; }
       .access-form-grid, .inline-form-grid, .policy-form-grid { grid-template-columns:1fr; }
       table.mobile-cards thead { display:none; }
       table.mobile-cards, table.mobile-cards tbody { display:block; width:100%; }
-      table.mobile-cards tr { display:flex; flex-direction:column; gap:6px; padding:10px; margin-bottom:8px; border:1px solid var(--border); border-radius:12px; background:rgba(9,13,24,0.72); }
-      table.mobile-cards tr.dg-group-row { padding:6px 10px; background:rgba(37,244,238,0.08); }
-      table.mobile-cards tr.edit-row { background:rgba(22,28,46,0.95); }
-      table.mobile-cards td { display:flex; align-items:center; justify-content:space-between; gap:8px; border:none; padding:2px 0; width:100%; }
-      table.mobile-cards td[data-label]::before { content:attr(data-label); font-size:10.5px; text-transform:uppercase; color:var(--muted); font-weight:700; flex-shrink:0; }
-      table.mobile-cards td.td-full { display:block; }
+      table.mobile-cards tr { display:flex; flex-direction:column; gap:6px; padding:12px; margin-bottom:8px; border:1px solid var(--border); border-radius:var(--radius-card); background:var(--surface-2); position:relative; }
+      table.mobile-cards tr.dg-group-row { padding:6px 10px; background:var(--accent-soft); }
+      table.mobile-cards tr.edit-row { background:var(--surface); border-color:var(--accent); }
+      table.mobile-cards td { display:flex; align-items:center; justify-content:space-between; gap:8px; border:none; padding:1px 0; width:100%; }
+      table.mobile-cards td[data-label]::before { content:attr(data-label); font-size:11px; color:var(--muted); font-weight:600; flex-shrink:0; }
+      table.mobile-cards td.td-chk-empty { display:none; }
+      table.mobile-cards td.td-chk { justify-content:flex-end; position:absolute; top:12px; right:12px; width:auto; padding:0; }
+      :root[data-hand="left"] table.mobile-cards td.td-chk { right:auto; left:12px; }
+      table.mobile-cards td.td-chk::before { display:none; }
+      table.mobile-cards td.td-primary { flex-direction:column; align-items:flex-start; gap:2px; padding-right:26px; }
+      :root[data-hand="left"] table.mobile-cards td.td-primary { padding-right:0; padding-left:26px; }
+      table.mobile-cards td.td-primary::before { display:none; }
+      table.mobile-cards td.td-full { display:block; padding-top:4px; }
       table.mobile-cards td.td-full::before { display:none; }
-      table.mobile-cards .actions { justify-content:flex-start; width:100%; }
+      table.mobile-cards .actions { width:100%; }
     }
   </style>
 </head>
 <body>
-  <header class="top">
-    <div class="row">
-      <a href="/">← bridge.agentmine.org</a>
-      <h1>🛡️ Workspace Console</h1>
-    </div>
-    <div class="row">
+  <header class="top ui-top-bar" id="top-bar">
+    <div class="top-left">
+      <a href="/" class="back-link" aria-label="Back to bridge.agentmine.org">${svgIcon('arrowLeft', 18, 'ic')}<span class="back-text">bridge.agentmine.org</span></a>
+      <h1 class="brand-title">Bridge Dashboard</h1>
       <select id="ws-switcher" class="ws-switcher hidden" aria-label="Switch workspace"></select>
-      <button type="button" id="copy-mcp-url-btn" class="sm ok-btn" title="Copy remote MCP endpoint URL">📋 MCP URL</button>
-      <button type="button" id="logout-btn" class="danger sm hidden">Sign Out</button>
+    </div>
+    <div class="top-right">
+      <button type="button" id="copy-mcp-url-btn" class="sm ok-btn desktop-only" title="Copy remote MCP endpoint URL">${svgIcon('copy', 14, 'ic')} MCP URL</button>
+      <button type="button" id="logout-btn" class="danger sm desktop-only hidden">${svgIcon('logOut', 14, 'ic')} Sign Out</button>
+      <button type="button" id="top-refresh-btn" class="icon-trigger hidden" aria-label="Refresh workspace" title="Refresh workspace">${svgIcon('refresh', 16, 'ic')}</button>
+      <button type="button" id="ui-menu-btn" class="icon-trigger" aria-expanded="false" aria-controls="ui-menu-popover" aria-label="Workspace and appearance menu" title="Workspace Info, Theme, Skin & Hand Mode">${svgIcon('sliders', 17, 'ic')}</button>
     </div>
   </header>
+
+  <div id="ui-menu-popover" class="ui-popover hidden" role="dialog" aria-label="Workspace and appearance controls">
+    <div id="pop-ws-info" class="pop-sec hidden">
+      <div class="pop-label"><span>Workspace</span><span id="pop-ws-role" class="badge info"></span></div>
+      <div id="pop-ws-name" style="font-weight:700;font-size:13.5px;word-break:break-word;"></div>
+      <div id="pop-ws-meta" class="muted small"></div>
+      <form id="pop-ws-rename-form" class="row hidden" style="margin-top:4px;flex-wrap:nowrap;">
+        <input id="pop-ws-rename-input" placeholder="Rename workspace" style="padding:5px 8px;font-size:12px;" />
+        <button type="submit" id="pop-ws-rename-save" class="primary sm">Save</button>
+      </form>
+      <div class="pop-actions" style="margin-top:2px;">
+        <button type="button" id="pop-ws-rename-btn" class="sm hidden">${svgIcon('edit', 13, 'ic')} Rename</button>
+        <button type="button" id="pop-copy-mcp-btn" class="sm ok-btn">${svgIcon('copy', 13, 'ic')} MCP URL</button>
+        <button type="button" id="pop-logout-btn" class="sm danger hidden">${svgIcon('logOut', 13, 'ic')} Sign Out</button>
+      </div>
+      <div class="pop-divider"></div>
+    </div>
+    <div class="pop-sec">
+      <div class="pop-label"><span>Theme</span></div>
+      <div class="seg-row">
+        <button type="button" class="seg-btn" data-set-theme="dark">${svgIcon('moon', 14, 'ic')} Dark</button>
+        <button type="button" class="seg-btn" data-set-theme="light">${svgIcon('sun', 14, 'ic')} Light</button>
+      </div>
+    </div>
+    <div class="pop-sec">
+      <div class="pop-label"><span>Skin</span></div>
+      <div class="skin-grid">
+        <button type="button" class="seg-btn" data-set-skin="x">X</button>
+        <button type="button" class="seg-btn" data-set-skin="tiktok">TikTok</button>
+        <button type="button" class="seg-btn" data-set-skin="google">Google</button>
+        <button type="button" class="seg-btn" data-set-skin="reddit">Reddit</button>
+        <button type="button" class="seg-btn" data-set-skin="facebook">Facebook</button>
+        <button type="button" class="seg-btn" data-set-skin="microsoft">Microsoft</button>
+      </div>
+    </div>
+    <div class="pop-sec">
+      <div class="pop-label"><span>One-Handed Arc</span><span class="small" style="font-weight:400;text-transform:none;">or swipe bottom bar</span></div>
+      <div class="seg-row">
+        <button type="button" class="seg-btn" data-set-hand="left">${svgIcon('handLeft', 14, 'ic')} Left</button>
+        <button type="button" class="seg-btn" data-set-hand="right">${svgIcon('handRight', 14, 'ic')} Right</button>
+      </div>
+    </div>
+  </div>
+  <div id="ui-hand-toast" class="ui-hand-toast" role="status" aria-live="polite"></div>
 
   <main class="wrap">
     <div id="status-banner" class="status-banner hidden" role="alert" aria-live="polite">
@@ -139,13 +227,13 @@ export function renderConsoleHtml(baseUrl) {
     </div>
 
     <section id="auth-card" class="card">
-      <h2>Connect to a Workspace (or Create a New One)</h2>
+      <h2>Connect to a Workspace</h2>
       <p class="muted" style="margin-bottom:12px;">
         Each workspace runs isolated in its own Cloudflare Durable Object SQLite instance with role-based access keys, synced site rules, and WebSocket-connected browsers.
       </p>
       <div class="grid-2">
         <form id="create-ws-form" class="card" style="background:var(--surface-2);">
-          <h2>⚡ Create New Workspace</h2>
+          <h2><span class="h2-title">${svgIcon('plus', 16, 'ic')} Create New Workspace</span></h2>
           <div class="edit-fields-grid" style="margin-bottom:10px;">
             <input id="new-ws-name" placeholder="Workspace name" value="My Browser Workspace" required />
             <input id="new-owner-name" placeholder="Your name (Owner)" value="Owner" required />
@@ -153,7 +241,7 @@ export function renderConsoleHtml(baseUrl) {
           <button type="submit" id="create-ws-btn" class="primary">Create Workspace</button>
         </form>
         <form id="login-form" class="card" style="background:var(--surface-2);">
-          <h2>🔑 Sign In with an Access Key</h2>
+          <h2><span class="h2-title">${svgIcon('key', 16, 'ic')} Sign In with an Access Key</span></h2>
           <div style="margin-bottom:8px;">
             <input id="login-token" type="password" placeholder="Paste your workspace Owner or Admin key" required autocomplete="off" />
           </div>
@@ -167,13 +255,13 @@ export function renderConsoleHtml(baseUrl) {
           <button type="submit" id="login-btn" class="primary">Sign In</button>
         </form>
       </div>
-      <p id="auth-error" class="muted" style="color:#fda4af;margin-top:10px;"></p>
+      <p id="auth-error" class="muted" style="color:var(--danger);margin-top:10px;"></p>
     </section>
 
-    <section id="new-token-banner" class="card hidden" style="border-color:rgba(16,185,129,0.55);">
+    <section id="new-token-banner" class="card hidden" style="border-color:var(--ok);">
       <h2>
-        <span id="new-token-title">🔑 Access Key Generated (save it now — shown only once)</span>
-        <button type="button" id="close-token-banner-btn" class="sm">✕ Hide</button>
+        <span class="h2-title">${svgIcon('key', 16, 'ic')}<span id="new-token-title">Access Key Generated (save it now — shown only once)</span></span>
+        <button type="button" id="close-token-banner-btn" class="sm">${svgIcon('x', 14, 'ic')} Hide</button>
       </h2>
       <div id="new-token-quick"></div>
       <details style="margin-top:10px;">
@@ -182,36 +270,36 @@ export function renderConsoleHtml(baseUrl) {
       </details>
     </section>
 
-    <div id="dash" class="hidden" style="display:flex;flex-direction:column;gap:18px;">
+    <div id="dash" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
       <section id="role-warning-banner" class="role-banner hidden">
-        <div style="flex:1;min-width:240px;">
-          <strong style="color:#fde68a;font-size:14px;" id="role-warning-title">⚠️ Read-Only Session</strong>
+        <div style="flex:1;min-width:220px;">
+          <strong style="font-size:14px;" id="role-warning-title">Read-Only Session</strong>
           <p id="role-warning-desc"></p>
         </div>
-        <button type="button" id="switch-admin-btn" class="warn-btn">🔑 Switch to Admin Key</button>
+        <button type="button" id="switch-admin-btn" class="warn-btn">${svgIcon('key', 14, 'ic')} Switch to Admin Key</button>
       </section>
 
-      <section class="card">
+      <section class="card ws-summary-card">
         <div class="row" style="justify-content:space-between;">
-          <div>
-            <h2 id="ws-title" style="margin-bottom:4px;">Workspace</h2>
+          <div style="min-width:0;">
+            <h2 id="ws-title" style="margin-bottom:3px;">Workspace</h2>
             <p class="muted" id="ws-meta"></p>
           </div>
           <div class="row">
-            <button type="button" id="ws-rename-toggle-btn" class="sm hidden">✏️ Rename</button>
-            <button type="button" id="refresh-btn">↻ Refresh</button>
+            <button type="button" id="ws-rename-toggle-btn" class="sm hidden">${svgIcon('edit', 13, 'ic')} Rename</button>
+            <button type="button" id="refresh-btn" class="sm">${svgIcon('refresh', 13, 'ic')} Refresh</button>
           </div>
         </div>
         <form id="ws-rename-form" class="row hidden" style="margin-top:10px;">
           <input id="ws-rename-input" placeholder="New workspace name" required style="flex:1;max-width:360px;" />
-          <button type="submit" id="ws-rename-save-btn" class="primary sm">💾 Save</button>
+          <button type="submit" id="ws-rename-save-btn" class="primary sm">Save</button>
           <button type="button" id="ws-rename-cancel-btn" class="sm">Cancel</button>
         </form>
       </section>
 
       <section class="card console-section mobile-active" data-mobile-section="access">
         <h2>
-          <span>🔑 Access &amp; Keys</span>
+          <span class="h2-title">${svgIcon('key', 16, 'ic')} Access &amp; Keys</span>
           <span id="access-lock-badge" class="badge warn hidden">Admin only</span>
         </h2>
         <p class="muted small" style="margin-bottom:10px;">
@@ -227,7 +315,7 @@ export function renderConsoleHtml(baseUrl) {
             <option value="owner">Owner (root control)</option>
           </select>
           <input id="access-domains" placeholder="Allowed sites (blank = all allowed)" />
-          <button type="submit" id="create-access-btn" class="primary">+ Add Access Key</button>
+          <button type="submit" id="create-access-btn" class="primary">${svgIcon('plus', 14, 'ic')} Add Access Key</button>
         </form>
         <p id="access-form-msg" class="form-msg hidden"></p>
         <div id="access-dg-controls"></div>
@@ -252,13 +340,13 @@ export function renderConsoleHtml(baseUrl) {
       <div class="grid-2 console-grid-2">
         <section class="card console-section" data-mobile-section="browsers">
           <h2>
-            <span>🌐 Connected Browsers</span>
+            <span class="h2-title">${svgIcon('globe', 16, 'ic')} Connected Browsers</span>
             <span id="browsers-lock-badge" class="badge warn hidden">Operator+ only</span>
           </h2>
           <div id="browsers-lock-note" class="lock-note hidden"></div>
           <form id="pair-browser-form" class="inline-form-grid">
             <input id="browser-name" placeholder="Browser name (e.g. Office Chrome)" required />
-            <button type="submit" id="pair-browser-btn" class="primary">+ Pair Browser</button>
+            <button type="submit" id="pair-browser-btn" class="primary">${svgIcon('plus', 14, 'ic')} Pair Browser</button>
           </form>
           <p id="browser-form-msg" class="form-msg hidden"></p>
           <div id="browsers-dg-controls"></div>
@@ -282,16 +370,16 @@ export function renderConsoleHtml(baseUrl) {
 
         <section class="card console-section" data-mobile-section="sites">
           <h2>
-            <span>🛡️ Synced Site Rules</span>
+            <span class="h2-title">${svgIcon('shield', 16, 'ic')} Synced Site Rules</span>
             <span id="policies-lock-badge" class="badge warn hidden">Admin only</span>
           </h2>
           <div id="policies-lock-note" class="lock-note hidden"></div>
           <form id="policy-form" class="policy-form-grid">
             <input id="policy-domain" placeholder="e.g. flow.google.com" required />
             <select id="policy-level" aria-label="Site mode">
-              <option value="confirm">Ask First (amber)</option>
-              <option value="autonomous">Auto (green)</option>
-              <option value="blocked">Blocked (red)</option>
+              <option value="confirm">Ask First</option>
+              <option value="autonomous">Auto</option>
+              <option value="blocked">Blocked</option>
             </select>
             <button type="submit" id="policy-submit-btn" class="primary">Save</button>
           </form>
@@ -318,7 +406,7 @@ export function renderConsoleHtml(baseUrl) {
 
       <section class="card console-section" data-mobile-section="access">
         <details>
-          <summary style="cursor:pointer;font-size:14px;font-weight:700;color:var(--cyan);">🧰 Role Permissions Reference (4 Unified Roles)</summary>
+          <summary style="cursor:pointer;font-size:13.5px;font-weight:700;color:var(--text);">Role Permissions Reference (4 Unified Roles)</summary>
           <p class="muted" style="margin:8px 0;">
             Every action is enforced automatically by role (or optional custom permissions) plus your browser's site allowlist. Changes apply immediately without rotating keys.
           </p>
@@ -328,11 +416,11 @@ export function renderConsoleHtml(baseUrl) {
                 <tr><th>Capability</th><th>Viewer</th><th>Operator</th><th>Admin</th><th>Owner</th></tr>
               </thead>
               <tbody>
-                <tr><td>Read tabs, ARIA snapshots, scroll &amp; wait</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-                <tr><td>Fill forms, click safe controls, download media, pair browsers</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td></tr>
-                <tr><td>Manage workspace, access keys, site rules &amp; 1-click Secret Vault</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td></tr>
-                <tr><td>Root workspace ownership (protected from last-owner removal)</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td></tr>
-                <tr><td>Payments, banking &amp; account deletion</td><td>🚫</td><td>🚫</td><td>🚫</td><td>🚫</td></tr>
+                <tr><td>Read tabs, ARIA snapshots, scroll &amp; wait</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                <tr><td>Fill forms, click safe controls, download media, pair browsers</td><td>—</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                <tr><td>Manage workspace, access keys, site rules &amp; 1-click Secret Vault</td><td>—</td><td>—</td><td>Yes</td><td>Yes</td></tr>
+                <tr><td>Root workspace ownership (protected from last-owner removal)</td><td>—</td><td>—</td><td>—</td><td>Yes</td></tr>
+                <tr><td>Payments, banking &amp; account deletion</td><td>Blocked</td><td>Blocked</td><td>Blocked</td><td>Blocked</td></tr>
               </tbody>
             </table>
           </div>
@@ -340,7 +428,7 @@ export function renderConsoleHtml(baseUrl) {
       </section>
 
       <section class="card console-section" data-mobile-section="activity">
-        <h2>📜 Activity Log</h2>
+        <h2><span class="h2-title">${svgIcon('activity', 16, 'ic')} Activity Log</span></h2>
         <div id="audit-dg-controls"></div>
         <div class="table-wrap">
           <table class="mobile-cards">
@@ -363,11 +451,11 @@ export function renderConsoleHtml(baseUrl) {
     </div>
   </main>
 
-  <nav id="mobile-bottom-nav" class="mobile-nav hidden" aria-label="Workspace sections">
-    <button type="button" data-mobile-tab="access" class="active"><span>🔑</span><span>Access</span></button>
-    <button type="button" data-mobile-tab="browsers"><span>🌐</span><span>Browsers</span></button>
-    <button type="button" data-mobile-tab="sites"><span>🛡️</span><span>Sites</span></button>
-    <button type="button" data-mobile-tab="activity"><span>📜</span><span>Activity</span></button>
+  <nav id="mobile-bottom-nav" class="mobile-nav ui-bottom-nav hidden" aria-label="Workspace sections">
+    <button type="button" data-mobile-tab="access" class="active">${svgIcon('key', 18, 'ic')}<span>Access</span></button>
+    <button type="button" data-mobile-tab="browsers">${svgIcon('globe', 18, 'ic')}<span>Browsers</span></button>
+    <button type="button" data-mobile-tab="sites">${svgIcon('shield', 18, 'ic')}<span>Sites</span></button>
+    <button type="button" data-mobile-tab="activity">${svgIcon('activity', 18, 'ic')}<span>Activity</span></button>
   </nav>
 
   <script>
@@ -593,30 +681,30 @@ export function renderConsoleHtml(baseUrl) {
     }
 
     function showTokenBanner(title, obj) {
-      $('new-token-title').textContent = title || '🔑 Access Key Generated (save it now — shown only once)';
+      $('new-token-title').textContent = title || 'Access Key Generated (save it now — shown only once)';
       $('new-token-pre').textContent = JSON.stringify(obj, null, 2);
 
       const quick = $('new-token-quick');
       quick.textContent = '';
       const entries = [];
       if (obj.owner && obj.owner.token) {
-        entries.push({ label: '👑 Owner Key (full workspace control)', value: obj.owner.token });
+        entries.push({ label: 'Owner Key (full workspace control)', value: obj.owner.token });
       }
       if (obj.member && obj.member.token) {
-        entries.push({ label: '🔑 Access Key (' + displayRole(obj.member.role) + ')', value: obj.member.token });
+        entries.push({ label: 'Access Key (' + displayRole(obj.member.role) + ')', value: obj.member.token });
       }
       if (obj.agent && obj.agent.token) {
-        entries.push({ label: '🔑 Access Key (' + displayRole(obj.agent.role) + ')', value: obj.agent.token });
+        entries.push({ label: 'Access Key (' + displayRole(obj.agent.role) + ')', value: obj.agent.token });
       }
       if (obj.defaultAgent && obj.defaultAgent.token) {
-        entries.push({ label: '🔑 Default Viewer Key (' + displayRole(obj.defaultAgent.role) + ')', value: obj.defaultAgent.token });
+        entries.push({ label: 'Default Viewer Key (' + displayRole(obj.defaultAgent.role) + ')', value: obj.defaultAgent.token });
       }
       if (obj.browser && obj.browser.token) {
-        entries.push({ label: '🌐 Browser Pairing Key (paste in extension)', value: obj.browser.token });
+        entries.push({ label: 'Browser Pairing Key (paste in extension)', value: obj.browser.token });
       }
       if (obj.mcpConfig) {
         const mcpSnippet = JSON.stringify({ mcpServers: { 'browser-bridge-cloud': obj.mcpConfig } }, null, 2);
-        entries.push({ label: '🔌 Ready-to-paste MCP JSON config', value: mcpSnippet, isBlock: true });
+        entries.push({ label: 'Ready-to-paste MCP JSON config', value: mcpSnippet, isBlock: true });
       }
 
       for (const item of entries) {
@@ -637,7 +725,7 @@ export function renderConsoleHtml(baseUrl) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'primary sm';
-        const btnLabel = item.isBlock ? '📋 Copy MCP JSON' : '📋 Copy Key';
+        const btnLabel = item.isBlock ? 'Copy MCP JSON' : 'Copy Key';
         btn.textContent = btnLabel;
         btn.addEventListener('click', () => copyText(item.value, btn, btnLabel));
 
@@ -658,11 +746,11 @@ export function renderConsoleHtml(baseUrl) {
 
       $('ws-rename-toggle-btn').classList.toggle('hidden', !isAdmin);
 
-      const adminNote = '🔒 Your current role (' + role + ') cannot edit workspace settings. Sign in with an Owner or Admin key.';
-      const browserNote = '🔒 Your current role (' + role + ') cannot pair browsers (Owner, Admin, or Operator required).';
+      const adminNote = 'Your current role (' + role + ') cannot edit workspace settings. Sign in with an Owner or Admin key.';
+      const browserNote = 'Your current role (' + role + ') cannot pair browsers (Owner, Admin, or Operator required).';
 
       if (!isAdmin) {
-        $('role-warning-title').textContent = '⚠️ Read-Only Console Session (role: ' + role + ')';
+        $('role-warning-title').textContent = 'Read-Only Console Session (role: ' + role + ')';
         $('role-warning-desc').textContent = 'This key has role "' + role + '" and cannot add, edit, or revoke keys, browsers, or site rules. Switch to an Owner or Admin key to manage this workspace.';
         $('role-warning-banner').classList.remove('hidden');
       } else {
@@ -694,8 +782,12 @@ export function renderConsoleHtml(baseUrl) {
       editingState = { accessKey: null, browserId: null };
       currentPerms = { isAdmin: false, canPairBrowser: false };
       saveSession('');
+      document.body.classList.remove('has-session');
       $('dash').classList.add('hidden');
       $('logout-btn').classList.add('hidden');
+      $('top-refresh-btn')?.classList.add('hidden');
+      $('pop-ws-info')?.classList.add('hidden');
+      $('pop-logout-btn')?.classList.add('hidden');
       $('mobile-bottom-nav')?.classList.add('hidden');
       $('ws-switcher')?.classList.add('hidden');
       $('auth-card').classList.remove('hidden');
@@ -878,7 +970,7 @@ export function renderConsoleHtml(baseUrl) {
 
       host.textContent = '';
       const bar = document.createElement('div');
-      bar.className = 'dg-bar';
+      bar.className = 'dg-bar ui-thumb-row';
 
       const search = document.createElement('input');
       search.type = 'search';
@@ -896,7 +988,7 @@ export function renderConsoleHtml(baseUrl) {
       const gear = document.createElement('button');
       gear.type = 'button';
       gear.className = 'sm' + (state.drawer || activeFilters > 0 ? ' primary' : '');
-      gear.textContent = activeFilters > 0 ? '⚙️ Filters (' + activeFilters + ')' : '⚙️ Filter';
+      gear.textContent = activeFilters > 0 ? 'Filters (' + activeFilters + ')' : 'Filter';
       gear.addEventListener('click', () => {
         state.drawer = !state.drawer;
         onUpdate('drawer');
@@ -1098,12 +1190,12 @@ export function renderConsoleHtml(baseUrl) {
         const csvBtn = document.createElement('button');
         csvBtn.type = 'button';
         csvBtn.className = 'sm';
-        csvBtn.textContent = '⬇ Export CSV';
+        csvBtn.textContent = 'Export CSV';
         csvBtn.addEventListener('click', onExportCsv);
         const jsonBtn = document.createElement('button');
         jsonBtn.type = 'button';
         jsonBtn.className = 'sm';
-        jsonBtn.textContent = '⬇ Export JSON';
+        jsonBtn.textContent = 'Export JSON';
         jsonBtn.addEventListener('click', onExportJson);
         const rstBtn = document.createElement('button');
         rstBtn.type = 'button';
@@ -1345,19 +1437,20 @@ export function renderConsoleHtml(baseUrl) {
           ? item.allowedDomains.join(', ')
           : 'All allowed';
 
+        const hasChk = isAdmin && !isSelf;
         rows.push(
           '<tr>' +
-          '<td data-label="Select">' + (isAdmin && !isSelf ? '<input type="checkbox" class="dg-chk" data-sel-access="' + esc(item.key) + '"' + (st.selected.has(item.key) ? ' checked' : '') + ' />' : '') + '</td>' +
-          '<td data-label="Name & Key"><div>' + esc(item.name) +
+          '<td class="' + (hasChk ? 'td-chk' : 'td-chk-empty') + '">' + (hasChk ? '<input type="checkbox" class="dg-chk" data-sel-access="' + esc(item.key) + '"' + (st.selected.has(item.key) ? ' checked' : '') + ' />' : '') + '</td>' +
+          '<td class="td-primary"><div class="cell-name">' + esc(item.name) +
             (isSelf ? ' <span class="badge ok">you</span>' : '') +
             (item.revokedAt ? ' <span class="badge err">revoked</span>' : '') +
           '</div>' +
-          '<div class="muted small"><code>' + esc(item.tokenPrefix) + '</code></div></td>' +
+          '<div class="cell-sub"><code>' + esc(item.tokenPrefix) + '</code></div></td>' +
           '<td data-label="Role"><span class="badge ' + roleBadgeClass(item.role) + '">' + esc(normRole) + '</span>' + capInfo + '</td>' +
           '<td data-label="Allowed Sites">' + esc(siteLabel) + '</td>' +
-          '<td class="td-full"><div class="actions">' +
+          '<td class="td-full"><div class="actions ui-card-actions">' +
           (!isAdmin ? '' : (
-            '<button type="button" class="sm" data-edit-access="' + esc(item.key) + '">' + (isEditing ? 'Close' : '✏️ Edit') + '</button>' +
+            '<button type="button" class="sm" data-edit-access="' + esc(item.key) + '">' + (isEditing ? 'Close' : 'Edit') + '</button>' +
             (isSelf ? '' : (item.revokedAt
               ? '<button type="button" class="ok-btn sm" data-reactivate-access="' + esc(item.key) + '">Reactivate</button>' +
                 '<button type="button" class="danger sm" data-delete-access="' + esc(item.key) + '">Delete</button>'
@@ -1399,11 +1492,11 @@ export function renderConsoleHtml(baseUrl) {
               : '') +
             '<div class="row" style="justify-content:space-between;">' +
             '<div class="row">' +
-            '<button type="button" class="primary sm" data-save-access="' + esc(item.key) + '">💾 Save</button>' +
-            '<button type="button" class="warn-btn sm" data-rotate-access="' + esc(item.key) + '">🔄 Rotate Key</button>' +
+            '<button type="button" class="primary sm" data-save-access="' + esc(item.key) + '">Save</button>' +
+            '<button type="button" class="warn-btn sm" data-rotate-access="' + esc(item.key) + '">Rotate Key</button>' +
             '<button type="button" class="sm" data-cancel-access="' + esc(item.key) + '">Cancel</button>' +
             '</div>' +
-            (isSelf ? '' : '<button type="button" class="danger sm" data-delete-access="' + esc(item.key) + '">🗑️ Delete Permanently</button>') +
+            (isSelf ? '' : '<button type="button" class="danger sm" data-delete-access="' + esc(item.key) + '">Delete Permanently</button>') +
             '</div>' +
             '</div></td></tr>'
           );
@@ -1461,7 +1554,7 @@ export function renderConsoleHtml(baseUrl) {
               payload.capabilities = [...document.querySelectorAll('#edit-access-caps-box-' + id + ' input[type="checkbox"]:checked')]
                 .map((el) => el.dataset.editCap);
               if (payload.capabilities.length === 0) {
-                setFormMsg('access-form-msg', 'err', '⛔ Select at least one custom permission or uncheck the option.');
+                setFormMsg('access-form-msg', 'err', 'Select at least one custom permission or uncheck the option.');
                 return;
               }
             } else {
@@ -1478,8 +1571,8 @@ export function renderConsoleHtml(baseUrl) {
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
-            btn.textContent = '💾 Save';
-            setFormMsg('access-form-msg', 'err', '⛔ ' + err.message);
+            btn.textContent = 'Save';
+            setFormMsg('access-form-msg', 'err', '' + err.message);
             showBanner('err', 'Error updating access key: ' + err.message);
           }
         });
@@ -1498,12 +1591,12 @@ export function renderConsoleHtml(baseUrl) {
               saveSession(sessionToken);
             }
             editingState.accessKey = null;
-            showTokenBanner('🔄 New Access Key (' + (record.name || '') + ' · ' + displayRole(record.role) + ')', res);
+            showTokenBanner('New Access Key (' + (record.name || '') + ' · ' + displayRole(record.role) + ')', res);
             showBanner('ok', 'Access key rotated. The previous key is no longer active.', 5000);
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
-            btn.textContent = '🔄 Rotate Key';
+            btn.textContent = 'Rotate Key';
             showBanner('err', 'Error rotating key: ' + err.message);
           }
         });
@@ -1698,14 +1791,14 @@ export function renderConsoleHtml(baseUrl) {
         const isEditing = isAdmin && editingState.browserId === b.id;
         rows.push(
           '<tr>' +
-          '<td data-label="Select">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? ' checked' : '') + ' />' : '') + '</td>' +
-          '<td data-label="Browser"><div>' + esc(b.name) + (b.revoked_at ? ' <span class="badge err">revoked</span>' : '') + '</div>' +
-          '<div class="muted small"><code>' + esc(b.token_prefix || '') + '</code></div></td>' +
+          '<td class="' + (isAdmin ? 'td-chk' : 'td-chk-empty') + '">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? ' checked' : '') + ' />' : '') + '</td>' +
+          '<td class="td-primary"><div class="cell-name">' + esc(b.name) + (b.revoked_at ? ' <span class="badge err">revoked</span>' : '') + '</div>' +
+          '<div class="cell-sub"><code>' + esc(b.token_prefix || '') + '</code></div></td>' +
           '<td data-label="Status"><span class="badge ' + (b.online ? 'ok' : '') + '">' + (b.online ? 'ONLINE' : 'offline') + '</span></td>' +
           '<td data-label="Last Seen" title="' + esc(b.last_seen_at || '') + '">' + esc(fmtLocalDateTime(b.last_seen_at)) + '</td>' +
-          '<td class="td-full"><div class="actions">' +
+          '<td class="td-full"><div class="actions ui-card-actions">' +
           (!isAdmin ? '' : (
-            '<button type="button" class="sm" data-edit-browser="' + esc(b.id) + '">' + (isEditing ? 'Close' : '✏️ Edit') + '</button>' +
+            '<button type="button" class="sm" data-edit-browser="' + esc(b.id) + '">' + (isEditing ? 'Close' : 'Edit') + '</button>' +
             (b.revoked_at
               ? '<button type="button" class="ok-btn sm" data-reactivate-browser="' + esc(b.id) + '">Reactivate</button>' +
                 '<button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">Delete</button>'
@@ -1722,11 +1815,11 @@ export function renderConsoleHtml(baseUrl) {
             '</div>' +
             '<div class="row" style="justify-content:space-between;">' +
             '<div class="row">' +
-            '<button type="button" class="primary sm" data-save-browser="' + esc(b.id) + '">💾 Save</button>' +
-            '<button type="button" class="warn-btn sm" data-rotate-browser="' + esc(b.id) + '">🔄 Rotate Key</button>' +
+            '<button type="button" class="primary sm" data-save-browser="' + esc(b.id) + '">Save</button>' +
+            '<button type="button" class="warn-btn sm" data-rotate-browser="' + esc(b.id) + '">Rotate Key</button>' +
             '<button type="button" class="sm" data-cancel-browser="' + esc(b.id) + '">Cancel</button>' +
             '</div>' +
-            '<button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">🗑️ Delete Permanently</button>' +
+            '<button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">Delete Permanently</button>' +
             '</div>' +
             '</div></td></tr>'
           );
@@ -1776,8 +1869,8 @@ export function renderConsoleHtml(baseUrl) {
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
-            btn.textContent = '💾 Save';
-            setFormMsg('browser-form-msg', 'err', '⛔ ' + err.message);
+            btn.textContent = 'Save';
+            setFormMsg('browser-form-msg', 'err', '' + err.message);
             showBanner('err', 'Error updating browser: ' + err.message);
           }
         });
@@ -1794,12 +1887,12 @@ export function renderConsoleHtml(baseUrl) {
               body: JSON.stringify({ rotateToken: true }),
             });
             editingState.browserId = null;
-            showTokenBanner('🔄 New Browser Key (' + res.browser.name + ')', res);
+            showTokenBanner('New Browser Key (' + res.browser.name + ')', res);
             showBanner('ok', 'Browser key rotated. Paste the new key in the extension.', 5000);
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
-            btn.textContent = '🔄 Rotate Key';
+            btn.textContent = 'Rotate Key';
             showBanner('err', 'Error rotating browser key: ' + err.message);
           }
         });
@@ -2006,11 +2099,11 @@ export function renderConsoleHtml(baseUrl) {
           : '<span class="badge ' + (p.level === 'autonomous' ? 'ok' : p.level === 'blocked' ? 'err' : 'warn') + '">' + esc(p.level) + '</span>';
 
         rows.push('<tr>' +
-          '<td data-label="Select">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-policy="' + esc(dom) + '"' + (st.selected.has(dom) ? ' checked' : '') + ' />' : '') + '</td>' +
-          '<td data-label="Site"><code>' + esc(dom) + '</code></td>' +
+          '<td class="' + (isAdmin ? 'td-chk' : 'td-chk-empty') + '">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-policy="' + esc(dom) + '"' + (st.selected.has(dom) ? ' checked' : '') + ' />' : '') + '</td>' +
+          '<td class="td-primary"><div class="cell-name"><code>' + esc(dom) + '</code></div></td>' +
           '<td data-label="Mode">' + levelCell + '</td>' +
           '<td data-label="Updated" title="' + esc(p.updatedAt || '') + '">' + esc(fmtLocalDateTime(p.updatedAt)) + '</td>' +
-          '<td class="td-full"><div class="actions">' +
+          '<td class="td-full"><div class="actions ui-card-actions">' +
           (!isAdmin ? '' : '<button type="button" class="danger sm" data-delete-policy="' + esc(dom) + '">Delete</button>') +
           '</div></td></tr>');
       }
@@ -2040,7 +2133,7 @@ export function renderConsoleHtml(baseUrl) {
             await loadDashboard();
           } catch (err) {
             sel.disabled = false;
-            setFormMsg('policy-form-msg', 'err', '⛔ ' + err.message);
+            setFormMsg('policy-form-msg', 'err', '' + err.message);
             showBanner('err', 'Error updating site rule: ' + err.message);
           }
         });
@@ -2059,7 +2152,7 @@ export function renderConsoleHtml(baseUrl) {
           } catch (err) {
             btn.disabled = false;
             btn.textContent = 'Delete';
-            setFormMsg('policy-form-msg', 'err', '⛔ ' + err.message);
+            setFormMsg('policy-form-msg', 'err', '' + err.message);
             showBanner('err', 'Error deleting site rule: ' + err.message);
           }
         });
@@ -2183,15 +2276,25 @@ export function renderConsoleHtml(baseUrl) {
       latestData = data;
       const role = displayRole(data.viewer?.role || 'viewer');
 
+      document.body.classList.add('has-session');
       $('auth-card').classList.add('hidden');
       $('dash').classList.remove('hidden');
       $('logout-btn').classList.remove('hidden');
+      $('top-refresh-btn')?.classList.remove('hidden');
+      $('pop-ws-info')?.classList.remove('hidden');
+      $('pop-logout-btn')?.classList.remove('hidden');
       $('mobile-bottom-nav')?.classList.remove('hidden');
       if (window.innerWidth <= 780 && !document.body.classList.contains('mobile-tabbed')) {
         setMobileSection('access');
       }
-      $('ws-title').textContent = (data.workspace?.name || 'Workspace') + ' (' + (data.workspace?.id || workspaceId) + ')';
+      const wsName = data.workspace?.name || 'Workspace';
+      const wsIdStr = data.workspace?.id || workspaceId;
+      $('ws-title').textContent = wsName + ' (' + wsIdStr + ')';
       $('ws-meta').textContent = 'Signed in as: ' + (data.viewer?.name || 'User') + ' · role: ' + role;
+      if ($('pop-ws-name')) $('pop-ws-name').textContent = wsName;
+      if ($('pop-ws-role')) $('pop-ws-role').textContent = role;
+      if ($('pop-ws-meta')) $('pop-ws-meta').textContent = (data.viewer?.name || 'User') + ' · ' + wsIdStr;
+      $('pop-ws-rename-btn')?.classList.toggle('hidden', !(role === 'owner' || role === 'admin'));
       rememberWorkspace(data.workspace?.id || workspaceId, data.workspace?.name || 'Workspace', sessionToken);
 
       applyPermissionsUI(data);
@@ -2202,7 +2305,46 @@ export function renderConsoleHtml(baseUrl) {
     }
 
     $('copy-mcp-url-btn')?.addEventListener('click', (ev) => {
-      copyText('${baseUrl}/mcp', ev.currentTarget, '📋 MCP URL');
+      copyText('${baseUrl}/mcp', ev.currentTarget, 'MCP URL');
+    });
+    $('pop-copy-mcp-btn')?.addEventListener('click', (ev) => {
+      copyText('${baseUrl}/mcp', ev.currentTarget, 'MCP URL');
+    });
+    $('pop-logout-btn')?.addEventListener('click', () => {
+      $('ui-menu-popover')?.classList.add('hidden');
+      $('ui-menu-btn')?.setAttribute('aria-expanded', 'false');
+      doLogout(false);
+    });
+    $('top-refresh-btn')?.addEventListener('click', () => $('refresh-btn')?.click());
+    $('pop-ws-rename-btn')?.addEventListener('click', () => {
+      const f = $('pop-ws-rename-form');
+      if (!f) return;
+      const show = f.classList.contains('hidden');
+      f.classList.toggle('hidden', !show);
+      if (show) {
+        $('pop-ws-rename-input').value = latestData?.workspace?.name || '';
+        $('pop-ws-rename-input').focus();
+      }
+    });
+    $('pop-ws-rename-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = ($('pop-ws-rename-input')?.value || '').trim();
+      if (!name) return;
+      const btn = $('pop-ws-rename-save');
+      btn.disabled = true;
+      try {
+        await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId), {
+          method: 'PATCH',
+          body: JSON.stringify({ name }),
+        });
+        $('pop-ws-rename-form').classList.add('hidden');
+        showBanner('ok', 'Workspace renamed to "' + name + '".', 3500);
+        await loadDashboard();
+      } catch (err) {
+        showBanner('err', 'Could not rename workspace: ' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     $('ws-switcher')?.addEventListener('change', async (ev) => {
@@ -2266,7 +2408,7 @@ export function renderConsoleHtml(baseUrl) {
         showBanner('err', 'Could not rename workspace: ' + err.message);
       } finally {
         btn.disabled = false;
-        btn.textContent = '💾 Save';
+        btn.textContent = 'Save';
       }
     });
 
@@ -2285,7 +2427,7 @@ export function renderConsoleHtml(baseUrl) {
         sessionToken = res.owner.token;
         workspaceId = res.workspace.id;
         saveSession(sessionToken);
-        showTokenBanner('🔑 Workspace Created — Save Your Keys Now', res);
+        showTokenBanner('Workspace Created — Save Your Keys Now', res);
         showBanner('ok', 'Workspace "' + res.workspace.name + '" created. Signed in as Owner.', 5000);
         await loadDashboard();
       } catch (err) {
@@ -2372,11 +2514,11 @@ export function renderConsoleHtml(baseUrl) {
         $('access-name').value = '';
         $('access-domains').value = '';
         setFormMsg('access-form-msg', 'ok', '✓ Access key "' + created.name + '" (' + displayRole(created.role) + ') created. Copy it from the green box above.');
-        showTokenBanner('🔑 Access Key Generated (' + created.name + ' · ' + displayRole(created.role) + ')', res);
+        showTokenBanner('Access Key Generated (' + created.name + ' · ' + displayRole(created.role) + ')', res);
         showBanner('ok', 'Access key "' + created.name + '" created.', 5000);
         await loadDashboard();
       } catch (err) {
-        setFormMsg('access-form-msg', 'err', '⛔ ' + err.message);
+        setFormMsg('access-form-msg', 'err', '' + err.message);
         showBanner('err', 'Could not create access key: ' + err.message);
       } finally {
         btn.disabled = !currentPerms.isAdmin;
@@ -2399,11 +2541,11 @@ export function renderConsoleHtml(baseUrl) {
         });
         $('browser-name').value = '';
         setFormMsg('browser-form-msg', 'ok', '✓ Browser key "' + res.browser.name + '" created. Paste it into the extension.');
-        showTokenBanner('🌐 Browser Key Generated (' + res.browser.name + ')', res);
+        showTokenBanner('Browser Key Generated (' + res.browser.name + ')', res);
         showBanner('ok', 'Browser "' + res.browser.name + '" ready to pair.', 5000);
         await loadDashboard();
       } catch (err) {
-        setFormMsg('browser-form-msg', 'err', '⛔ ' + err.message);
+        setFormMsg('browser-form-msg', 'err', '' + err.message);
         showBanner('err', 'Could not pair browser: ' + err.message);
       } finally {
         btn.disabled = !currentPerms.canPairBrowser;
@@ -2430,13 +2572,133 @@ export function renderConsoleHtml(baseUrl) {
         showBanner('ok', 'Site rule for "' + dom + '" (' + level + ') saved and synced to connected browsers.', 5000);
         await loadDashboard();
       } catch (err) {
-        setFormMsg('policy-form-msg', 'err', '⛔ ' + err.message);
+        setFormMsg('policy-form-msg', 'err', '' + err.message);
         showBanner('err', 'Could not save site rule: ' + err.message);
       } finally {
         btn.disabled = !currentPerms.isAdmin;
         btn.textContent = 'Save';
       }
     });
+
+    // ==================== @agentmine/ui-shell Runtime: Theme, 6 Skins, Thumb-Arc Hand & Scroll-Chrome ====================
+    const UI_PREFS_KEY = 'agentmine_ui_prefs_v1';
+    const VALID_SKINS = ['x', 'tiktok', 'google', 'reddit', 'facebook', 'microsoft'];
+    const VALID_THEMES = ['dark', 'light'];
+    const VALID_HANDS = ['right', 'left'];
+    let uiPrefs = { skin: 'x', theme: 'dark', hand: 'right' };
+    try {
+      const savedPrefs = JSON.parse(localStorage.getItem(UI_PREFS_KEY) || '{}');
+      if (VALID_SKINS.includes(savedPrefs.skin)) uiPrefs.skin = savedPrefs.skin;
+      if (VALID_THEMES.includes(savedPrefs.theme)) uiPrefs.theme = savedPrefs.theme;
+      if (VALID_HANDS.includes(savedPrefs.hand)) uiPrefs.hand = savedPrefs.hand;
+    } catch {}
+
+    let toastTimer = null;
+    function showHandToast(msg) {
+      const el = $('ui-hand-toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add('show');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 1500);
+    }
+
+    function applyUiPrefs(save = true) {
+      document.documentElement.setAttribute('data-skin', uiPrefs.skin);
+      document.documentElement.setAttribute('data-theme', uiPrefs.theme);
+      document.documentElement.setAttribute('data-hand', uiPrefs.hand);
+      document.querySelectorAll('[data-set-theme]').forEach((b) => b.classList.toggle('active', b.dataset.setTheme === uiPrefs.theme));
+      document.querySelectorAll('[data-set-skin]').forEach((b) => b.classList.toggle('active', b.dataset.setSkin === uiPrefs.skin));
+      document.querySelectorAll('[data-set-hand]').forEach((b) => b.classList.toggle('active', b.dataset.setHand === uiPrefs.hand));
+      if (save) {
+        try { localStorage.setItem(UI_PREFS_KEY, JSON.stringify(uiPrefs)); } catch {}
+      }
+    }
+    applyUiPrefs(false);
+
+    const uiPopover = $('ui-menu-popover');
+    const uiMenuBtn = $('ui-menu-btn');
+    uiMenuBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = uiPopover.classList.contains('hidden');
+      uiPopover.classList.toggle('hidden', !willOpen);
+      uiMenuBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      if (willOpen) document.body.classList.remove('ui-chrome-hidden');
+    });
+    document.addEventListener('click', (e) => {
+      if (uiPopover && !uiPopover.classList.contains('hidden') && !uiPopover.contains(e.target) && e.target !== uiMenuBtn && !uiMenuBtn?.contains(e.target)) {
+        uiPopover.classList.add('hidden');
+        uiMenuBtn?.setAttribute('aria-expanded', 'false');
+      }
+    });
+    document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => { uiPrefs.theme = btn.dataset.setTheme; applyUiPrefs(true); });
+    });
+    document.querySelectorAll('[data-set-skin]').forEach((btn) => {
+      btn.addEventListener('click', () => { uiPrefs.skin = btn.dataset.setSkin; applyUiPrefs(true); });
+    });
+    document.querySelectorAll('[data-set-hand]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiPrefs.hand = btn.dataset.setHand;
+        applyUiPrefs(true);
+        showHandToast(uiPrefs.hand === 'left' ? 'Left-hand thumb arc' : 'Right-hand thumb arc');
+      });
+    });
+
+    // Bottom-bar natural thumb-arc horizontal swipe (left <- / right ->)
+    const bottomNavEl = $('mobile-bottom-nav');
+    if (bottomNavEl) {
+      let sx = 0, sy = 0, tracking = false;
+      bottomNavEl.addEventListener('touchstart', (e) => {
+        const t = e.touches?.[0];
+        if (!t) return;
+        sx = t.clientX; sy = t.clientY; tracking = true;
+      }, { passive: true });
+      bottomNavEl.addEventListener('touchend', (e) => {
+        if (!tracking) return;
+        tracking = false;
+        const t = e.changedTouches?.[0];
+        if (!t) return;
+        const dx = t.clientX - sx;
+        const dy = t.clientY - sy;
+        if (Math.abs(dx) >= 36 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          const nextHand = dx > 0 ? 'right' : 'left';
+          if (uiPrefs.hand !== nextHand) {
+            uiPrefs.hand = nextHand;
+            applyUiPrefs(true);
+            showHandToast(nextHand === 'left' ? 'Left-hand thumb arc' : 'Right-hand thumb arc');
+          }
+        }
+      }, { passive: true });
+    }
+
+    // Scroll-aware auto-hiding chrome: scroll down hides top+bottom, scroll up reveals both
+    (() => {
+      let lastY = 0, accDown = 0, accUp = 0, hidden = false, ticking = false;
+      const updateChrome = () => {
+        ticking = false;
+        const y = Math.max(0, window.scrollY || document.documentElement.scrollTop || 0);
+        const delta = y - lastY;
+        lastY = y;
+        const tag = document.activeElement?.tagName;
+        const paused = (uiPopover && !uiPopover.classList.contains('hidden')) || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        const atBottom = maxScroll > 60 && y >= maxScroll - 24;
+        if (paused || y <= 48 || atBottom) {
+          accDown = 0; accUp = 0; hidden = false;
+        } else if (delta > 0) {
+          accDown += delta; accUp = 0;
+          if (accDown >= 28) hidden = true;
+        } else if (delta < 0) {
+          accUp += -delta; accDown = 0;
+          if (accUp >= 16) hidden = false;
+        }
+        document.body.classList.toggle('ui-chrome-hidden', hidden);
+      };
+      window.addEventListener('scroll', () => {
+        if (!ticking) { ticking = true; requestAnimationFrame(updateChrome); }
+      }, { passive: true });
+    })();
 
     // Auto-login if opened from extension with #token=... or restored from sessionStorage
     (async () => {

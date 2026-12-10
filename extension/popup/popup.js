@@ -437,7 +437,7 @@ function renderWorkspaceOverview(data) {
             editBtn.type = 'button';
             editBtn.className = 'btn btn-secondary';
             editBtn.style.cssText = 'padding:4px 7px;font-size:11px;';
-            editBtn.textContent = isEditing ? 'Close' : '✏️';
+            editBtn.textContent = isEditing ? 'Close' : 'Edit';
             editBtn.title = 'Edit key';
             editBtn.addEventListener('click', () => {
               editingAccessKey = isEditing ? null : item.key;
@@ -518,7 +518,7 @@ function renderWorkspaceOverview(data) {
             saveBtn.type = 'button';
             saveBtn.className = 'btn btn-primary';
             saveBtn.style.cssText = 'padding:4px 8px;font-size:11px;';
-            saveBtn.textContent = '💾 Save';
+            saveBtn.textContent = 'Save';
             saveBtn.addEventListener('click', async () => {
               saveBtn.disabled = true;
               try {
@@ -544,7 +544,7 @@ function renderWorkspaceOverview(data) {
             rotBtn.type = 'button';
             rotBtn.className = 'btn btn-secondary';
             rotBtn.style.cssText = 'padding:4px 8px;font-size:11px;';
-            rotBtn.textContent = '🔄 Rotate Key';
+            rotBtn.textContent = 'Rotate Key';
             rotBtn.addEventListener('click', async () => {
               rotBtn.disabled = true;
               try {
@@ -690,7 +690,7 @@ function renderWorkspaceOverview(data) {
             editBtn.type = 'button';
             editBtn.className = 'btn btn-secondary';
             editBtn.style.cssText = 'padding:3px 6px;font-size:11px;';
-            editBtn.textContent = isEditing ? 'Close' : '✏️';
+            editBtn.textContent = isEditing ? 'Close' : 'Edit';
             editBtn.title = 'Rename or manage browser';
             editBtn.addEventListener('click', () => {
               editingBrowserId = isEditing ? null : b.id;
@@ -714,7 +714,7 @@ function renderWorkspaceOverview(data) {
             saveBtn.type = 'button';
             saveBtn.className = 'btn btn-primary';
             saveBtn.style.cssText = 'padding:4px 8px;font-size:11px;';
-            saveBtn.textContent = '💾 Save';
+            saveBtn.textContent = 'Save';
             saveBtn.addEventListener('click', async () => {
               saveBtn.disabled = true;
               await relayApi(`/api/v1/workspaces/${encodeURIComponent(curWs)}/browsers/${encodeURIComponent(b.id)}`, {
@@ -948,7 +948,7 @@ function render(state) {
       for (const w of savedList) {
         const opt = document.createElement('option');
         opt.value = w.workspaceId;
-        opt.textContent = `${w.workspaceName} (${w.workspaceId.slice(0, 9)}…)${w.hasOwnerToken ? ' 👑' : ''}`;
+        opt.textContent = `${w.workspaceName} (${w.workspaceId.slice(0, 9)}…)${w.hasOwnerToken ? ' (Owner)' : ''}`;
         if (w.active) opt.selected = true;
         savedSel.appendChild(opt);
       }
@@ -978,7 +978,7 @@ function render(state) {
       const title = document.createElement('div');
       title.className = 'approval-title';
       title.style.fontSize = '12px';
-      title.textContent = `⚡ ${app.appName || app.origin}`;
+      title.textContent = `${app.appName || app.origin}`;
       const sub = document.createElement('div');
       sub.className = 'muted small';
       sub.style.wordBreak = 'break-all';
@@ -1030,9 +1030,9 @@ function render(state) {
     ctrlBar.classList.toggle('has-active', activeCount > 0);
   }
   const pauseBtn = el('global-pause-btn');
-  pauseBtn.textContent = state.globalPaused ? '▶ Resume Automation' : '⏸ Pause';
+  pauseBtn.textContent = state.globalPaused ? 'Resume Automation' : 'Pause';
   const stopBtn = el('stop-all-btn');
-  if (stopBtn) stopBtn.textContent = activeCount > 0 ? `🛑 Stop All (${activeCount} active)` : '🛑 Stop All';
+  if (stopBtn) stopBtn.textContent = activeCount > 0 ? `Stop All (${activeCount} active)` : 'Stop All';
 
   // Pending 1-click approvals
   const approvalsSec = el('approvals-section');
@@ -1273,7 +1273,7 @@ function render(state) {
 
         const name = document.createElement('span');
         name.className = 'domain-host';
-        name.textContent = item.syncedFromAdmin ? `${item.host} ☁` : item.host;
+        name.textContent = item.syncedFromAdmin ? `${item.host} Cloud` : item.host;
         name.title = item.syncedFromAdmin
           ? `${item.host} — Synced with Cloud Workspace`
           : item.addedBy && item.addedBy !== 'Manual'
@@ -1444,9 +1444,9 @@ el('admin-copy-new-token-btn')?.addEventListener('click', async (ev) => {
   await copyWithFeedback({
     text: token,
     btn: ev.currentTarget,
-    defaultLabel: '📋 Copy Token',
+    defaultLabel: 'Copy Token',
     successMessage: '✓ Token copied to clipboard. Paste it into your AI app or MCP client.',
-    previewTitle: '🔑 Token (Manual Copy)',
+    previewTitle: 'Token (Manual Copy)',
   });
 });
 
@@ -1477,7 +1477,7 @@ el('cloud-create-btn')?.addEventListener('click', async (ev) => {
     errEl.classList.remove('hidden');
   } finally {
     btn.disabled = false;
-    btn.textContent = '⚡ Create Cloud Workspace (1 Click)';
+    btn.textContent = 'Create Cloud Workspace (1 Click)';
   }
 });
 
@@ -1536,9 +1536,9 @@ el('cloud-copy-admin-btn')?.addEventListener('click', async (ev) => {
   await copyWithFeedback({
     text: token,
     btn: ev.currentTarget,
-    defaultLabel: '📋 Copy Owner Key',
+    defaultLabel: 'Copy Owner Key',
     successMessage: '✓ Owner Key copied. Paste it in the Workspace Console or another browser to manage this workspace. Keep it private.',
-    previewTitle: '👑 Owner Key (Keep Private)',
+    previewTitle: 'Owner Key (Keep Private)',
   });
 });
 
@@ -1552,9 +1552,9 @@ el('cloud-copy-token-btn')?.addEventListener('click', async (ev) => {
   await copyWithFeedback({
     text: token,
     btn: ev.currentTarget,
-    defaultLabel: '🔑 Copy Viewer Key',
+    defaultLabel: 'Copy Viewer Key',
     successMessage: '✓ Viewer Key copied. Paste it into an AI app or API client for read-only access to your allowed sites.',
-    previewTitle: '🔑 Viewer Key',
+    previewTitle: 'Viewer Key',
   });
 });
 
@@ -1579,9 +1579,9 @@ el('cloud-copy-mcp-btn')?.addEventListener('click', async (ev) => {
   await copyWithFeedback({
     text: cfg,
     btn: ev.currentTarget,
-    defaultLabel: '🔌 Copy MCP Config',
+    defaultLabel: 'Copy MCP Config',
     successMessage: '✓ MCP JSON config copied. Paste it into Cursor, Claude Desktop, or Antigravity MCP settings to connect remotely.',
-    previewTitle: '🔌 MCP JSON Config',
+    previewTitle: 'MCP JSON Config',
   });
 });
 
@@ -1636,9 +1636,9 @@ el('disc-copy-owner-btn')?.addEventListener('click', async (ev) => {
   await copyWithFeedback({
     text: token,
     btn: ev.currentTarget,
-    defaultLabel: '📋 Copy Owner Key',
+    defaultLabel: 'Copy Owner Key',
     successMessage: '✓ Owner Key copied safely! You can now disconnect or forget this workspace.',
-    previewTitle: '👑 Owner Key (Keep Private)',
+    previewTitle: 'Owner Key (Keep Private)',
   });
 });
 
@@ -1757,9 +1757,129 @@ el('reconnect-btn')?.addEventListener('click', async (ev) => {
     }, 450);
   } catch {
     btn.disabled = false;
-    btn.textContent = '↻ Reconnect';
+    btn.textContent = 'Reconnect';
   }
 });
+
+// ==================== @agentmine/ui-shell Runtime: Theme, 6 Skins, Thumb-Arc Hand & Scroll-Chrome ====================
+(() => {
+  const PREFS_KEY = 'agentmine_ui_prefs_v1';
+  const VALID_SKINS = ['x', 'tiktok', 'google', 'reddit', 'facebook', 'microsoft'];
+  const VALID_THEMES = ['dark', 'light'];
+  const VALID_HANDS = ['right', 'left'];
+  let uiPrefs = { skin: 'x', theme: 'dark', hand: 'right' };
+  try {
+    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    if (VALID_SKINS.includes(saved.skin)) uiPrefs.skin = saved.skin;
+    if (VALID_THEMES.includes(saved.theme)) uiPrefs.theme = saved.theme;
+    if (VALID_HANDS.includes(saved.hand)) uiPrefs.hand = saved.hand;
+  } catch {}
+
+  let toastTimer = null;
+  function showHandToast(msg) {
+    const toast = el('ui-hand-toast');
+    if (!toast) return;
+    toast.textContent = msg;
+    toast.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 1500);
+  }
+
+  function applyPrefs(save = true) {
+    document.documentElement.setAttribute('data-skin', uiPrefs.skin);
+    document.documentElement.setAttribute('data-theme', uiPrefs.theme);
+    document.documentElement.setAttribute('data-hand', uiPrefs.hand);
+    document.querySelectorAll('[data-set-theme]').forEach((b) => b.classList.toggle('active', b.dataset.setTheme === uiPrefs.theme));
+    document.querySelectorAll('[data-set-skin]').forEach((b) => b.classList.toggle('active', b.dataset.setSkin === uiPrefs.skin));
+    document.querySelectorAll('[data-set-hand]').forEach((b) => b.classList.toggle('active', b.dataset.setHand === uiPrefs.hand));
+    if (save) {
+      try { localStorage.setItem(PREFS_KEY, JSON.stringify(uiPrefs)); } catch {}
+    }
+  }
+  applyPrefs(false);
+
+  const menuBtn = el('ui-menu-btn');
+  const drawer = el('ui-appearance-drawer');
+  menuBtn?.addEventListener('click', () => {
+    if (!drawer) return;
+    const willOpen = drawer.classList.contains('hidden');
+    drawer.classList.toggle('hidden', !willOpen);
+    menuBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    if (willOpen) {
+      el('connection-drawer')?.classList.add('hidden');
+      el('status-pill-btn')?.setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => { uiPrefs.theme = btn.dataset.setTheme; applyPrefs(true); });
+  });
+  document.querySelectorAll('[data-set-skin]').forEach((btn) => {
+    btn.addEventListener('click', () => { uiPrefs.skin = btn.dataset.setSkin; applyPrefs(true); });
+  });
+  document.querySelectorAll('[data-set-hand]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      uiPrefs.hand = btn.dataset.setHand;
+      applyPrefs(true);
+      showHandToast(uiPrefs.hand === 'left' ? 'Left-hand thumb arc' : 'Right-hand thumb arc');
+    });
+  });
+
+  // Bottom-bar natural thumb-arc horizontal swipe in mobile tab mode
+  const nav = el('ext-mode-tabs');
+  if (nav) {
+    let sx = 0, sy = 0, tracking = false;
+    nav.addEventListener('touchstart', (e) => {
+      const t = e.touches?.[0];
+      if (!t) return;
+      sx = t.clientX; sy = t.clientY; tracking = true;
+    }, { passive: true });
+    nav.addEventListener('touchend', (e) => {
+      if (!tracking) return;
+      tracking = false;
+      const t = e.changedTouches?.[0];
+      if (!t) return;
+      const dx = t.clientX - sx;
+      const dy = t.clientY - sy;
+      if (Math.abs(dx) >= 36 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        const nextHand = dx > 0 ? 'right' : 'left';
+        if (uiPrefs.hand !== nextHand) {
+          uiPrefs.hand = nextHand;
+          applyPrefs(true);
+          showHandToast(nextHand === 'left' ? 'Left-hand thumb arc' : 'Right-hand thumb arc');
+        }
+      }
+    }, { passive: true });
+  }
+
+  // Scroll-aware auto-hiding chrome in full-tab mode
+  if (document.body.classList.contains('tab-mode')) {
+    let lastY = 0, accDown = 0, accUp = 0, hidden = false, ticking = false;
+    const updateChrome = () => {
+      ticking = false;
+      const y = Math.max(0, window.scrollY || document.documentElement.scrollTop || 0);
+      const delta = y - lastY;
+      lastY = y;
+      const tag = document.activeElement?.tagName;
+      const paused = (drawer && !drawer.classList.contains('hidden')) || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const atBottom = maxScroll > 60 && y >= maxScroll - 24;
+      if (paused || y <= 48 || atBottom) {
+        accDown = 0; accUp = 0; hidden = false;
+      } else if (delta > 0) {
+        accDown += delta; accUp = 0;
+        if (accDown >= 28) hidden = true;
+      } else if (delta < 0) {
+        accUp += -delta; accDown = 0;
+        if (accUp >= 16) hidden = false;
+      }
+      document.body.classList.toggle('ui-chrome-hidden', hidden);
+    };
+    window.addEventListener('scroll', () => {
+      if (!ticking) { ticking = true; requestAnimationFrame(updateChrome); }
+    }, { passive: true });
+  }
+})();
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === 'abb_state_changed') {
