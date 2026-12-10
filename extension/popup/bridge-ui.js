@@ -2375,6 +2375,11 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
   });
   $("account-signin-btn")?.addEventListener("click", () => startAccountSignIn());
   $("pop-account-signin-btn")?.addEventListener("click", () => startAccountSignIn());
+  $("pop-account-manage-btn")?.addEventListener("click", () => {
+    const target = AUTH_ORIGIN + "/account";
+    if (isExt && chrome.tabs?.create) chrome.tabs.create({ url: target });
+    else window.open(target, "_blank", "noopener");
+  });
   $("pop-account-logout-btn")?.addEventListener("click", async () => {
     $("ui-menu-popover")?.classList.add("hidden");
     $("ui-menu-btn")?.setAttribute("aria-expanded", "false");

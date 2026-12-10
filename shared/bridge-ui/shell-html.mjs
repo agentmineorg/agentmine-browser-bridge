@@ -57,6 +57,7 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
         <div id="pop-account-name" style="font-weight:700;font-size:13px;word-break:break-word;"></div>
         <div id="pop-account-email" class="muted small" style="word-break:break-all;"></div>
         <div class="pop-actions" style="margin-top:6px;">
+          <button type="button" id="pop-account-manage-btn" class="sm">${svgIcon('externalLink', 13, 'ic')} Manage Account</button>
           <button type="button" id="pop-account-logout-btn" class="sm danger">${svgIcon('logOut', 13, 'ic')} Sign Out</button>
         </div>
       </div>
