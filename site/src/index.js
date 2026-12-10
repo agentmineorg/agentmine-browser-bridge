@@ -542,7 +542,7 @@ function buildLlmsTxt(baseUrl) {
     '',
     '## Endpoints & Downloads',
     `- Homepage (ES / EN): ${baseUrl}/ | ${baseUrl}/?lang=en`,
-    `- Multi-Admin & Multi-Agent Console: ${baseUrl}/console`,
+    `- Workspace Console (Access & Keys): ${baseUrl}/console`,
     `- Remote MCP Streamable HTTP Endpoint: ${baseUrl}/mcp (Authorization: Bearer abb_agt_<workspaceId>_<secret>)`,
     `- Extension Outbound WebSocket Relay: wss://${baseUrl.replace(/^https?:\/\//, '')}/ws/extension?token=abb_ext_<workspaceId>_<secret>`,
     `- Control Plane REST API: ${baseUrl}/api/v1/workspaces`,

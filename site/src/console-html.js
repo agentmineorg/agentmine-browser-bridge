@@ -4,7 +4,7 @@ export function renderConsoleHtml(baseUrl) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Multi-Admin Console — AgentMine Browser Bridge</title>
+  <title>Workspace Console — AgentMine Browser Bridge</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.ico" />
   <style>
     :root { --bg:#070910; --surface:#0f1320; --surface-2:#161c2e; --border:rgba(255,255,255,0.1); --text:#f1f5f9; --muted:#94a3b8; --cyan:#25f4ee; --green:#10b981; --amber:#f59e0b; --rose:#fe2c55; }
@@ -13,17 +13,20 @@ export function renderConsoleHtml(baseUrl) {
     a { color:var(--cyan); text-decoration:none; }
     code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
     .top { border-bottom:1px solid var(--border); background:rgba(15,19,32,0.92); backdrop-filter:blur(10px); padding:12px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; position:sticky; top:0; z-index:30; }
-    .wrap { max-width:1180px; margin:0 auto; padding:22px 16px 64px; display:flex; flex-direction:column; gap:18px; }
+    .wrap { max-width:1120px; margin:0 auto; padding:20px 16px 64px; display:flex; flex-direction:column; gap:18px; }
     .card { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:18px; overflow-x:auto; }
     .grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+    .access-form-grid { display:grid; grid-template-columns:minmax(160px,1.2fr) minmax(170px,1fr) minmax(170px,1.2fr) auto; gap:8px; margin-bottom:8px; align-items:center; }
+    .inline-form-grid { display:grid; grid-template-columns:1fr auto; gap:8px; margin-bottom:8px; align-items:center; }
+    .policy-form-grid { display:grid; grid-template-columns:1fr auto auto; gap:8px; margin-bottom:8px; align-items:center; }
     h1 { margin:0; font-size:20px; }
     h2 { margin:0 0 10px; font-size:15px; color:var(--cyan); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
     .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
     .actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; align-items:center; }
-    input, select { background:#090d18; color:var(--text); border:1px solid var(--border); border-radius:10px; padding:8px 10px; font-size:13px; min-width:0; }
+    input, select { background:#090d18; color:var(--text); border:1px solid var(--border); border-radius:10px; padding:9px 10px; font-size:13px; min-width:0; width:100%; }
     input:disabled, select:disabled { opacity:0.5; cursor:not-allowed; }
-    select.inline-sel { padding:4px 8px; font-size:12px; border-radius:8px; }
-    button { cursor:pointer; border-radius:10px; padding:8px 13px; font-weight:700; font-size:13px; border:1px solid var(--border); background:var(--surface-2); color:var(--text); transition:opacity 0.15s, border-color 0.15s; }
+    select.inline-sel { padding:5px 8px; font-size:12px; border-radius:8px; width:auto; }
+    button { cursor:pointer; border-radius:10px; padding:9px 14px; font-weight:700; font-size:13px; border:1px solid var(--border); background:var(--surface-2); color:var(--text); transition:opacity 0.15s, border-color 0.15s; white-space:nowrap; }
     button:hover:not(:disabled) { border-color:rgba(255,255,255,0.28); }
     button:disabled { opacity:0.48; cursor:not-allowed; }
     button.primary { background:linear-gradient(135deg,var(--cyan),#38bdf8); color:#070910; border-color:transparent; }
@@ -37,7 +40,7 @@ export function renderConsoleHtml(baseUrl) {
     .badge.err { background:rgba(254,44,85,0.16); color:#fda4af; }
     .badge.info { background:rgba(37,244,238,0.12); color:var(--cyan); }
     table { width:100%; border-collapse:collapse; font-size:12.5px; margin-top:8px; }
-    th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--border); vertical-align:middle; }
+    th, td { text-align:left; padding:9px 6px; border-bottom:1px solid var(--border); vertical-align:middle; }
     th { color:var(--muted); font-size:11px; text-transform:uppercase; }
     pre { background:#090d18; border:1px solid var(--border); border-radius:12px; padding:12px; font-size:12px; overflow-x:auto; margin:8px 0 0; }
     .muted { color:var(--muted); font-size:12.5px; margin:0; }
@@ -57,17 +60,27 @@ export function renderConsoleHtml(baseUrl) {
     .token-val { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:#6ee7b7; word-break:break-all; flex:1; }
     .edit-row td { background:rgba(22,28,46,0.92); padding:12px; border-bottom:1px solid rgba(37,244,238,0.3); }
     .edit-panel { display:flex; flex-direction:column; gap:10px; }
+    .edit-fields-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; }
     .caps-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(165px,1fr)); gap:6px; margin-top:6px; }
     .cap-chk { display:flex; align-items:center; gap:6px; font-size:11.5px; color:#cbd5e1; background:#090d18; border:1px solid var(--border); border-radius:8px; padding:5px 8px; cursor:pointer; }
-    .cap-chk input { margin:0; padding:0; }
-    @media (max-width:960px) { .grid-2 { grid-template-columns:1fr; } }
+    .cap-chk input { margin:0; padding:0; width:auto; }
+    .table-wrap { overflow-x:auto; }
+    @media (max-width:960px) {
+      .grid-2 { grid-template-columns:1fr; }
+      .access-form-grid { grid-template-columns:1fr 1fr; }
+    }
+    @media (max-width:640px) {
+      .wrap { padding:14px 12px 56px; }
+      .card { padding:14px; }
+      .access-form-grid, .inline-form-grid, .policy-form-grid { grid-template-columns:1fr; }
+    }
   </style>
 </head>
 <body>
   <header class="top">
     <div class="row">
       <a href="/">← bridge.agentmine.org</a>
-      <h1>🛡️ Multi-Admin &amp; Multi-Agent Console</h1>
+      <h1>🛡️ Workspace Console</h1>
     </div>
     <div class="row">
       <span class="badge ok">MCP: <code>${baseUrl}/mcp</code></span>
@@ -84,24 +97,24 @@ export function renderConsoleHtml(baseUrl) {
     <section id="auth-card" class="card">
       <h2>Connect to a Workspace (or Create a New One)</h2>
       <p class="muted" style="margin-bottom:12px;">
-        Each workspace runs isolated in its own Cloudflare Durable Object SQLite instance with multi-admin access, RBAC agent tokens, and WebSocket-connected browsers.
+        Each workspace runs isolated in its own Cloudflare Durable Object SQLite instance with role-based access keys, synced site rules, and WebSocket-connected browsers.
       </p>
       <div class="grid-2">
         <form id="create-ws-form" class="card" style="background:var(--surface-2);">
           <h2>⚡ Create New Workspace</h2>
-          <div class="row" style="margin-bottom:8px;">
-            <input id="new-ws-name" placeholder="Workspace name" value="AgentMine Team" required style="flex:1;" />
-            <input id="new-owner-name" placeholder="Your name (Owner)" value="Admin" required style="flex:1;" />
+          <div class="edit-fields-grid" style="margin-bottom:10px;">
+            <input id="new-ws-name" placeholder="Workspace name" value="My Browser Workspace" required />
+            <input id="new-owner-name" placeholder="Your name (Owner)" value="Owner" required />
           </div>
           <button type="submit" id="create-ws-btn" class="primary">Create Workspace</button>
         </form>
         <form id="login-form" class="card" style="background:var(--surface-2);">
-          <h2>🔑 Sign In with Admin / Member Token</h2>
-          <div class="row" style="margin-bottom:8px;">
-            <input id="login-token" type="password" placeholder="abb_usr_ws_..." required style="flex:1;" autocomplete="off" />
+          <h2>🔑 Sign In with an Access Key</h2>
+          <div style="margin-bottom:8px;">
+            <input id="login-token" type="password" placeholder="abb_usr_ws_... or abb_agt_ws_..." required autocomplete="off" />
           </div>
           <p class="muted" style="margin-bottom:10px;font-size:11.5px;">
-            To create, edit, or revoke tokens, members, browsers, or policies, use your <strong>Owner/Admin Token (<code>abb_usr_...</code>)</strong> or open this page via <strong>"🛡️ Admin Console"</strong> inside the extension.
+            Use an <strong>Owner</strong> or <strong>Admin</strong> key to manage access, browsers, and site rules — or open this page directly from the Browser Bridge extension.
           </p>
           <button type="submit" id="login-btn" class="primary">Sign In</button>
         </form>
@@ -111,7 +124,7 @@ export function renderConsoleHtml(baseUrl) {
 
     <section id="new-token-banner" class="card hidden" style="border-color:rgba(16,185,129,0.55);">
       <h2>
-        <span id="new-token-title">🔑 Credential Generated (save it now — shown only once)</span>
+        <span id="new-token-title">🔑 Access Key Generated (save it now — shown only once)</span>
         <button type="button" id="close-token-banner-btn" class="sm">✕ Hide</button>
       </h2>
       <div id="new-token-quick"></div>
@@ -127,7 +140,7 @@ export function renderConsoleHtml(baseUrl) {
           <strong style="color:#fde68a;font-size:14px;" id="role-warning-title">⚠️ Read-Only Session</strong>
           <p id="role-warning-desc"></p>
         </div>
-        <button type="button" id="switch-admin-btn" class="warn-btn">🔑 Switch to Admin Token</button>
+        <button type="button" id="switch-admin-btn" class="warn-btn">🔑 Switch to Admin Key</button>
       </section>
 
       <section class="card">
@@ -148,115 +161,107 @@ export function renderConsoleHtml(baseUrl) {
         </form>
       </section>
 
-      <div class="grid-2">
-        <section class="card">
-          <h2>
-            <span>🤖 MCP / API Agents (RBAC)</span>
-            <span id="agents-lock-badge" class="badge warn hidden">Admin only</span>
-          </h2>
-          <div id="agents-lock-note" class="lock-note hidden"></div>
-          <form id="create-agent-form" class="row" style="margin-bottom:6px;">
-            <input id="agent-name" placeholder="Name (e.g. Flow Studio)" required style="flex:1;" />
-            <select id="agent-role">
-              <option value="analyst">analyst (read-only)</option>
-              <option value="drafter">drafter (drafts)</option>
-              <option value="operator">operator (actions)</option>
-              <option value="publisher">publisher (1-click publish)</option>
-              <option value="admin">admin (full control)</option>
-            </select>
-            <input id="agent-domains" placeholder="Domains (e.g. flow.google.com, labs.google)" style="flex:1;" />
-            <button type="submit" id="create-agent-btn" class="primary">+ Token</button>
-          </form>
-          <p id="agent-form-msg" class="form-msg hidden"></p>
-          <table><thead><tr><th>Agent</th><th>Role / Permissions</th><th>Domains</th><th style="text-align:right;">Actions</th></tr></thead><tbody id="agents-tbody"></tbody></table>
-        </section>
-
-        <section class="card">
-          <h2>
-            <span>👥 Users &amp; Multi-Admins</span>
-            <span id="members-lock-badge" class="badge warn hidden">Admin only</span>
-          </h2>
-          <div id="members-lock-note" class="lock-note hidden"></div>
-          <form id="create-member-form" class="row" style="margin-bottom:6px;">
-            <input id="member-name" placeholder="Name" required style="flex:1;" />
-            <select id="member-role">
-              <option value="admin">admin</option>
-              <option value="operator">operator</option>
-              <option value="viewer">viewer</option>
-              <option value="owner">owner</option>
-            </select>
-            <button type="submit" id="create-member-btn" class="primary">+ Member</button>
-          </form>
-          <p id="member-form-msg" class="form-msg hidden"></p>
-          <table><thead><tr><th>Member</th><th>Role</th><th>Token</th><th style="text-align:right;">Actions</th></tr></thead><tbody id="members-tbody"></tbody></table>
-        </section>
-      </div>
+      <section class="card">
+        <h2>
+          <span>🔑 Access &amp; Keys</span>
+          <span id="access-lock-badge" class="badge warn hidden">Admin only</span>
+        </h2>
+        <p class="muted small" style="margin-bottom:10px;">
+          One unified list for teammates, AI apps, and MCP clients. Choose a role and optionally restrict access to specific sites.
+        </p>
+        <div id="access-lock-note" class="lock-note hidden"></div>
+        <form id="create-access-form" class="access-form-grid">
+          <input id="access-name" placeholder="Name (e.g. Teammate, Cursor, Flow Studio)" required />
+          <select id="access-role" aria-label="Access role">
+            <option value="viewer">Viewer (read-only)</option>
+            <option value="operator" selected>Operator (click &amp; automate)</option>
+            <option value="admin">Admin (full control)</option>
+            <option value="owner">Owner (root control)</option>
+          </select>
+          <input id="access-domains" placeholder="Allowed sites (blank = all allowed)" />
+          <button type="submit" id="create-access-btn" class="primary">+ Add Access Key</button>
+        </form>
+        <p id="access-form-msg" class="form-msg hidden"></p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Name &amp; Key</th><th>Role</th><th>Allowed Sites</th><th style="text-align:right;">Actions</th></tr>
+            </thead>
+            <tbody id="access-tbody"></tbody>
+          </table>
+        </div>
+      </section>
 
       <div class="grid-2">
         <section class="card">
           <h2>
             <span>🌐 Connected Browsers</span>
-            <span id="browsers-lock-badge" class="badge warn hidden">Admin/operator only</span>
+            <span id="browsers-lock-badge" class="badge warn hidden">Operator+ only</span>
           </h2>
           <div id="browsers-lock-note" class="lock-note hidden"></div>
-          <form id="pair-browser-form" class="row" style="margin-bottom:6px;">
-            <input id="browser-name" placeholder="Name (e.g. Office Chrome)" required style="flex:1;" />
+          <form id="pair-browser-form" class="inline-form-grid">
+            <input id="browser-name" placeholder="Browser name (e.g. Office Chrome)" required />
             <button type="submit" id="pair-browser-btn" class="primary">+ Pair Browser</button>
           </form>
           <p id="browser-form-msg" class="form-msg hidden"></p>
-          <table><thead><tr><th>Browser</th><th>Status</th><th>Last Seen</th><th style="text-align:right;">Actions</th></tr></thead><tbody id="browsers-tbody"></tbody></table>
+          <div class="table-wrap">
+            <table><thead><tr><th>Browser</th><th>Status</th><th>Last Seen</th><th style="text-align:right;">Actions</th></tr></thead><tbody id="browsers-tbody"></tbody></table>
+          </div>
         </section>
 
         <section class="card">
           <h2>
-            <span>🛡️ Synced Domain Policies</span>
+            <span>🛡️ Synced Site Rules</span>
             <span id="policies-lock-badge" class="badge warn hidden">Admin only</span>
           </h2>
           <div id="policies-lock-note" class="lock-note hidden"></div>
-          <form id="policy-form" class="row" style="margin-bottom:6px;">
-            <input id="policy-domain" placeholder="e.g. flow.google.com" required style="flex:1;" />
-            <select id="policy-level">
-              <option value="confirm">1-Click (amber)</option>
-              <option value="autonomous">Autonomous (green)</option>
+          <form id="policy-form" class="policy-form-grid">
+            <input id="policy-domain" placeholder="e.g. flow.google.com" required />
+            <select id="policy-level" aria-label="Site mode">
+              <option value="confirm">Ask First (amber)</option>
+              <option value="autonomous">Auto (green)</option>
               <option value="blocked">Blocked (red)</option>
             </select>
             <button type="submit" id="policy-submit-btn" class="primary">Save</button>
           </form>
           <p id="policy-form-msg" class="form-msg hidden"></p>
-          <table><thead><tr><th>Domain</th><th>Mode</th><th>Updated</th><th style="text-align:right;">Actions</th></tr></thead><tbody id="policies-tbody"></tbody></table>
+          <div class="table-wrap">
+            <table><thead><tr><th>Site</th><th>Mode</th><th>Updated</th><th style="text-align:right;">Actions</th></tr></thead><tbody id="policies-tbody"></tbody></table>
+          </div>
         </section>
       </div>
 
       <section class="card">
-        <h2>🧰 Role Permissions Matrix (MCP Tools)</h2>
-        <p class="muted" style="margin-bottom:8px;">
-          Every MCP tool is filtered automatically by the agent's role (or custom capabilities) and the extension's domain policy. Permission changes take effect immediately without rotating tokens.
-        </p>
-        <table>
-          <thead>
-            <tr><th>MCP Tool</th><th>Capability</th><th>analyst</th><th>drafter</th><th>operator</th><th>publisher</th><th>admin</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><code>browser_list_browsers</code></td><td>List connected browsers</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-            <tr><td><code>browser_list_tabs</code></td><td>List tabs on allowed domains only</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-            <tr><td><code>browser_snapshot_a11y</code></td><td>Read ARIA text &amp; controls (redacts passwords)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-            <tr><td><code>browser_act (scroll / wait)</code></td><td>Scroll and wait for content</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-            <tr><td><code>browser_act (fill / select)</code></td><td>Fill drafts and choose options without submitting</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-            <tr><td><code>browser_act (safe click)</code></td><td>Click safe links, filters, or buttons</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td></tr>
-            <tr><td><code>browser_act (publish/post)</code></td><td>Publish, reply, or create API keys (always 1-click approval)</td><td>❌</td><td>❌</td><td>❌</td><td>✅ 1-click</td><td>✅ 1-click</td></tr>
-            <tr><td><code>browser_request_human_step</code></td><td>Pause and notify human for login, 2FA, or CAPTCHA</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-            <tr><td><code>browser_capture_secret_to_vault</code></td><td>Save API key to local Secret Vault (1-click zero-exposure)</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>✅ 1-click</td></tr>
-            <tr><td><code>Payments / Banking / Account Delete</code></td><td>Stripe, PayPal, banks, and account deletion</td><td>🚫</td><td>🚫</td><td>🚫</td><td>🚫</td><td>🚫</td></tr>
-          </tbody>
-        </table>
+        <details>
+          <summary style="cursor:pointer;font-size:14px;font-weight:700;color:var(--cyan);">🧰 Role Permissions Reference (4 Unified Roles)</summary>
+          <p class="muted" style="margin:8px 0;">
+            Every action is enforced automatically by role (or optional custom permissions) plus your browser's site allowlist. Changes apply immediately without rotating keys.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Capability</th><th>Viewer</th><th>Operator</th><th>Admin</th><th>Owner</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Read tabs, ARIA snapshots, scroll &amp; wait</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+                <tr><td>Fill forms, click safe controls, download media, pair browsers</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td></tr>
+                <tr><td>Manage workspace, access keys, site rules &amp; 1-click Secret Vault</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td></tr>
+                <tr><td>Root workspace ownership (protected from last-owner removal)</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td></tr>
+                <tr><td>Payments, banking &amp; account deletion</td><td>🚫</td><td>🚫</td><td>🚫</td><td>🚫</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
       </section>
 
       <section class="card">
-        <h2>📜 Audit Log (Multi-Agent &amp; Multi-Admin)</h2>
-        <table>
-          <thead><tr><th>Time</th><th>Actor</th><th>Role</th><th>Action</th><th>Domain</th><th>Status</th><th>Detail</th></tr></thead>
-          <tbody id="audit-tbody"></tbody>
-        </table>
+        <h2>📜 Activity Log</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Actor</th><th>Role</th><th>Action</th><th>Site</th><th>Status</th><th>Detail</th></tr></thead>
+            <tbody id="audit-tbody"></tbody>
+          </table>
+        </div>
       </section>
     </div>
   </main>
@@ -269,21 +274,25 @@ export function renderConsoleHtml(baseUrl) {
       { id: 'read_snapshot', label: 'Read ARIA / DOM' },
       { id: 'analyze_nuance', label: 'Read-only analysis' },
       { id: 'scroll_nav', label: 'Scroll / Wait' },
-      { id: 'fill_draft', label: 'Fill drafts' },
+      { id: 'fill_draft', label: 'Fill forms & drafts' },
       { id: 'act_click', label: 'Safe clicks' },
       { id: 'publish', label: 'Publish (1-click)' },
       { id: 'download', label: 'Downloads' },
       { id: 'request_human_step', label: 'Human step (2FA)' },
       { id: 'capture_secret', label: 'Capture secret to Vault' },
     ];
-    const AGENT_ROLE_OPTIONS = ['analyst', 'drafter', 'operator', 'publisher', 'admin'];
-    const MEMBER_ROLE_OPTIONS = ['owner', 'admin', 'operator', 'viewer'];
+    const UNIFIED_ROLE_OPTIONS = [
+      { value: 'viewer', label: 'Viewer (read-only)' },
+      { value: 'operator', label: 'Operator (click & automate)' },
+      { value: 'admin', label: 'Admin (full control)' },
+      { value: 'owner', label: 'Owner (root control)' },
+    ];
 
     let sessionToken = '';
     let workspaceId = '';
     let latestData = null;
     let currentPerms = { isAdmin: false, canPairBrowser: false };
-    let editingState = { agentId: null, memberId: null, browserId: null };
+    let editingState = { accessKey: null, browserId: null };
     let bannerTimer = null;
 
     function esc(v) {
@@ -293,6 +302,27 @@ export function renderConsoleHtml(baseUrl) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+    }
+
+    function displayRole(role) {
+      const r = String(role || 'viewer').toLowerCase();
+      if (r === 'analyst') return 'viewer';
+      return r;
+    }
+
+    function roleRank(role) {
+      const r = displayRole(role);
+      if (r === 'owner') return 0;
+      if (r === 'admin') return 1;
+      if (r === 'operator' || r === 'publisher' || r === 'drafter') return 2;
+      return 3;
+    }
+
+    function roleBadgeClass(role) {
+      const r = displayRole(role);
+      if (r === 'owner' || r === 'admin') return 'warn';
+      if (r === 'operator' || r === 'publisher') return 'ok';
+      return 'info';
     }
 
     function parseTokenInfo(tok) {
@@ -342,12 +372,30 @@ export function renderConsoleHtml(baseUrl) {
     }
 
     async function copyText(text, btn, defaultLabel) {
+      let ok = false;
       try {
-        await navigator.clipboard.writeText(text);
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        }
+      } catch {}
+      if (!ok) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+          document.body.appendChild(ta);
+          ta.select();
+          ok = document.execCommand('copy');
+          ta.remove();
+        } catch {}
+      }
+      if (ok) {
         btn.textContent = '✓ Copied';
-        setTimeout(() => { btn.textContent = defaultLabel; }, 1500);
-      } catch {
-        showBanner('warn', 'Could not copy automatically; copy the value manually from the box.', 5000);
+        setTimeout(() => { btn.textContent = defaultLabel; }, 1600);
+      } else {
+        showBanner('warn', 'Could not copy automatically; select and copy the value manually from the box.', 5000);
       }
     }
 
@@ -366,30 +414,30 @@ export function renderConsoleHtml(baseUrl) {
     }
 
     function showTokenBanner(title, obj) {
-      $('new-token-title').textContent = title || '🔑 Credential Generated (save it now — shown only once)';
+      $('new-token-title').textContent = title || '🔑 Access Key Generated (save it now — shown only once)';
       $('new-token-pre').textContent = JSON.stringify(obj, null, 2);
 
       const quick = $('new-token-quick');
       quick.textContent = '';
       const entries = [];
       if (obj.owner && obj.owner.token) {
-        entries.push({ label: '👑 Owner/Admin Token (for this Admin Console)', value: obj.owner.token });
+        entries.push({ label: '👑 Owner Key (full workspace control)', value: obj.owner.token });
       }
       if (obj.member && obj.member.token) {
-        entries.push({ label: '👥 Member Token (' + obj.member.role + ')', value: obj.member.token });
+        entries.push({ label: '🔑 Access Key (' + displayRole(obj.member.role) + ')', value: obj.member.token });
       }
       if (obj.agent && obj.agent.token) {
-        entries.push({ label: '🤖 MCP Agent Token (' + obj.agent.role + ')', value: obj.agent.token });
+        entries.push({ label: '🔑 Access Key (' + displayRole(obj.agent.role) + ')', value: obj.agent.token });
       }
       if (obj.defaultAgent && obj.defaultAgent.token) {
-        entries.push({ label: '🤖 Default Agent Token (' + obj.defaultAgent.role + ')', value: obj.defaultAgent.token });
+        entries.push({ label: '🔑 Default Viewer Key (' + displayRole(obj.defaultAgent.role) + ')', value: obj.defaultAgent.token });
       }
       if (obj.browser && obj.browser.token) {
-        entries.push({ label: '🌐 Browser Token (paste in extension)', value: obj.browser.token });
+        entries.push({ label: '🌐 Browser Pairing Key (paste in extension)', value: obj.browser.token });
       }
       if (obj.mcpConfig) {
         const mcpSnippet = JSON.stringify({ mcpServers: { 'browser-bridge-cloud': obj.mcpConfig } }, null, 2);
-        entries.push({ label: '📋 Ready-to-paste MCP JSON config', value: mcpSnippet, isBlock: true });
+        entries.push({ label: '🔌 Ready-to-paste MCP JSON config', value: mcpSnippet, isBlock: true });
       }
 
       for (const item of entries) {
@@ -410,7 +458,7 @@ export function renderConsoleHtml(baseUrl) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'primary sm';
-        const btnLabel = item.isBlock ? '📋 Copy MCP JSON' : '📋 Copy Token';
+        const btnLabel = item.isBlock ? '📋 Copy MCP JSON' : '📋 Copy Key';
         btn.textContent = btnLabel;
         btn.addEventListener('click', () => copyText(item.value, btn, btnLabel));
 
@@ -424,29 +472,19 @@ export function renderConsoleHtml(baseUrl) {
     }
 
     function applyPermissionsUI(data) {
-      const role = String(data.viewer?.role || 'viewer').toLowerCase();
-      const kind = data.viewerKind || (parseTokenInfo(sessionToken)?.kind || 'usr');
+      const role = displayRole(data.viewer?.role || 'viewer');
       const isAdmin = Boolean(data.permissions ? data.permissions.isAdmin : (role === 'owner' || role === 'admin'));
       const canPairBrowser = Boolean(data.permissions ? data.permissions.canPairBrowser : (isAdmin || role === 'operator'));
       currentPerms = { isAdmin, canPairBrowser };
 
       $('ws-rename-toggle-btn').classList.toggle('hidden', !isAdmin);
 
-      const adminNote = kind === 'agt'
-        ? '🔒 Signed in with an agent token (' + role + ', abb_agt_...). This action requires your Owner/Admin Token (abb_usr_...).'
-        : '🔒 Your current role (' + role + ') does not have admin permissions (owner or admin required).';
-
-      const browserNote = kind === 'agt'
-        ? '🔒 Signed in with an agent token (' + role + '). Pairing browsers requires owner, admin, or operator role.'
-        : '🔒 Your current role (' + role + ') cannot pair browsers (owner, admin, or operator required).';
+      const adminNote = '🔒 Your current role (' + role + ') cannot edit workspace settings. Sign in with an Owner or Admin key.';
+      const browserNote = '🔒 Your current role (' + role + ') cannot pair browsers (Owner, Admin, or Operator required).';
 
       if (!isAdmin) {
-        $('role-warning-title').textContent = kind === 'agt'
-          ? '⚠️ Signed in with Agent Token (' + role + ') — Read-Only Mode'
-          : '⚠️ Limited Permissions Session (role: ' + role + ')';
-        $('role-warning-desc').textContent = kind === 'agt'
-          ? 'Agent tokens (abb_agt_...) are for connecting MCP/AI clients and cannot create or edit tokens, members, browsers, or policies. Open this console from the "🛡️ Admin Console" button in the extension or sign in with your Owner/Admin Token (abb_usr_...).'
-          : 'Your account has role "' + role + '". To manage agents, users, and policies, sign in with an Owner or Admin token (abb_usr_...).';
+        $('role-warning-title').textContent = '⚠️ Read-Only Console Session (role: ' + role + ')';
+        $('role-warning-desc').textContent = 'This key has role "' + role + '" and cannot add, edit, or revoke keys, browsers, or site rules. Switch to an Owner or Admin key to manage this workspace.';
         $('role-warning-banner').classList.remove('hidden');
       } else {
         $('role-warning-banner').classList.add('hidden');
@@ -465,8 +503,7 @@ export function renderConsoleHtml(baseUrl) {
         }
       };
 
-      setSectionLock(!isAdmin, 'agents-lock-badge', 'agents-lock-note', adminNote, 'create-agent-form');
-      setSectionLock(!isAdmin, 'members-lock-badge', 'members-lock-note', adminNote, 'create-member-form');
+      setSectionLock(!isAdmin, 'access-lock-badge', 'access-lock-note', adminNote, 'create-access-form');
       setSectionLock(!canPairBrowser, 'browsers-lock-badge', 'browsers-lock-note', browserNote, 'pair-browser-form');
       setSectionLock(!isAdmin, 'policies-lock-badge', 'policies-lock-note', adminNote, 'policy-form');
     }
@@ -475,7 +512,7 @@ export function renderConsoleHtml(baseUrl) {
       sessionToken = '';
       workspaceId = '';
       latestData = null;
-      editingState = { agentId: null, memberId: null, browserId: null };
+      editingState = { accessKey: null, browserId: null };
       currentPerms = { isAdmin: false, canPairBrowser: false };
       saveSession('');
       $('dash').classList.add('hidden');
@@ -491,94 +528,162 @@ export function renderConsoleHtml(baseUrl) {
       }
     }
 
-    function renderAgentsTable(data) {
+    function buildUnifiedAccessList(data) {
+      const items = [];
+      for (const m of (data.members || [])) {
+        items.push({
+          key: 'member:' + m.id,
+          entity: 'member',
+          id: m.id,
+          name: m.name,
+          role: m.role,
+          tokenPrefix: m.token_prefix || '',
+          allowedDomains: null,
+          capabilities: null,
+          revokedAt: m.revoked_at || null,
+          createdAt: m.created_at || '',
+        });
+      }
+      for (const a of (data.agents || [])) {
+        items.push({
+          key: 'agent:' + a.id,
+          entity: 'agent',
+          id: a.id,
+          name: a.name,
+          role: a.role,
+          tokenPrefix: a.tokenPrefix || '',
+          allowedDomains: a.allowedDomains || null,
+          capabilities: a.capabilities || null,
+          revokedAt: a.revokedAt || null,
+          createdAt: a.createdAt || '',
+        });
+      }
+      const myId = data.viewer?.agentId || '';
+      items.sort((a, b) => {
+        if (Boolean(a.revokedAt) !== Boolean(b.revokedAt)) return a.revokedAt ? 1 : -1;
+        if ((a.id === myId) !== (b.id === myId)) return a.id === myId ? -1 : 1;
+        const rr = roleRank(a.role) - roleRank(b.role);
+        if (rr !== 0) return rr;
+        return String(b.createdAt).localeCompare(String(a.createdAt));
+      });
+      return items;
+    }
+
+    function renderAccessTable(data) {
       const isAdmin = currentPerms.isAdmin;
-      const agents = data.agents || [];
-      if (agents.length === 0) {
-        $('agents-tbody').innerHTML = '<tr><td colspan="4" class="muted">No agents yet.</td></tr>';
+      const myId = data.viewer?.agentId || '';
+      const items = buildUnifiedAccessList(data);
+      if (items.length === 0) {
+        $('access-tbody').innerHTML = '<tr><td colspan="4" class="muted">No access keys yet.</td></tr>';
         return;
       }
 
       const rows = [];
-      for (const a of agents) {
-        const isEditing = isAdmin && editingState.agentId === a.id;
-        const capInfo = a.capabilities && a.capabilities.length
-          ? ' <span class="badge info">' + a.capabilities.length + ' custom perms</span>'
+      for (const item of items) {
+        const isSelf = item.id === myId;
+        const isEditing = isAdmin && editingState.accessKey === item.key;
+        const normRole = displayRole(item.role);
+        const capInfo = item.capabilities && item.capabilities.length
+          ? ' <span class="badge info">' + item.capabilities.length + ' custom</span>'
           : '';
+        const siteLabel = item.allowedDomains && item.allowedDomains.length
+          ? item.allowedDomains.join(', ')
+          : 'All allowed';
+
         rows.push(
           '<tr>' +
-          '<td><div>' + esc(a.name) + (a.revokedAt ? ' <span class="badge err">revoked</span>' : '') + '</div>' +
-          '<div class="muted small"><code>' + esc(a.tokenPrefix || '') + '</code></div></td>' +
-          '<td><span class="badge ok">' + esc(a.role) + '</span>' + capInfo + '</td>' +
-          '<td>' + esc(a.allowedDomains && a.allowedDomains.length ? a.allowedDomains.join(', ') : '*') + '</td>' +
+          '<td><div>' + esc(item.name) +
+            (isSelf ? ' <span class="badge ok">you</span>' : '') +
+            (item.revokedAt ? ' <span class="badge err">revoked</span>' : '') +
+          '</div>' +
+          '<div class="muted small"><code>' + esc(item.tokenPrefix) + '</code></div></td>' +
+          '<td><span class="badge ' + roleBadgeClass(item.role) + '">' + esc(normRole) + '</span>' + capInfo + '</td>' +
+          '<td>' + esc(siteLabel) + '</td>' +
           '<td><div class="actions">' +
           (!isAdmin ? '' : (
-            '<button type="button" class="sm" data-edit-agent="' + esc(a.id) + '">' + (isEditing ? 'Close' : '✏️ Edit') + '</button>' +
-            (a.revokedAt
-              ? '<button type="button" class="ok-btn sm" data-reactivate-agent="' + esc(a.id) + '">Reactivate</button>' +
-                '<button type="button" class="danger sm" data-delete-agent="' + esc(a.id) + '">Delete</button>'
-              : '<button type="button" class="danger sm" data-revoke-agent="' + esc(a.id) + '">Revoke</button>')
+            '<button type="button" class="sm" data-edit-access="' + esc(item.key) + '">' + (isEditing ? 'Close' : '✏️ Edit') + '</button>' +
+            (isSelf ? '' : (item.revokedAt
+              ? '<button type="button" class="ok-btn sm" data-reactivate-access="' + esc(item.key) + '">Reactivate</button>' +
+                '<button type="button" class="danger sm" data-delete-access="' + esc(item.key) + '">Delete</button>'
+              : '<button type="button" class="danger sm" data-revoke-access="' + esc(item.key) + '">Revoke</button>'))
           )) +
           '</div></td></tr>'
         );
 
         if (isEditing) {
-          const customEnabled = Boolean(a.capabilities && a.capabilities.length > 0);
-          const capSet = new Set(a.capabilities || []);
-          const roleOpts = AGENT_ROLE_OPTIONS.map((r) =>
-            '<option value="' + r + '"' + (a.role === r ? ' selected' : '') + '>' + r + '</option>'
+          const isAgent = item.entity === 'agent';
+          const availableRoles = isAgent
+            ? UNIFIED_ROLE_OPTIONS.filter((r) => r.value !== 'owner')
+            : UNIFIED_ROLE_OPTIONS;
+          const currentRoleVal = availableRoles.some((r) => r.value === normRole) ? normRole : (isAgent ? 'operator' : 'admin');
+          const roleOpts = availableRoles.map((r) =>
+            '<option value="' + r.value + '"' + (currentRoleVal === r.value ? ' selected' : '') + '>' + esc(r.label) + '</option>'
           ).join('');
+
+          const customEnabled = isAgent && Boolean(item.capabilities && item.capabilities.length > 0);
+          const capSet = new Set(item.capabilities || []);
           const capBoxes = ALL_CAPS.map((c) =>
-            '<label class="cap-chk"><input type="checkbox" data-edit-agent-cap="' + c.id + '"' + (capSet.has(c.id) ? ' checked' : '') + ' />' + esc(c.label) + '</label>'
+            '<label class="cap-chk"><input type="checkbox" data-edit-cap="' + c.id + '"' + (capSet.has(c.id) ? ' checked' : '') + ' />' + esc(c.label) + '</label>'
           ).join('');
 
           rows.push(
             '<tr class="edit-row"><td colspan="4"><div class="edit-panel">' +
-            '<div class="row">' +
-            '<input id="edit-agent-name-' + esc(a.id) + '" value="' + esc(a.name) + '" placeholder="Agent name" style="flex:1;min-width:140px;" />' +
-            '<select id="edit-agent-role-' + esc(a.id) + '">' + roleOpts + '</select>' +
-            '<input id="edit-agent-domains-' + esc(a.id) + '" value="' + esc((a.allowedDomains || []).join(', ')) + '" placeholder="Domains (blank = all *)" style="flex:1;min-width:150px;" />' +
+            '<div class="edit-fields-grid">' +
+            '<input id="edit-access-name-' + esc(item.id) + '" value="' + esc(item.name) + '" placeholder="Name" />' +
+            '<select id="edit-access-role-' + esc(item.id) + '">' + roleOpts + '</select>' +
+            (isAgent ? '<input id="edit-access-domains-' + esc(item.id) + '" value="' + esc((item.allowedDomains || []).join(', ')) + '" placeholder="Allowed sites (blank = all)" />' : '') +
             '</div>' +
-            '<div>' +
-            '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;cursor:pointer;">' +
-            '<input type="checkbox" id="edit-agent-custom-caps-' + esc(a.id) + '"' + (customEnabled ? ' checked' : '') + ' />' +
-            'Customize granular permissions (leave unchecked to use standard role permissions)</label>' +
-            '<div id="edit-agent-caps-box-' + esc(a.id) + '" class="caps-grid' + (customEnabled ? '' : ' hidden') + '">' + capBoxes + '</div>' +
-            '</div>' +
+            (isAgent
+              ? '<div>' +
+                '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;cursor:pointer;">' +
+                '<input type="checkbox" id="edit-access-custom-caps-' + esc(item.id) + '"' + (customEnabled ? ' checked' : '') + ' style="width:auto;" />' +
+                'Customize granular permissions (optional)</label>' +
+                '<div id="edit-access-caps-box-' + esc(item.id) + '" class="caps-grid' + (customEnabled ? '' : ' hidden') + '">' + capBoxes + '</div>' +
+                '</div>'
+              : '') +
             '<div class="row" style="justify-content:space-between;">' +
             '<div class="row">' +
-            '<button type="button" class="primary sm" data-save-agent="' + esc(a.id) + '">💾 Save Permissions</button>' +
-            '<button type="button" class="warn-btn sm" data-rotate-agent="' + esc(a.id) + '">🔄 Rotate Token</button>' +
-            '<button type="button" class="sm" data-cancel-agent="' + esc(a.id) + '">Cancel</button>' +
+            '<button type="button" class="primary sm" data-save-access="' + esc(item.key) + '">💾 Save</button>' +
+            '<button type="button" class="warn-btn sm" data-rotate-access="' + esc(item.key) + '">🔄 Rotate Key</button>' +
+            '<button type="button" class="sm" data-cancel-access="' + esc(item.key) + '">Cancel</button>' +
             '</div>' +
-            '<button type="button" class="danger sm" data-delete-agent="' + esc(a.id) + '">🗑️ Delete Permanently</button>' +
+            (isSelf ? '' : '<button type="button" class="danger sm" data-delete-access="' + esc(item.key) + '">🗑️ Delete Permanently</button>') +
             '</div>' +
             '</div></td></tr>'
           );
         }
       }
 
-      $('agents-tbody').innerHTML = rows.join('');
+      $('access-tbody').innerHTML = rows.join('');
 
-      document.querySelectorAll('[data-edit-agent]').forEach((btn) => {
+      const endpointFor = (key) => {
+        const [entity, id] = key.split(':');
+        return {
+          entity,
+          id,
+          url: '/api/v1/workspaces/' + encodeURIComponent(workspaceId) + (entity === 'member' ? '/members/' : '/agents/') + encodeURIComponent(id),
+        };
+      };
+
+      document.querySelectorAll('[data-edit-access]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const id = btn.dataset.editAgent;
-          editingState.agentId = editingState.agentId === id ? null : id;
-          renderAgentsTable(latestData);
+          const key = btn.dataset.editAccess;
+          editingState.accessKey = editingState.accessKey === key ? null : key;
+          renderAccessTable(latestData);
         });
       });
 
-      document.querySelectorAll('[data-cancel-agent]').forEach((btn) => {
+      document.querySelectorAll('[data-cancel-access]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          editingState.agentId = null;
-          renderAgentsTable(latestData);
+          editingState.accessKey = null;
+          renderAccessTable(latestData);
         });
       });
 
-      if (editingState.agentId) {
-        const aid = editingState.agentId;
-        const customToggle = $('edit-agent-custom-caps-' + aid);
-        const capsBox = $('edit-agent-caps-box-' + aid);
+      if (editingState.accessKey && editingState.accessKey.startsWith('agent:')) {
+        const aid = editingState.accessKey.split(':')[1];
+        const customToggle = $('edit-access-custom-caps-' + aid);
+        const capsBox = $('edit-access-caps-box-' + aid);
         if (customToggle && capsBox) {
           customToggle.addEventListener('change', () => {
             capsBox.classList.toggle('hidden', !customToggle.checked);
@@ -586,290 +691,117 @@ export function renderConsoleHtml(baseUrl) {
         }
       }
 
-      document.querySelectorAll('[data-save-agent]').forEach((btn) => {
+      document.querySelectorAll('[data-save-access]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-          const id = btn.dataset.saveAgent;
-          const name = ($('edit-agent-name-' + id)?.value || '').trim();
-          const role = $('edit-agent-role-' + id)?.value || 'analyst';
-          const rawDomains = ($('edit-agent-domains-' + id)?.value || '');
-          const allowedDomains = rawDomains.split(',').map((s) => s.trim()).filter((s) => s && s !== '*');
-          const useCustom = Boolean($('edit-agent-custom-caps-' + id)?.checked);
-          let capabilities = null;
-          if (useCustom) {
-            capabilities = [...document.querySelectorAll('#edit-agent-caps-box-' + id + ' input[type="checkbox"]:checked')]
-              .map((el) => el.dataset.editAgentCap);
-            if (capabilities.length === 0) {
-              setFormMsg('agent-form-msg', 'err', '⛔ Select at least one custom permission or uncheck the option.');
-              return;
+          const { entity, id, url } = endpointFor(btn.dataset.saveAccess);
+          const name = ($('edit-access-name-' + id)?.value || '').trim();
+          const role = $('edit-access-role-' + id)?.value || 'operator';
+          const payload = { name, role };
+          if (entity === 'agent') {
+            const rawDomains = ($('edit-access-domains-' + id)?.value || '');
+            payload.allowedDomains = rawDomains.split(',').map((s) => s.trim()).filter((s) => s && s !== '*');
+            const useCustom = Boolean($('edit-access-custom-caps-' + id)?.checked);
+            if (useCustom) {
+              payload.capabilities = [...document.querySelectorAll('#edit-access-caps-box-' + id + ' input[type="checkbox"]:checked')]
+                .map((el) => el.dataset.editCap);
+              if (payload.capabilities.length === 0) {
+                setFormMsg('access-form-msg', 'err', '⛔ Select at least one custom permission or uncheck the option.');
+                return;
+              }
+            } else {
+              payload.capabilities = null;
             }
           }
           btn.disabled = true;
           btn.textContent = 'Saving…';
           try {
-            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents/' + encodeURIComponent(id), {
-              method: 'PATCH',
-              body: JSON.stringify({ name, role, allowedDomains, capabilities }),
-            });
-            editingState.agentId = null;
-            setFormMsg('agent-form-msg', 'ok', '✓ Permissions for "' + name + '" updated (role: ' + role + '). Existing token uses the new permissions immediately.');
-            showBanner('ok', 'Agent "' + name + '" updated (role: ' + role + ').', 5000);
-            await loadDashboard();
-          } catch (err) {
-            btn.disabled = false;
-            btn.textContent = '💾 Save Permissions';
-            setFormMsg('agent-form-msg', 'err', '⛔ ' + err.message);
-            showBanner('err', 'Error updating agent: ' + err.message);
-          }
-        });
-      });
-
-      document.querySelectorAll('[data-rotate-agent]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const id = btn.dataset.rotateAgent;
-          btn.disabled = true;
-          btn.textContent = 'Rotating…';
-          try {
-            const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents/' + encodeURIComponent(id), {
-              method: 'PATCH',
-              body: JSON.stringify({ rotateToken: true }),
-            });
-            editingState.agentId = null;
-            showTokenBanner('🔄 New Agent Token (' + res.agent.name + ' · ' + res.agent.role + ')', res);
-            showBanner('ok', 'Agent token rotated. The previous token is no longer active.', 5000);
-            await loadDashboard();
-          } catch (err) {
-            btn.disabled = false;
-            btn.textContent = '🔄 Rotate Token';
-            showBanner('err', 'Error rotating token: ' + err.message);
-          }
-        });
-      });
-
-      document.querySelectorAll('[data-reactivate-agent]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const id = btn.dataset.reactivateAgent;
-          btn.disabled = true;
-          btn.textContent = 'Reactivating…';
-          try {
-            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents/' + encodeURIComponent(id), {
-              method: 'PATCH',
-              body: JSON.stringify({ reactivate: true }),
-            });
-            showBanner('ok', 'Agent reactivated.', 4000);
-            await loadDashboard();
-          } catch (err) {
-            btn.disabled = false;
-            btn.textContent = 'Reactivate';
-            showBanner('err', 'Error reactivating agent: ' + err.message);
-          }
-        });
-      });
-
-      document.querySelectorAll('[data-revoke-agent]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          btn.disabled = true;
-          btn.textContent = 'Revoking…';
-          try {
-            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents/' + encodeURIComponent(btn.dataset.revokeAgent), { method: 'DELETE' });
-            editingState.agentId = null;
-            showBanner('ok', 'Agent revoked.', 4000);
-            await loadDashboard();
-          } catch (err) {
-            btn.disabled = false;
-            btn.textContent = 'Revoke';
-            showBanner('err', 'Error revoking agent: ' + err.message);
-          }
-        });
-      });
-
-      document.querySelectorAll('[data-delete-agent]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          btn.disabled = true;
-          btn.textContent = 'Deleting…';
-          try {
-            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents/' + encodeURIComponent(btn.dataset.deleteAgent) + '?permanent=1', { method: 'DELETE' });
-            editingState.agentId = null;
-            showBanner('ok', 'Agent permanently deleted.', 4000);
-            await loadDashboard();
-          } catch (err) {
-            btn.disabled = false;
-            btn.textContent = 'Delete';
-            showBanner('err', 'Error deleting agent: ' + err.message);
-          }
-        });
-      });
-    }
-
-    function renderMembersTable(data) {
-      const isAdmin = currentPerms.isAdmin;
-      const myId = data.viewer?.agentId || '';
-      const members = data.members || [];
-      if (members.length === 0) {
-        $('members-tbody').innerHTML = '<tr><td colspan="4" class="muted">No members yet.</td></tr>';
-        return;
-      }
-
-      const rows = [];
-      for (const m of members) {
-        const isSelf = m.id === myId;
-        const isEditing = isAdmin && editingState.memberId === m.id;
-        rows.push(
-          '<tr>' +
-          '<td>' + esc(m.name) + (isSelf ? ' <span class="badge ok">you</span>' : '') + (m.revoked_at ? ' <span class="badge err">revoked</span>' : '') + '</td>' +
-          '<td><span class="badge warn">' + esc(m.role) + '</span></td>' +
-          '<td><code>' + esc(m.token_prefix) + '</code></td>' +
-          '<td><div class="actions">' +
-          (!isAdmin ? '' : (
-            '<button type="button" class="sm" data-edit-member="' + esc(m.id) + '">' + (isEditing ? 'Close' : '✏️ Edit') + '</button>' +
-            (isSelf ? '' : (m.revoked_at
-              ? '<button type="button" class="ok-btn sm" data-reactivate-member="' + esc(m.id) + '">Reactivate</button>' +
-                '<button type="button" class="danger sm" data-delete-member="' + esc(m.id) + '">Delete</button>'
-              : '<button type="button" class="danger sm" data-revoke-member="' + esc(m.id) + '">Revoke</button>'))
-          )) +
-          '</div></td></tr>'
-        );
-
-        if (isEditing) {
-          const roleOpts = MEMBER_ROLE_OPTIONS.map((r) =>
-            '<option value="' + r + '"' + (m.role === r ? ' selected' : '') + '>' + r + '</option>'
-          ).join('');
-          rows.push(
-            '<tr class="edit-row"><td colspan="4"><div class="edit-panel">' +
-            '<div class="row">' +
-            '<input id="edit-member-name-' + esc(m.id) + '" value="' + esc(m.name) + '" placeholder="Name" style="flex:1;" />' +
-            '<select id="edit-member-role-' + esc(m.id) + '">' + roleOpts + '</select>' +
-            '</div>' +
-            '<div class="row" style="justify-content:space-between;">' +
-            '<div class="row">' +
-            '<button type="button" class="primary sm" data-save-member="' + esc(m.id) + '">💾 Save</button>' +
-            '<button type="button" class="warn-btn sm" data-rotate-member="' + esc(m.id) + '">🔄 Rotate Token</button>' +
-            '<button type="button" class="sm" data-cancel-member="' + esc(m.id) + '">Cancel</button>' +
-            '</div>' +
-            (isSelf ? '' : '<button type="button" class="danger sm" data-delete-member="' + esc(m.id) + '">🗑️ Delete Permanently</button>') +
-            '</div>' +
-            '</div></td></tr>'
-          );
-        }
-      }
-
-      $('members-tbody').innerHTML = rows.join('');
-
-      document.querySelectorAll('[data-edit-member]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const id = btn.dataset.editMember;
-          editingState.memberId = editingState.memberId === id ? null : id;
-          renderMembersTable(latestData);
-        });
-      });
-
-      document.querySelectorAll('[data-cancel-member]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          editingState.memberId = null;
-          renderMembersTable(latestData);
-        });
-      });
-
-      document.querySelectorAll('[data-save-member]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const id = btn.dataset.saveMember;
-          const name = ($('edit-member-name-' + id)?.value || '').trim();
-          const role = $('edit-member-role-' + id)?.value || 'admin';
-          btn.disabled = true;
-          btn.textContent = 'Saving…';
-          try {
-            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members/' + encodeURIComponent(id), {
-              method: 'PATCH',
-              body: JSON.stringify({ name, role }),
-            });
-            editingState.memberId = null;
-            setFormMsg('member-form-msg', 'ok', '✓ Member "' + name + '" updated (role: ' + role + ').');
-            showBanner('ok', 'Member "' + name + '" updated (role: ' + role + ').', 5000);
+            await api(url, { method: 'PATCH', body: JSON.stringify(payload) });
+            editingState.accessKey = null;
+            setFormMsg('access-form-msg', 'ok', '✓ Access key "' + name + '" updated (role: ' + role + '). Changes apply immediately.');
+            showBanner('ok', 'Access key "' + name + '" updated (role: ' + role + ').', 4500);
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
             btn.textContent = '💾 Save';
-            setFormMsg('member-form-msg', 'err', '⛔ ' + err.message);
-            showBanner('err', 'Error updating member: ' + err.message);
+            setFormMsg('access-form-msg', 'err', '⛔ ' + err.message);
+            showBanner('err', 'Error updating access key: ' + err.message);
           }
         });
       });
 
-      document.querySelectorAll('[data-rotate-member]').forEach((btn) => {
+      document.querySelectorAll('[data-rotate-access]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-          const id = btn.dataset.rotateMember;
+          const { entity, id, url } = endpointFor(btn.dataset.rotateAccess);
           btn.disabled = true;
           btn.textContent = 'Rotating…';
           try {
-            const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members/' + encodeURIComponent(id), {
-              method: 'PATCH',
-              body: JSON.stringify({ rotateToken: true }),
-            });
-            if (id === myId && res.member && res.member.token) {
-              sessionToken = res.member.token;
+            const res = await api(url, { method: 'PATCH', body: JSON.stringify({ rotateToken: true }) });
+            const record = res.member || res.agent || {};
+            if (id === myId && record.token) {
+              sessionToken = record.token;
               saveSession(sessionToken);
             }
-            editingState.memberId = null;
-            showTokenBanner('🔄 New Member Token (' + res.member.name + ' · ' + res.member.role + ')', res);
-            showBanner('ok', 'Member token rotated.', 5000);
+            editingState.accessKey = null;
+            showTokenBanner('🔄 New Access Key (' + (record.name || '') + ' · ' + displayRole(record.role) + ')', res);
+            showBanner('ok', 'Access key rotated. The previous key is no longer active.', 5000);
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
-            btn.textContent = '🔄 Rotate Token';
-            showBanner('err', 'Error rotating member token: ' + err.message);
+            btn.textContent = '🔄 Rotate Key';
+            showBanner('err', 'Error rotating key: ' + err.message);
           }
         });
       });
 
-      document.querySelectorAll('[data-reactivate-member]').forEach((btn) => {
+      document.querySelectorAll('[data-reactivate-access]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-          const id = btn.dataset.reactivateMember;
+          const { url } = endpointFor(btn.dataset.reactivateAccess);
           btn.disabled = true;
           btn.textContent = 'Reactivating…';
           try {
-            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members/' + encodeURIComponent(id), {
-              method: 'PATCH',
-              body: JSON.stringify({ reactivate: true }),
-            });
-            showBanner('ok', 'Member reactivated.', 4000);
+            await api(url, { method: 'PATCH', body: JSON.stringify({ reactivate: true }) });
+            showBanner('ok', 'Access key reactivated.', 4000);
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
             btn.textContent = 'Reactivate';
-            showBanner('err', 'Error reactivating member: ' + err.message);
+            showBanner('err', 'Error reactivating key: ' + err.message);
           }
         });
       });
 
-      document.querySelectorAll('[data-revoke-member]').forEach((btn) => {
+      document.querySelectorAll('[data-revoke-access]').forEach((btn) => {
         btn.addEventListener('click', async () => {
+          const { url } = endpointFor(btn.dataset.revokeAccess);
           btn.disabled = true;
           btn.textContent = 'Revoking…';
           try {
-            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members/' + encodeURIComponent(btn.dataset.revokeMember), { method: 'DELETE' });
-            editingState.memberId = null;
-            showBanner('ok', 'Member revoked.', 4000);
+            await api(url, { method: 'DELETE' });
+            editingState.accessKey = null;
+            showBanner('ok', 'Access key revoked.', 4000);
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
             btn.textContent = 'Revoke';
-            showBanner('err', 'Error revoking member: ' + err.message);
+            showBanner('err', 'Error revoking key: ' + err.message);
           }
         });
       });
 
-      document.querySelectorAll('[data-delete-member]').forEach((btn) => {
+      document.querySelectorAll('[data-delete-access]').forEach((btn) => {
         btn.addEventListener('click', async () => {
+          const { url } = endpointFor(btn.dataset.deleteAccess);
           btn.disabled = true;
           btn.textContent = 'Deleting…';
           try {
-            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members/' + encodeURIComponent(btn.dataset.deleteMember) + '?permanent=1', { method: 'DELETE' });
-            editingState.memberId = null;
-            showBanner('ok', 'Member permanently deleted.', 4000);
+            await api(url + '?permanent=1', { method: 'DELETE' });
+            editingState.accessKey = null;
+            showBanner('ok', 'Access key permanently deleted.', 4000);
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
             btn.textContent = 'Delete';
-            showBanner('err', 'Error deleting member: ' + err.message);
+            showBanner('err', 'Error deleting key: ' + err.message);
           }
         });
       });
@@ -906,13 +838,13 @@ export function renderConsoleHtml(baseUrl) {
         if (isEditing) {
           rows.push(
             '<tr class="edit-row"><td colspan="4"><div class="edit-panel">' +
-            '<div class="row">' +
-            '<input id="edit-browser-name-' + esc(b.id) + '" value="' + esc(b.name) + '" placeholder="Browser name" style="flex:1;" />' +
+            '<div class="edit-fields-grid">' +
+            '<input id="edit-browser-name-' + esc(b.id) + '" value="' + esc(b.name) + '" placeholder="Browser name" />' +
             '</div>' +
             '<div class="row" style="justify-content:space-between;">' +
             '<div class="row">' +
             '<button type="button" class="primary sm" data-save-browser="' + esc(b.id) + '">💾 Save</button>' +
-            '<button type="button" class="warn-btn sm" data-rotate-browser="' + esc(b.id) + '">🔄 Rotate Token</button>' +
+            '<button type="button" class="warn-btn sm" data-rotate-browser="' + esc(b.id) + '">🔄 Rotate Key</button>' +
             '<button type="button" class="sm" data-cancel-browser="' + esc(b.id) + '">Cancel</button>' +
             '</div>' +
             '<button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">🗑️ Delete Permanently</button>' +
@@ -974,13 +906,13 @@ export function renderConsoleHtml(baseUrl) {
               body: JSON.stringify({ rotateToken: true }),
             });
             editingState.browserId = null;
-            showTokenBanner('🔄 New Browser Token (' + res.browser.name + ')', res);
-            showBanner('ok', 'Browser token rotated. Paste the new token in the extension.', 5000);
+            showTokenBanner('🔄 New Browser Key (' + res.browser.name + ')', res);
+            showBanner('ok', 'Browser key rotated. Paste the new key in the extension.', 5000);
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
-            btn.textContent = '🔄 Rotate Token';
-            showBanner('err', 'Error rotating browser token: ' + err.message);
+            btn.textContent = '🔄 Rotate Key';
+            showBanner('err', 'Error rotating browser key: ' + err.message);
           }
         });
       });
@@ -1044,15 +976,15 @@ export function renderConsoleHtml(baseUrl) {
       const isAdmin = currentPerms.isAdmin;
       const entries = Object.entries(data.policies || {});
       if (entries.length === 0) {
-        $('policies-tbody').innerHTML = '<tr><td colspan="4" class="muted">No global policies yet.</td></tr>';
+        $('policies-tbody').innerHTML = '<tr><td colspan="4" class="muted">No synced site rules yet.</td></tr>';
         return;
       }
 
       $('policies-tbody').innerHTML = entries.map(([dom, p]) => {
         const levelCell = isAdmin
           ? '<select class="inline-sel" data-update-policy-level="' + esc(dom) + '">' +
-            '<option value="confirm"' + (p.level === 'confirm' ? ' selected' : '') + '>1-Click (amber)</option>' +
-            '<option value="autonomous"' + (p.level === 'autonomous' ? ' selected' : '') + '>Autonomous (green)</option>' +
+            '<option value="confirm"' + (p.level === 'confirm' ? ' selected' : '') + '>Ask First (amber)</option>' +
+            '<option value="autonomous"' + (p.level === 'autonomous' ? ' selected' : '') + '>Auto (green)</option>' +
             '<option value="blocked"' + (p.level === 'blocked' ? ' selected' : '') + '>Blocked (red)</option>' +
             '</select>'
           : '<span class="badge ' + (p.level === 'autonomous' ? 'ok' : p.level === 'blocked' ? 'err' : 'warn') + '">' + esc(p.level) + '</span>';
@@ -1076,13 +1008,13 @@ export function renderConsoleHtml(baseUrl) {
               method: 'PUT',
               body: JSON.stringify({ policies: { [dom]: { enabled: level !== 'blocked', level } } }),
             });
-            setFormMsg('policy-form-msg', 'ok', '✓ Policy for "' + dom + '" changed to ' + level + ' and synced.');
-            showBanner('ok', 'Policy for "' + dom + '" updated to ' + level + '.', 4000);
+            setFormMsg('policy-form-msg', 'ok', '✓ Site rule for "' + dom + '" changed to ' + level + ' and synced.');
+            showBanner('ok', 'Site rule for "' + dom + '" updated to ' + level + '.', 4000);
             await loadDashboard();
           } catch (err) {
             sel.disabled = false;
             setFormMsg('policy-form-msg', 'err', '⛔ ' + err.message);
-            showBanner('err', 'Error updating policy: ' + err.message);
+            showBanner('err', 'Error updating site rule: ' + err.message);
           }
         });
       });
@@ -1094,14 +1026,14 @@ export function renderConsoleHtml(baseUrl) {
           btn.textContent = 'Deleting…';
           try {
             await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/policies/' + encodeURIComponent(dom), { method: 'DELETE' });
-            setFormMsg('policy-form-msg', 'ok', '✓ Policy for "' + dom + '" deleted.');
-            showBanner('ok', 'Policy for "' + dom + '" deleted and synced.', 4000);
+            setFormMsg('policy-form-msg', 'ok', '✓ Site rule for "' + dom + '" deleted.');
+            showBanner('ok', 'Site rule for "' + dom + '" deleted and synced.', 4000);
             await loadDashboard();
           } catch (err) {
             btn.disabled = false;
             btn.textContent = 'Delete';
             setFormMsg('policy-form-msg', 'err', '⛔ ' + err.message);
-            showBanner('err', 'Error deleting policy: ' + err.message);
+            showBanner('err', 'Error deleting site rule: ' + err.message);
           }
         });
       });
@@ -1110,24 +1042,22 @@ export function renderConsoleHtml(baseUrl) {
     async function loadDashboard() {
       const data = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/overview');
       latestData = data;
-      const kind = data.viewerKind || (parseTokenInfo(sessionToken)?.kind || 'usr');
-      const kindLabel = kind === 'agt' ? 'agent token' : 'member';
+      const role = displayRole(data.viewer?.role || 'viewer');
 
       $('auth-card').classList.add('hidden');
       $('dash').classList.remove('hidden');
       $('logout-btn').classList.remove('hidden');
       $('ws-title').textContent = (data.workspace?.name || 'Workspace') + ' (' + (data.workspace?.id || workspaceId) + ')';
-      $('ws-meta').textContent = 'Signed in as: ' + (data.viewer?.name || 'User') + ' [' + (data.viewer?.role || '?') + ' · ' + kindLabel + ']';
+      $('ws-meta').textContent = 'Signed in as: ' + (data.viewer?.name || 'User') + ' · role: ' + role;
 
       applyPermissionsUI(data);
-      renderAgentsTable(data);
-      renderMembersTable(data);
+      renderAccessTable(data);
       renderBrowsersTable(data);
       renderPoliciesTable(data);
 
       $('audit-tbody').innerHTML = (data.audit || []).map((ev) =>
-        '<tr><td>' + esc(String(ev.ts || '').slice(11, 19)) + '</td><td>' + esc(ev.actor_name) + '</td><td>' + esc(ev.actor_role) + '</td><td><code>' + esc(ev.method) + '</code></td><td>' + esc(ev.domain || '—') + '</td><td><span class="badge ' + (ev.status === 'ok' ? 'ok' : 'err') + '">' + esc(ev.status) + '</span></td><td>' + esc(ev.detail || '') + '</td></tr>'
-      ).join('') || '<tr><td colspan="7" class="muted">No audit events recorded yet.</td></tr>';
+        '<tr><td>' + esc(String(ev.ts || '').slice(11, 19)) + '</td><td>' + esc(ev.actor_name) + '</td><td>' + esc(displayRole(ev.actor_role)) + '</td><td><code>' + esc(ev.method) + '</code></td><td>' + esc(ev.domain || '—') + '</td><td><span class="badge ' + (ev.status === 'ok' ? 'ok' : 'err') + '">' + esc(ev.status) + '</span></td><td>' + esc(ev.detail || '') + '</td></tr>'
+      ).join('') || '<tr><td colspan="7" class="muted">No activity recorded yet.</td></tr>';
     }
 
     $('status-banner-close').addEventListener('click', hideBanner);
@@ -1187,7 +1117,7 @@ export function renderConsoleHtml(baseUrl) {
         sessionToken = res.owner.token;
         workspaceId = res.workspace.id;
         saveSession(sessionToken);
-        showTokenBanner('🔑 Workspace Created — Save Your Credentials Now', res);
+        showTokenBanner('🔑 Workspace Created — Save Your Keys Now', res);
         showBanner('ok', 'Workspace "' + res.workspace.name + '" created. Signed in as Owner.', 5000);
         await loadDashboard();
       } catch (err) {
@@ -1205,11 +1135,11 @@ export function renderConsoleHtml(baseUrl) {
       hideBanner();
       const info = parseTokenInfo($('login-token').value);
       if (!info) {
-        $('auth-error').textContent = 'Invalid token. Must start with abb_usr_ws_... (Owner/Admin) or abb_agt_ws_...';
+        $('auth-error').textContent = 'Invalid key format. Must start with abb_usr_ws_... or abb_agt_ws_...';
         return;
       }
       if (info.kind === 'ext') {
-        $('auth-error').textContent = 'That is a browser token (abb_ext_...) meant for the Chrome/Brave extension. Use your Owner/Admin Token (abb_usr_...) here.';
+        $('auth-error').textContent = 'That is a browser token (abb_ext_...) meant for the Chrome/Brave extension. Use an Owner or Admin key here.';
         return;
       }
       const btn = $('login-btn');
@@ -1247,59 +1177,42 @@ export function renderConsoleHtml(baseUrl) {
       }
     });
 
-    $('create-agent-form').addEventListener('submit', async (e) => {
+    $('create-access-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      setFormMsg('agent-form-msg', '', '');
-      const name = $('agent-name').value.trim();
-      if (!name) { setFormMsg('agent-form-msg', 'err', 'Enter a name for the agent.'); return; }
-      const btn = $('create-agent-btn');
+      setFormMsg('access-form-msg', '', '');
+      const name = $('access-name').value.trim();
+      const role = $('access-role').value;
+      const domains = $('access-domains').value.split(',').map((s) => s.trim()).filter(Boolean);
+      if (!name) { setFormMsg('access-form-msg', 'err', 'Enter a name for the access key.'); return; }
+      const btn = $('create-access-btn');
       btn.disabled = true;
       btn.textContent = 'Creating…';
       try {
-        const domains = $('agent-domains').value.split(',').map((s) => s.trim()).filter(Boolean);
-        const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents', {
-          method: 'POST',
-          body: JSON.stringify({ name, role: $('agent-role').value, allowedDomains: domains }),
-        });
-        $('agent-name').value = '';
-        $('agent-domains').value = '';
-        setFormMsg('agent-form-msg', 'ok', '✓ Agent "' + res.agent.name + '" created. Copy its token from the green box above.');
-        showTokenBanner('🤖 Agent Token Generated (' + res.agent.name + ' · ' + res.agent.role + ')', res);
-        showBanner('ok', 'Agent token "' + res.agent.name + '" created.', 5000);
+        let res;
+        if (role === 'owner') {
+          res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members', {
+            method: 'POST',
+            body: JSON.stringify({ name, role: 'owner' }),
+          });
+        } else {
+          res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents', {
+            method: 'POST',
+            body: JSON.stringify({ name, role, allowedDomains: domains }),
+          });
+        }
+        const created = res.member || res.agent || { name, role };
+        $('access-name').value = '';
+        $('access-domains').value = '';
+        setFormMsg('access-form-msg', 'ok', '✓ Access key "' + created.name + '" (' + displayRole(created.role) + ') created. Copy it from the green box above.');
+        showTokenBanner('🔑 Access Key Generated (' + created.name + ' · ' + displayRole(created.role) + ')', res);
+        showBanner('ok', 'Access key "' + created.name + '" created.', 5000);
         await loadDashboard();
       } catch (err) {
-        setFormMsg('agent-form-msg', 'err', '⛔ ' + err.message);
-        showBanner('err', 'Could not create agent token: ' + err.message);
+        setFormMsg('access-form-msg', 'err', '⛔ ' + err.message);
+        showBanner('err', 'Could not create access key: ' + err.message);
       } finally {
         btn.disabled = !currentPerms.isAdmin;
-        btn.textContent = '+ Token';
-      }
-    });
-
-    $('create-member-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      setFormMsg('member-form-msg', '', '');
-      const name = $('member-name').value.trim();
-      if (!name) { setFormMsg('member-form-msg', 'err', 'Enter the member name.'); return; }
-      const btn = $('create-member-btn');
-      btn.disabled = true;
-      btn.textContent = 'Creating…';
-      try {
-        const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members', {
-          method: 'POST',
-          body: JSON.stringify({ name, role: $('member-role').value }),
-        });
-        $('member-name').value = '';
-        setFormMsg('member-form-msg', 'ok', '✓ Member "' + res.member.name + '" added. Copy their token from the green box above.');
-        showTokenBanner('👥 Member Token Generated (' + res.member.name + ' · ' + res.member.role + ')', res);
-        showBanner('ok', 'Member "' + res.member.name + '" added.', 5000);
-        await loadDashboard();
-      } catch (err) {
-        setFormMsg('member-form-msg', 'err', '⛔ ' + err.message);
-        showBanner('err', 'Could not add member: ' + err.message);
-      } finally {
-        btn.disabled = !currentPerms.isAdmin;
-        btn.textContent = '+ Member';
+        btn.textContent = '+ Add Access Key';
       }
     });
 
@@ -1317,8 +1230,8 @@ export function renderConsoleHtml(baseUrl) {
           body: JSON.stringify({ name }),
         });
         $('browser-name').value = '';
-        setFormMsg('browser-form-msg', 'ok', '✓ Browser token "' + res.browser.name + '" created. Paste it into the extension.');
-        showTokenBanner('🌐 Browser Token Generated (' + res.browser.name + ')', res);
+        setFormMsg('browser-form-msg', 'ok', '✓ Browser key "' + res.browser.name + '" created. Paste it into the extension.');
+        showTokenBanner('🌐 Browser Key Generated (' + res.browser.name + ')', res);
         showBanner('ok', 'Browser "' + res.browser.name + '" ready to pair.', 5000);
         await loadDashboard();
       } catch (err) {
@@ -1335,7 +1248,7 @@ export function renderConsoleHtml(baseUrl) {
       setFormMsg('policy-form-msg', '', '');
       const dom = $('policy-domain').value.trim();
       const level = $('policy-level').value;
-      if (!dom) { setFormMsg('policy-form-msg', 'err', 'Enter a domain (e.g. flow.google.com).'); return; }
+      if (!dom) { setFormMsg('policy-form-msg', 'err', 'Enter a site (e.g. flow.google.com).'); return; }
       const btn = $('policy-submit-btn');
       btn.disabled = true;
       btn.textContent = 'Saving…';
@@ -1345,12 +1258,12 @@ export function renderConsoleHtml(baseUrl) {
           body: JSON.stringify({ policies: { [dom]: { enabled: level !== 'blocked', level } } }),
         });
         $('policy-domain').value = '';
-        setFormMsg('policy-form-msg', 'ok', '✓ Policy for "' + dom + '" saved and synced.');
-        showBanner('ok', 'Policy for "' + dom + '" (' + level + ') saved and synced to connected browsers.', 5000);
+        setFormMsg('policy-form-msg', 'ok', '✓ Site rule for "' + dom + '" saved and synced.');
+        showBanner('ok', 'Site rule for "' + dom + '" (' + level + ') saved and synced to connected browsers.', 5000);
         await loadDashboard();
       } catch (err) {
         setFormMsg('policy-form-msg', 'err', '⛔ ' + err.message);
-        showBanner('err', 'Could not save policy: ' + err.message);
+        showBanner('err', 'Could not save site rule: ' + err.message);
       } finally {
         btn.disabled = !currentPerms.isAdmin;
         btn.textContent = 'Save';

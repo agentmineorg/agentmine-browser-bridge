@@ -189,21 +189,43 @@ function renderWorkspaceOverview(data) {
   }
   el('admin-rename-toggle-btn')?.classList.toggle('hidden', !isAdmin);
 
-  // Agents
+  // Unified Access & Keys (Members + Agents in one clean list)
   const agentsCard = el('admin-agents-card');
   const agentsList = el('admin-agents-list');
+  const myId = data?.viewer?.agentId || '';
+  const members = Array.isArray(data?.members) ? data.members : [];
   const agents = Array.isArray(data?.agents) ? data.agents : [];
+  const unifiedAccess = [
+    ...members.map((m) => ({
+      entity: 'member',
+      id: m.id,
+      name: m.name || 'Owner',
+      role: m.role === 'analyst' ? 'viewer' : (m.role || 'admin'),
+      allowedDomains: null,
+      revokedAt: m.revoked_at || null,
+    })),
+    ...agents.map((a) => ({
+      entity: 'agent',
+      id: a.id,
+      name: a.name || 'Access Key',
+      role: a.role === 'analyst' ? 'viewer' : (a.role || 'operator'),
+      allowedDomains: a.allowedDomains || null,
+      revokedAt: a.revokedAt || null,
+    })),
+  ];
+
   if (agentsCard && agentsList) {
     agentsCard.classList.remove('hidden');
-    el('admin-agents-count').textContent = String(agents.length);
+    el('admin-agents-count').textContent = String(unifiedAccess.length);
     agentsList.textContent = '';
-    if (agents.length === 0) {
+    if (unifiedAccess.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'muted small';
-      empty.textContent = 'No agent tokens yet.';
+      empty.textContent = 'No access keys yet.';
       agentsList.appendChild(empty);
     } else {
-      for (const a of agents) {
+      for (const item of unifiedAccess) {
+        const isSelf = item.id === myId;
         const row = document.createElement('div');
         row.className = 'admin-row';
 
@@ -211,8 +233,15 @@ function renderWorkspaceOverview(data) {
         main.className = 'admin-row-main';
         const title = document.createElement('div');
         title.className = 'admin-row-title';
-        title.textContent = a.name || 'Agent';
-        if (a.revokedAt) {
+        title.textContent = item.name;
+        if (isSelf) {
+          const you = document.createElement('span');
+          you.className = 'badge badge-green';
+          you.style.marginLeft = '6px';
+          you.textContent = 'you';
+          title.appendChild(you);
+        }
+        if (item.revokedAt) {
           const rev = document.createElement('span');
           rev.className = 'badge badge-red';
           rev.style.marginLeft = '6px';
@@ -221,26 +250,27 @@ function renderWorkspaceOverview(data) {
         }
         const sub = document.createElement('div');
         sub.className = 'admin-row-sub';
-        const doms = a.allowedDomains?.length ? a.allowedDomains.join(', ') : 'all allowed sites';
-        sub.textContent = `${a.role || 'operator'} · ${doms}`;
+        const doms = item.allowedDomains?.length ? item.allowedDomains.join(', ') : 'all allowed sites';
+        sub.textContent = `${item.role} · ${doms}`;
         main.append(title, sub);
         row.appendChild(main);
 
-        if (isAdmin) {
+        if (isAdmin && !isSelf) {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'btn btn-danger';
           btn.style.cssText = 'padding:4px 8px;font-size:11px;flex-shrink:0;';
-          btn.textContent = a.revokedAt ? 'Delete' : 'Revoke';
+          btn.textContent = item.revokedAt ? 'Delete' : 'Revoke';
           btn.addEventListener('click', async () => {
             btn.disabled = true;
             try {
-              const suffix = a.revokedAt ? '?permanent=1' : '';
+              const suffix = item.revokedAt ? '?permanent=1' : '';
+              const path = item.entity === 'member' ? 'members' : 'agents';
               await relayApi(
-                `/api/v1/workspaces/${encodeURIComponent(wsId)}/agents/${encodeURIComponent(a.id)}${suffix}`,
+                `/api/v1/workspaces/${encodeURIComponent(wsId)}/${path}/${encodeURIComponent(item.id)}${suffix}`,
                 { method: 'DELETE' }
               );
-              setAdminMsg(a.revokedAt ? 'Agent deleted.' : 'Agent revoked.');
+              setAdminMsg(item.revokedAt ? 'Access key deleted.' : 'Access key revoked.');
               await loadWorkspaceOverview();
             } catch (err) {
               setAdminMsg(err.message, true);
@@ -351,7 +381,7 @@ async function loadWorkspaceOverview() {
 function render(state) {
   latestState = state;
 
-  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.3.4';
+  const extVer = state.extensionVersion || chrome.runtime.getManifest?.()?.version || '1.3.5';
   const verBadge = el('ext-version-badge');
   if (verBadge) verBadge.textContent = `v${extVer}`;
   const footerHint = el('footer-hint');

@@ -107,41 +107,47 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.click('#ws-rename-save-btn');
     await page.waitForFunction(() => document.querySelector('#ws-title')?.textContent.includes('E2E Team Renamed'));
 
-    // 2. Add new agent token, edit its role/domains/custom capabilities, rotate token, revoke, reactivate, and delete
-    await page.fill('#agent-name', 'X Publisher Bot');
-    await page.selectOption('#agent-role', 'publisher');
-    await page.fill('#agent-domains', 'x.com');
-    await page.click('#create-agent-btn');
-    await page.waitForFunction(() => document.querySelector('#agents-tbody')?.textContent.includes('X Publisher Bot'));
-    assert.match(await page.textContent('#agent-form-msg'), /created/i);
+    // 2. Add new scoped Access Key (operator), edit its role/domains/custom capabilities, revoke, reactivate, and delete
+    await page.fill('#access-name', 'Flow Studio Key');
+    await page.selectOption('#access-role', 'operator');
+    await page.fill('#access-domains', 'x.com');
+    await page.click('#create-access-btn');
+    await page.waitForFunction(() => document.querySelector('#access-tbody')?.textContent.includes('Flow Studio Key'));
+    assert.match(await page.textContent('#access-form-msg'), /created/i);
 
-    const newAgentId = await page.getAttribute('[data-edit-agent]', 'data-edit-agent');
-    await page.click(`[data-edit-agent="${newAgentId}"]`);
-    await page.fill(`#edit-agent-name-${newAgentId}`, 'X Operator Pro');
-    await page.selectOption(`#edit-agent-role-${newAgentId}`, 'operator');
-    await page.fill(`#edit-agent-domains-${newAgentId}`, 'x.com, labs.google');
-    await page.check(`#edit-agent-custom-caps-${newAgentId}`);
-    await page.check(`#edit-agent-caps-box-${newAgentId} input[data-edit-agent-cap="list_tabs"]`);
-    await page.check(`#edit-agent-caps-box-${newAgentId} input[data-edit-agent-cap="act_click"]`);
-    await page.click(`[data-save-agent="${newAgentId}"]`);
-    await page.waitForFunction(() => document.querySelector('#agents-tbody')?.textContent.includes('X Operator Pro'));
-    assert.match(await page.textContent('#agents-tbody'), /operator/);
-    assert.match(await page.textContent('#agents-tbody'), /2 custom/i);
+    const newAgentEditKey = await page.$$eval('[data-edit-access]', (els) =>
+      els.map((e) => e.getAttribute('data-edit-access')).find((k) => k?.startsWith('agent:'))
+    );
+    const newAgentId = newAgentEditKey.split(':')[1];
+    await page.click(`[data-edit-access="${newAgentEditKey}"]`);
+    await page.fill(`#edit-access-name-${newAgentId}`, 'X Operator Pro');
+    await page.selectOption(`#edit-access-role-${newAgentId}`, 'operator');
+    await page.fill(`#edit-access-domains-${newAgentId}`, 'x.com, labs.google');
+    await page.check(`#edit-access-custom-caps-${newAgentId}`);
+    await page.check(`#edit-access-caps-box-${newAgentId} input[data-edit-cap="list_tabs"]`);
+    await page.check(`#edit-access-caps-box-${newAgentId} input[data-edit-cap="act_click"]`);
+    await page.click(`[data-save-access="${newAgentEditKey}"]`);
+    await page.waitForFunction(() => document.querySelector('#access-tbody')?.textContent.includes('X Operator Pro'));
+    assert.match(await page.textContent('#access-tbody'), /operator/);
+    assert.match(await page.textContent('#access-tbody'), /2 custom/i);
 
-    // 3. Add new member and edit their role
-    await page.fill('#member-name', 'Co-Admin Dos');
-    await page.selectOption('#member-role', 'admin');
-    await page.click('#create-member-btn');
-    await page.waitForFunction(() => document.querySelector('#members-tbody')?.textContent.includes('Co-Admin Dos'));
-    assert.match(await page.textContent('#member-form-msg'), /added/i);
+    // 3. Add a co-Owner key in the SAME unified Access & Keys table and edit its role
+    await page.fill('#access-name', 'Co-Owner Dos');
+    await page.selectOption('#access-role', 'owner');
+    await page.click('#create-access-btn');
+    await page.waitForFunction(() => document.querySelector('#access-tbody')?.textContent.includes('Co-Owner Dos'));
+    assert.match(await page.textContent('#access-form-msg'), /created/i);
 
-    const memberIds = await page.$$eval('[data-edit-member]', (els) => els.map((e) => e.getAttribute('data-edit-member')));
-    const coAdminId = memberIds[memberIds.length - 1];
-    await page.click(`[data-edit-member="${coAdminId}"]`);
-    await page.fill(`#edit-member-name-${coAdminId}`, 'Operador Dos');
-    await page.selectOption(`#edit-member-role-${coAdminId}`, 'operator');
-    await page.click(`[data-save-member="${coAdminId}"]`);
-    await page.waitForFunction(() => document.querySelector('#members-tbody')?.textContent.includes('Operador Dos'));
+    const coOwnerEditKey = await page.$$eval('[data-edit-access]', (els) => {
+      const memberKeys = els.map((e) => e.getAttribute('data-edit-access')).filter((k) => k?.startsWith('member:'));
+      return memberKeys[memberKeys.length - 1];
+    });
+    const coOwnerId = coOwnerEditKey.split(':')[1];
+    await page.click(`[data-edit-access="${coOwnerEditKey}"]`);
+    await page.fill(`#edit-access-name-${coOwnerId}`, 'Operator Dos');
+    await page.selectOption(`#edit-access-role-${coOwnerId}`, 'operator');
+    await page.click(`[data-save-access="${coOwnerEditKey}"]`);
+    await page.waitForFunction(() => document.querySelector('#access-tbody')?.textContent.includes('Operator Dos'));
 
     // 4. Pair new browser and rename it
     await page.fill('#browser-name', 'Chrome Oficina');
@@ -176,20 +182,20 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     assert.equal(await page.isVisible('#status-banner'), true);
     assert.match(await page.textContent('#status-banner-text'), /Could not save/i);
 
-    // 7. Revoke, reactivate, and permanently delete agent, member, and browser
-    await page.click(`[data-revoke-agent="${newAgentId}"]`);
-    await page.waitForFunction(() => document.querySelector('#agents-tbody')?.textContent.includes('revoked'));
-    await page.click(`[data-reactivate-agent="${newAgentId}"]`);
-    await page.waitForFunction(() => !document.querySelector('#agents-tbody')?.textContent.includes('revoked'));
-    await page.click(`[data-revoke-agent="${newAgentId}"]`);
-    await page.waitForSelector(`[data-delete-agent="${newAgentId}"]`);
-    await page.click(`[data-delete-agent="${newAgentId}"]`);
-    await page.waitForFunction(() => !document.querySelector('#agents-tbody')?.textContent.includes('X Operator Pro'));
+    // 7. Revoke, reactivate, and permanently delete both access keys and browser
+    await page.click(`[data-revoke-access="${newAgentEditKey}"]`);
+    await page.waitForFunction(() => document.querySelector('#access-tbody')?.textContent.includes('revoked'));
+    await page.click(`[data-reactivate-access="${newAgentEditKey}"]`);
+    await page.waitForFunction(() => !document.querySelector('#access-tbody')?.textContent.includes('revoked'));
+    await page.click(`[data-revoke-access="${newAgentEditKey}"]`);
+    await page.waitForSelector(`[data-delete-access="${newAgentEditKey}"]`);
+    await page.click(`[data-delete-access="${newAgentEditKey}"]`);
+    await page.waitForFunction(() => !document.querySelector('#access-tbody')?.textContent.includes('X Operator Pro'));
 
-    await page.click(`[data-revoke-member="${coAdminId}"]`);
-    await page.waitForSelector(`[data-delete-member="${coAdminId}"]`);
-    await page.click(`[data-delete-member="${coAdminId}"]`);
-    await page.waitForFunction(() => !document.querySelector('#members-tbody')?.textContent.includes('Operador Dos'));
+    await page.click(`[data-revoke-access="${coOwnerEditKey}"]`);
+    await page.waitForSelector(`[data-delete-access="${coOwnerEditKey}"]`);
+    await page.click(`[data-delete-access="${coOwnerEditKey}"]`);
+    await page.waitForFunction(() => !document.querySelector('#access-tbody')?.textContent.includes('Operator Dos'));
 
     await page.click(`[data-revoke-browser="${browserId}"]`);
     await page.waitForSelector(`[data-delete-browser="${browserId}"]`);
@@ -208,14 +214,13 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.click('#login-btn');
     assert.match(await page.textContent('#auth-error'), /browser token/i);
 
-    // 10. Login with analyst agent token (abb_agt_...) -> prominent read-only banner + locked admin buttons
+    // 10. Login with viewer key (abb_agt_...) -> prominent read-only banner + locked admin buttons
     await page.fill('#login-token', analystToken);
     await page.click('#login-btn');
     await page.waitForSelector('#dash:not(.hidden)');
     await page.waitForSelector('#role-warning-banner:not(.hidden)');
-    assert.match(await page.textContent('#role-warning-title'), /Agent Token \(analyst\)/i);
-    assert.equal(await page.isDisabled('#create-agent-btn'), true);
-    assert.equal(await page.isDisabled('#create-member-btn'), true);
+    assert.match(await page.textContent('#role-warning-title'), /Read-Only Console Session \(role: viewer\)/i);
+    assert.equal(await page.isDisabled('#create-access-btn'), true);
     assert.equal(await page.isDisabled('#pair-browser-btn'), true);
     assert.equal(await page.isDisabled('#policy-submit-btn'), true);
 

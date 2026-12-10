@@ -527,8 +527,8 @@ export class WorkspaceRelayDO {
       `INSERT INTO agents (id, name, role, capabilities_json, allowed_domains_json, token_hash, token_prefix, created_by, created_at)
        VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
       defaultAgentId,
-      'Default Analyst Agent',
-      AGENT_ROLES.ANALYST,
+      'Default Viewer Key',
+      AGENT_ROLES.VIEWER,
       defaultAgentHash,
       parseScopedToken(defaultAgentToken).prefix,
       ownerId,
@@ -561,8 +561,8 @@ export class WorkspaceRelayDO {
         },
         defaultAgent: {
           id: defaultAgentId,
-          name: 'Default Analyst Agent',
-          role: AGENT_ROLES.ANALYST,
+          name: 'Default Viewer Key',
+          role: AGENT_ROLES.VIEWER,
           token: defaultAgentToken,
         },
         endpoints: {

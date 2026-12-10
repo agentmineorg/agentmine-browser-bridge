@@ -13,7 +13,7 @@
         <div>
           <h1 style="display:flex;align-items:center;gap:6px;">
             Browser Bridge
-            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.3.4</span>
+            <span id="ext-version-badge" class="badge badge-info" style="text-transform:none;">v1.3.5</span>
           </h1>
           <p class="subtitle">Default-Deny AI Bridge</p>
         </div>
@@ -212,28 +212,26 @@
 
       <section id="admin-new-token-card" class="card hidden">
         <div class="section-head">
-          <h2>🔑 New Agent Token (Shown Once)</h2>
+          <h2>🔑 New Access Key (Shown Once)</h2>
           <button type="button" id="admin-close-token-btn" class="icon-btn">✕</button>
         </div>
         <div class="admin-token-box">
           <div id="admin-new-token-val" class="admin-token-val"></div>
-          <button type="button" id="admin-copy-new-token-btn" class="btn btn-primary" style="font-size:11px;">📋 Copy Token</button>
+          <button type="button" id="admin-copy-new-token-btn" class="btn btn-primary" style="font-size:11px;">📋 Copy Key</button>
         </div>
       </section>
 
       <section id="admin-agents-card" class="card hidden">
         <div class="section-head">
-          <h2>🤖 Agents &amp; Tokens</h2>
+          <h2>🔑 Access &amp; Keys</h2>
           <span id="admin-agents-count" class="badge badge-neutral">0</span>
         </div>
         <form id="admin-create-agent-form" class="add-form">
-          <input id="admin-agent-name" type="text" placeholder="Agent name (e.g. Flow Studio)" required />
-          <select id="admin-agent-role" aria-label="Agent role">
-            <option value="analyst">analyst</option>
-            <option value="drafter">drafter</option>
-            <option value="operator" selected>operator</option>
-            <option value="publisher">publisher</option>
-            <option value="admin">admin</option>
+          <input id="admin-agent-name" type="text" placeholder="Name (e.g. Teammate, Flow Studio)" required />
+          <select id="admin-agent-role" aria-label="Access role">
+            <option value="viewer">Viewer</option>
+            <option value="operator" selected>Operator</option>
+            <option value="admin">Admin</option>
           </select>
           <button type="submit" class="btn btn-primary">+</button>
         </form>
@@ -258,7 +256,7 @@
 
       <div style="text-align:center;">
         <button type="button" id="cloud-console-btn" class="icon-btn" style="font-size:11px;text-decoration:underline;">
-          Open Team Web Console on bridge.agentmine.org ↗
+          Open Workspace Console on bridge.agentmine.org ↗
         </button>
       </div>
     </div>

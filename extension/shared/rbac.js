@@ -15,6 +15,7 @@ export const CAPABILITIES = Object.freeze({
 });
 
 export const AGENT_ROLES = Object.freeze({
+  VIEWER: 'viewer',
   ANALYST: 'analyst',
   DRAFTER: 'drafter',
   OPERATOR: 'operator',
