@@ -173,6 +173,8 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   let bannerTimer = null;
   let auditDebounce = null;
   let activeTab = 'sites';
+  let lastSyncAt = 0;
+  let isSyncing = false;
 
   const tableStates = {
     access: { search: '', role: '', status: '', domain: '', sortBy: '', sortDir: 'asc', sortBy2: '', sortDir2: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set(), confirmAct: null },
@@ -330,7 +332,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     try { return sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; }
   }
 
-  function setMobileSection(sec) {
+  function setMobileSection(sec, { refresh = true } = {}) {
     activeTab = sec;
     document.body.classList.add('mobile-tabbed');
     document.querySelectorAll('.console-section').forEach((el) => {
@@ -339,6 +341,14 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     document.querySelectorAll('#mobile-bottom-nav button').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mobileTab === sec);
     });
+    if (refresh) refreshIfStale(2000);
+  }
+
+  function refreshIfStale(minAgeMs = 2000) {
+    if (document.hidden || isSyncing) return;
+    if (!sessionToken || !workspaceId) return;
+    if (Date.now() - lastSyncAt < minAgeMs) return;
+    reloadAll().catch(() => {});
   }
 
   function showTokenBanner(title, obj) {
@@ -1773,42 +1783,49 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   }
 
   async function reloadAll() {
-    if (isExt) {
-      await loadCurrentTab();
-      const res = await sendBg({ type: 'abb_get_state' });
-      extState = res?.state || res || {};
-      const cloud = extState.cloudRelay || {};
-      relayOrigin = cloud.relayOrigin || 'https://bridge.agentmine.org';
-      workspaceId = cloud.workspaceId || '';
-      sessionToken = cloud.ownerToken || '';
-      if (workspaceId) document.body.classList.add('has-session');
-      else document.body.classList.remove('has-session');
-      renderWorkspaceSwitcher();
-      renderExtensionPanels();
-      if (sessionToken && workspaceId) {
-        try {
-          await loadDashboardOverview();
-        } catch (err) {
+    isSyncing = true;
+    try {
+      if (isExt) {
+        await loadCurrentTab();
+        const res = await sendBg({ type: 'abb_get_state' });
+        extState = res?.state || res || {};
+        const cloud = extState.cloudRelay || {};
+        relayOrigin = cloud.relayOrigin || 'https://bridge.agentmine.org';
+        workspaceId = cloud.workspaceId || '';
+        sessionToken = cloud.ownerToken || '';
+        if (workspaceId) document.body.classList.add('has-session');
+        else document.body.classList.remove('has-session');
+        renderWorkspaceSwitcher();
+        renderExtensionPanels();
+        if (sessionToken && workspaceId) {
+          try {
+            await loadDashboardOverview();
+          } catch (err) {
+            latestData = null;
+            setAdminStatus('Could not load workspace details: ' + err.message, true);
+            applyPermissionsUI(null);
+            renderAccessTable(null);
+            renderBrowsersTable(null);
+            renderPoliciesTable();
+            await loadAuditPage(false);
+          }
+        } else {
           latestData = null;
-          setAdminStatus('Could not load workspace details: ' + err.message, true);
           applyPermissionsUI(null);
           renderAccessTable(null);
           renderBrowsersTable(null);
           renderPoliciesTable();
           await loadAuditPage(false);
         }
-      } else {
-        latestData = null;
-        applyPermissionsUI(null);
-        renderAccessTable(null);
-        renderBrowsersTable(null);
-        renderPoliciesTable();
-        await loadAuditPage(false);
+        renderExtensionPanels();
+        lastSyncAt = Date.now();
+        return;
       }
-      renderExtensionPanels();
-      return;
+      await loadDashboardOverview();
+      lastSyncAt = Date.now();
+    } finally {
+      isSyncing = false;
     }
-    await loadDashboardOverview();
   }
 
   /* ==================== EVENT WIRING ==================== */
@@ -2138,9 +2155,22 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       }
     });
 
-    setMobileSection('sites');
+    setMobileSection('sites', { refresh: false });
     reloadAll().catch(() => {});
   } else {
+    // Web live-sync: refresh automatically when returning to this tab, focusing the window,
+    // or while actively viewing Activity / Browsers in the foreground (0 work when hidden!).
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refreshIfStale(1500);
+    });
+    window.addEventListener('focus', () => refreshIfStale(2500));
+    setInterval(() => {
+      if (document.hidden || !sessionToken || !workspaceId) return;
+      if (activeTab === 'activity' || activeTab === 'browsers' || window.innerWidth > 780) {
+        refreshIfStale(9500);
+      }
+    }, 10_000);
+
     // Web auto-login from #token=... or saved session
     (async () => {
       const hashMatch = /token=([^&]+)/.exec(window.location.hash || '');
