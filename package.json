@@ -18,8 +18,9 @@
     "agentmine-native-host": "./bridge/bin/agentmine-native-host"
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "package:ext": "node scripts/package-extension.mjs",
+    "build": "node scripts/build-ui.mjs && node scripts/build.mjs",
+    "build:ui": "node scripts/build-ui.mjs",
+    "package:ext": "node scripts/build-ui.mjs && node scripts/package-extension.mjs",
     "icons": "node scripts/generate-icons.mjs",
     "install:host": "node bridge/install-native-host.mjs",
     "launch:agent-browser": "node scripts/launch-agent-browser.mjs",

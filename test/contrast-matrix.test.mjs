@@ -261,7 +261,7 @@ test('24-combination WCAG contrast matrix: 6 skins x 2 themes on BOTH Bridge Das
       });
     }, { origin: relay.origin, ws });
     await extPage.reload({ waitUntil: 'domcontentloaded' });
-    await extPage.waitForSelector('#ext-mode-tabs');
+    await extPage.waitForSelector('#mobile-bottom-nav');
 
     const allExtFailures = [];
     for (const skin of SKINS) {
@@ -270,11 +270,11 @@ test('24-combination WCAG contrast matrix: 6 skins x 2 themes on BOTH Bridge Das
           document.documentElement.setAttribute('data-skin', s);
           document.documentElement.setAttribute('data-theme', t);
         }, { s: skin, t: theme });
-        for (const view of ['sites', 'admin']) {
-          await extPage.click(`.mode-tab[data-view="${view}"]`);
-          await extPage.waitForTimeout(80);
+        for (const tab of ['sites', 'access', 'browsers', 'activity']) {
+          await extPage.click(`#mobile-bottom-nav button[data-mobile-tab="${tab}"]`);
+          await extPage.waitForTimeout(40);
           const fails = await auditPageContrast(extPage, 4.3);
-          for (const f of fails) allExtFailures.push({ surface: 'Extension Panel', skin, theme, view, ...f });
+          for (const f of fails) allExtFailures.push({ surface: 'Extension Panel', skin, theme, tab, ...f });
         }
       }
     }

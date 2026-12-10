@@ -139,7 +139,21 @@ function syncPoliciesToCloud(policiesMap) {
   }).catch(() => {});
 }
 
-async function loadState() {
+let stateLoaded = false;
+let internalSaveCount = 0;
+
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName === 'local' && changes?.[STORAGE_KEY]) {
+    if (internalSaveCount > 0) {
+      internalSaveCount -= 1;
+      return;
+    }
+    stateLoaded = false;
+  }
+});
+
+async function loadState(force = false) {
+  if (stateLoaded && !force) return;
   try {
     const res = await chrome.storage.local.get(STORAGE_KEY);
     const saved = res?.[STORAGE_KEY];
@@ -170,6 +184,7 @@ async function loadState() {
         state.auditLog = saved.auditLog.slice(0, 100);
       }
     }
+    stateLoaded = true;
   } catch {
     // Fallback to clean default state
   }
@@ -177,6 +192,7 @@ async function loadState() {
 
 async function saveState() {
   try {
+    internalSaveCount += 1;
     await chrome.storage.local.set({
       [STORAGE_KEY]: {
         allowlist: state.allowlist,
@@ -188,7 +204,7 @@ async function saveState() {
       },
     });
   } catch {
-    // Ignore storage write errors
+    internalSaveCount = Math.max(0, internalSaveCount - 1);
   }
 }
 
@@ -2184,6 +2200,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           defaultAgentToken: sameWorkspace ? state.cloudRelay.defaultAgentToken || '' : '',
         };
         sanitizeCloudRelayState(state.cloudRelay);
+        upsertSavedWorkspace(state.cloudRelay);
         await saveState();
         disconnectCloudRelay();
         connectCloudRelay();
