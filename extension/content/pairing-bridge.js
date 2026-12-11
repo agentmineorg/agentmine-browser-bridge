@@ -163,6 +163,16 @@
       return;
     }
 
+    if (msg.type === 'ABB_RETURN_TO_EXTENSION') {
+      const origin = window.location.origin;
+      const trustedAuth =
+        origin === 'https://auth.agentmine.org' ||
+        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+      if (!trustedAuth) return;
+      chrome.runtime.sendMessage({ type: 'abb_return_to_extension' }).catch(() => {});
+      return;
+    }
+
     if (msg.type === 'ABB_AUTH_HANDOFF') {
       const origin = window.location.origin;
       const trustedAuth =

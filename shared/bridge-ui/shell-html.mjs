@@ -175,8 +175,24 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
       </h2>
 
       <div id="account-signin-box" class="stack" style="gap:10px;margin-bottom:4px;">
-        <p class="muted">Sign in once with Google, Passkey, or Email Magic Link to sync your Workspaces, Site Rules, and Browsers across Web and the Extension.</p>
-        <button type="button" id="account-signin-btn" class="primary" style="width:100%;padding:11px 14px;font-size:13.5px;">${svgIcon('shield', 15, 'ic')} Sign in with AgentMine</button>
+        <p class="muted small">Sign in once to sync your Workspaces, Sites, and Browsers across Web and the Extension.</p>
+        <button type="button" id="account-signin-btn" class="primary" style="width:100%;padding:11px 14px;font-size:13.5px;">${svgIcon('shield', 15, 'ic')} Continue with Google</button>
+        <button type="button" id="account-passkey-btn" style="width:100%;padding:10px 14px;">${svgIcon('key', 14, 'ic')} Sign in with Passkey</button>
+        <div class="muted small" style="display:flex;align-items:center;gap:8px;margin:2px 0;">
+          <span style="flex:1;height:1px;background:var(--border);"></span>
+          <span>or email code</span>
+          <span style="flex:1;height:1px;background:var(--border);"></span>
+        </div>
+        <form id="inline-email-form" class="stack" style="gap:8px;">
+          <input id="inline-email-input" type="email" placeholder="you@domain.com" required autocomplete="email" />
+          <button type="submit" id="inline-email-btn" style="width:100%;">Send Sign-In Code</button>
+        </form>
+        <form id="inline-code-form" class="stack hidden" style="gap:8px;">
+          <div id="inline-code-hint" class="muted small"></div>
+          <input id="inline-code-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" required autocomplete="one-time-code" style="letter-spacing:4px;text-align:center;font-weight:700;" />
+          <button type="submit" id="inline-code-btn" class="primary" style="width:100%;">Verify &amp; Sign In</button>
+          <button type="button" id="inline-code-back-btn" class="sm" style="width:100%;">Use a different email</button>
+        </form>
       </div>
 
       <div id="account-signedin-box" class="stack hidden" style="gap:10px;margin-bottom:10px;">
@@ -187,7 +203,6 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
           </div>
           <span class="badge ok">Signed in</span>
         </div>
-        <div id="signedin-saved-slot"></div>
         <form id="create-ws-form" class="card" style="background:var(--surface-2);">
           <h2><span class="h2-title">${svgIcon('plus', 15, 'ic')} Create Workspace</span></h2>
           <div class="edit-fields-grid" style="margin-bottom:10px;">
@@ -196,6 +211,28 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
           </div>
           <button type="submit" id="create-ws-btn" class="primary" style="width:100%;">Create Workspace</button>
         </form>
+        <section id="workspaces-section" class="card" style="background:var(--surface-2);">
+          <h2>
+            <span class="h2-title">${svgIcon('shield', 15, 'ic')} Your Workspaces</span>
+            <span id="workspaces-count" class="badge">0</span>
+          </h2>
+          <div id="workspaces-dg-controls"></div>
+          <div id="workspaces-dg-bulk"></div>
+          <div class="table-wrap">
+            <table class="mobile-cards">
+              <thead>
+                <tr>
+                  <th style="width:28px;"><input type="checkbox" id="workspaces-sel-all" class="dg-chk" aria-label="Select all matching workspaces" /></th>
+                  <th class="sortable" data-sort-table="workspaces" data-sort-key="workspaceName">Workspace</th>
+                  <th class="sortable" data-sort-table="workspaces" data-sort-key="role">Role</th>
+                  <th style="text-align:right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="workspaces-tbody"></tbody>
+            </table>
+          </div>
+          <div id="workspaces-dg-pager"></div>
+        </section>
       </div>
 
       <details id="advanced-auth-details" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">

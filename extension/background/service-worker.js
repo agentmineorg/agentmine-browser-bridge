@@ -1234,8 +1234,8 @@ function connectCloudRelay() {
       cloudReconnectAttempts = 0;
       updateBadge();
       broadcastPopupUpdate();
-      // Chrome MV3 Service Worker idle timer is 30s; sending 'ping' every 20s keeps
-      // both the Service Worker and WebSocket alive while Cloudflare DO auto-responds 'pong' in hibernation.
+      // Keep WebSocket warm while minimizing wakeups on Android (fewer CPU/RAM spikes -> fewer background tab evictions).
+      const isMobileUa = /Android|Mobile|iPhone|iPad/i.test(globalThis.navigator?.userAgent || '');
       if (cloudHeartbeatTimer) clearInterval(cloudHeartbeatTimer);
       cloudHeartbeatTimer = setInterval(() => {
         if (cloudWs === ws && ws.readyState === WebSocket.OPEN) {
@@ -1245,9 +1245,9 @@ function connectCloudRelay() {
             // Close handler will reconnect
           }
         }
-      }, 20_000);
+      }, isMobileUa ? 26_000 : 20_000);
       try {
-        chrome.alarms?.create(RELAY_ALARM_NAME, { periodInMinutes: 0.5 });
+        chrome.alarms?.create(RELAY_ALARM_NAME, { periodInMinutes: isMobileUa ? 3 : 1 });
       } catch {
         // ignore
       }
@@ -1348,7 +1348,10 @@ function connectCloudRelay() {
 
 chrome.alarms?.onAlarm.addListener(async (alarm) => {
   if (alarm?.name !== RELAY_ALARM_NAME) return;
-  await loadState();
+  // Avoid redundant storage reads when service worker is already warm in memory
+  if (!state.cloudRelay?.browserToken) {
+    await loadState();
+  }
   if (!state.cloudRelay?.enabled || !state.cloudRelay?.browserToken) {
     chrome.alarms?.clear(RELAY_ALARM_NAME)?.catch?.(() => {});
     return;
@@ -2380,6 +2383,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         await chrome.storage.local.set({ [AI_CONFIG_KEY]: msg.config || {} });
+        sendResponse({ ok: true });
+        return;
+      }
+
+      case 'abb_return_to_extension': {
+        const senderUrl = String(sender?.url || sender?.tab?.url || '');
+        const extOrigin = chrome.runtime.getURL('');
+        const authTabId = sender?.tab?.id;
+        const trustedAuth =
+          senderUrl.startsWith('https://auth.agentmine.org/') ||
+          /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(senderUrl);
+        if (!trustedAuth || !Number.isInteger(authTabId)) {
+          sendResponse({ ok: false });
+          return;
+        }
+        try {
+          const extTabs = await chrome.tabs.query({ url: `${extOrigin}popup/popup.html*` });
+          if (extTabs[0]?.id) {
+            await chrome.tabs.update(extTabs[0].id, { active: true }).catch(() => {});
+          }
+          await chrome.tabs.remove(authTabId).catch(() => {});
+        } catch {}
         sendResponse({ ok: true });
         return;
       }

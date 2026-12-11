@@ -153,6 +153,27 @@ export async function updateWorkspaceNameInDirectory(env, workspaceId, workspace
     .run();
 }
 
+export async function deleteWorkspaceMembership(env, workspaceId, userId) {
+  if (!env?.AUTH_DB || !workspaceId || !userId) return 0;
+  const res = await env.AUTH_DB.prepare(
+    'DELETE FROM workspace_memberships WHERE workspace_id = ? AND user_id = ?'
+  )
+    .bind(String(workspaceId).toLowerCase(), userId)
+    .run();
+  return Number(res?.meta?.changes || 0);
+}
+
+export async function bulkDeleteWorkspaceMemberships(env, workspaceIds, userId) {
+  if (!env?.AUTH_DB || !userId || !Array.isArray(workspaceIds) || workspaceIds.length === 0) return 0;
+  let deleted = 0;
+  for (const rawId of workspaceIds.slice(0, 100)) {
+    const wsId = String(rawId || '').trim().toLowerCase();
+    if (!wsId) continue;
+    deleted += await deleteWorkspaceMembership(env, wsId, userId);
+  }
+  return deleted;
+}
+
 export async function revokeUserSession(env, request) {
   if (!env?.AUTH_DB) return;
   const raw = extractUserSessionToken(request);

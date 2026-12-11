@@ -13,7 +13,9 @@ import { renderConsoleHtml } from './console-html.js';
 import {
   AUTH_ORIGIN,
   buildBridgeCors,
+  bulkDeleteWorkspaceMemberships,
   clearSessionCookieHeader,
+  deleteWorkspaceMembership,
   getUserWorkspaceMembership,
   listUserWorkspaces,
   resolveAuthenticatedUser,
@@ -692,6 +694,18 @@ export default {
       );
     }
 
+    // Bulk delete / leave workspaces from the signed-in user's AgentMine account directory
+    if (pathname === '/api/v1/me/workspaces/bulk-delete' && request.method === 'POST') {
+      const auth = await resolveAuthenticatedUser(env, request);
+      if (!auth) return json({ ok: false, error: 'Sign in first.' }, 401, 0, request);
+      let body = {};
+      try { body = await request.json(); } catch {}
+      const ids = Array.isArray(body.workspaceIds) ? body.workspaceIds : [];
+      const deleted = await bulkDeleteWorkspaceMemberships(env, ids, auth.user.id);
+      const workspaces = await listUserWorkspaces(env, auth.user.id);
+      return json({ ok: true, deleted, workspaces }, 200, 0, request);
+    }
+
     if (pathname === '/api/health' && request.method === 'GET') {
       return json({
         ok: true,
@@ -780,6 +794,15 @@ export default {
           }
           verifiedUser = { user: userAuth.user, role: membership.role };
         }
+      }
+      // Single workspace delete / remove from signed-in user's account
+      if (subPath === '' && request.method === 'DELETE') {
+        if (!verifiedUser) {
+          return json({ ok: false, error: 'Sign in with your AgentMine account to delete a workspace.' }, 401, 0, request);
+        }
+        await deleteWorkspaceMembership(env, targetWsId, verifiedUser.user.id);
+        const workspaces = await listUserWorkspaces(env, verifiedUser.user.id);
+        return json({ ok: true, deleted: targetWsId, workspaces }, 200, 0, request);
       }
       const res = await forwardToWorkspaceDo(request, env, targetWsId, null, verifiedUser);
       // Keep workspace directory name in sync after rename
