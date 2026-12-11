@@ -201,6 +201,27 @@ function attachScrollChrome({
   };
   const ctrl = createScrollChromeController({ downThreshold, upThreshold, pinTopPx });
   let ticking = false;
+  const topBar = doc.querySelector?.(".ui-top-bar");
+  let appliedFixedTop = false;
+  if (topBar && doc.documentElement?.style) {
+    const h = Math.round(topBar.getBoundingClientRect?.().height || 0);
+    if (h >= 28 && h <= 72) {
+      doc.documentElement.style.setProperty("--ui-topbar-h", `${h}px`);
+    }
+    doc.body.classList.add("ui-fixed-topbar");
+    appliedFixedTop = true;
+  }
+  const syncBottomNavHeight = () => {
+    const bNav = doc.querySelector?.(".ui-bottom-nav");
+    if (bNav && doc.documentElement?.style) {
+      const bh = Math.round(bNav.getBoundingClientRect?.().height || 0);
+      if (bh >= 40 && bh <= 96) {
+        doc.documentElement.style.setProperty("--ui-bottom-nav-h", `${bh}px`);
+      }
+    }
+  };
+  syncBottomNavHeight();
+  win.addEventListener("resize", syncBottomNavHeight, { passive: true });
   const isInputFocused = () => {
     const tag = doc.activeElement?.tagName;
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
@@ -220,10 +241,18 @@ function attachScrollChrome({
     }
   };
   win.addEventListener("scroll", onScroll, { passive: true });
-  return () => {
-    win.removeEventListener("scroll", onScroll);
+  const reveal = () => {
+    ctrl.reset(win.scrollY || doc.documentElement.scrollTop || 0);
     doc.body.classList.remove("ui-chrome-hidden");
   };
+  const detach = () => {
+    win.removeEventListener("scroll", onScroll);
+    win.removeEventListener("resize", syncBottomNavHeight);
+    doc.body.classList.remove("ui-chrome-hidden");
+    if (appliedFixedTop) doc.body.classList.remove("ui-fixed-topbar");
+  };
+  detach.reveal = reveal;
+  return detach;
 }
 function wireUiShell({
   doc = globalThis.document,
@@ -301,18 +330,44 @@ function wireUiShell({
   const detachScroll = enableScrollChrome ? attachScrollChrome({
     win,
     doc,
-    isPaused: () => Boolean(popover && !popover.classList.contains("hidden"))
+    isPaused: () => Boolean(
+      popover && !popover.classList.contains("hidden") || doc.querySelector?.('.modal-backdrop:not(.hidden), [role="dialog"]:not(.hidden)')
+    )
   }) : () => {
   };
+  let lastTapTab = null;
+  let lastTapAt = 0;
+  const onNavTabClick = (e) => {
+    const tabBtn = e.target?.closest?.('[data-tab], .bottom-tab, .ui-subtab, button[role="tab"]');
+    if (!tabBtn) return;
+    if (!tabBtn.closest?.(".ui-bottom-nav, .ui-subtab-bar")) return;
+    if (typeof detachScroll.reveal === "function") detachScroll.reveal();
+    else doc.body.classList.remove("ui-chrome-hidden");
+    const now = Date.now();
+    const isAlreadyActive = tabBtn.classList.contains("active") || tabBtn.getAttribute("aria-selected") === "true";
+    const isDoubleTap = lastTapTab === tabBtn && now - lastTapAt < 420;
+    lastTapTab = tabBtn;
+    lastTapAt = now;
+    const y = win?.scrollY || doc.documentElement?.scrollTop || 0;
+    if ((isAlreadyActive || isDoubleTap) && y > 24 && typeof win?.scrollTo === "function") {
+      win.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+  doc.addEventListener("click", onNavTabClick, true);
   return {
     getPrefs: () => ({ ...prefs }),
     setPrefs: (patch) => {
       prefs = normalizePrefs({ ...prefs, ...patch });
       sync(true);
     },
+    revealChrome: () => {
+      if (typeof detachScroll.reveal === "function") detachScroll.reveal();
+      else doc.body.classList.remove("ui-chrome-hidden");
+    },
     destroy() {
       menuBtn?.removeEventListener("click", onMenuClick);
       doc.removeEventListener("click", onDocClick);
+      doc.removeEventListener("click", onNavTabClick, true);
       detachSwipe();
       detachScroll();
     }
@@ -2122,8 +2177,10 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     for (const b of pg.pageRows) {
       const isEditing = isAdmin && editingState.browserId === b.id;
       const isThis = thisBrowserId && b.id === thisBrowserId;
+      const devSummary = b.device?.summary ? b.device.summary + (b.device.extVersion ? " \xB7 v" + b.device.extVersion : "") : "";
+      const wsIdText = overview?.workspace?.id || "";
       rows.push(
-        '<tr><td class="' + (isAdmin ? "td-chk" : "td-chk-empty") + '">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? " checked" : "") + " />" : "") + '</td><td class="td-primary"><div class="cell-name">' + esc(b.name) + (isThis ? ' <span class="badge info">this browser</span>' : "") + (b.revoked_at ? ' <span class="badge err">revoked</span>' : "") + '</div><div class="cell-sub"><code>' + esc(b.token_prefix || "") + '</code></div></td><td data-label="Status"><span class="badge ' + (b.online ? "ok" : "") + '">' + (b.online ? "ONLINE" : "offline") + '</span></td><td data-label="Last Seen" title="' + esc(b.last_seen_at || "") + '">' + esc(fmtLocalDateTime(b.last_seen_at)) + '</td><td class="td-full"><div class="actions-bar"><div class="actions-safe">' + (!isAdmin ? "" : '<button type="button" class="sm" data-edit-browser="' + esc(b.id) + '">' + (isEditing ? "Close" : "Edit") + "</button>") + (isThis ? '<button type="button" class="sm" data-reconnect-browser="1" title="Reconnect this browser to the relay">Reconnect</button>' : "") + '</div><div class="actions-danger">' + (!isAdmin ? "" : b.revoked_at ? '<button type="button" class="ok-btn sm" data-reactivate-browser="' + esc(b.id) + '">Reactivate</button><button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">Delete</button>' : '<button type="button" class="danger sm" data-revoke-browser="' + esc(b.id) + '">Revoke</button>') + "</div></div></td></tr>"
+        '<tr><td class="' + (isAdmin ? "td-chk" : "td-chk-empty") + '">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? " checked" : "") + " />" : "") + '</td><td class="td-primary"><div class="cell-name">' + esc(b.name) + (isThis ? ' <span class="badge info">this browser</span>' : "") + (b.revoked_at ? ' <span class="badge err">revoked</span>' : "") + "</div>" + (devSummary ? '<div class="cell-sub">' + esc(devSummary) + "</div>" : "") + '<div class="cell-sub">Browser ID: <code>' + esc(b.id || "") + "</code>" + (wsIdText ? " \xB7 Workspace: <code>" + esc(wsIdText) + "</code>" : "") + '</div></td><td data-label="Status"><span class="badge ' + (b.online ? "ok" : "") + '">' + (b.online ? "ONLINE" : "offline") + '</span></td><td data-label="Last Seen" title="' + esc(b.last_seen_at || "") + '">' + esc(fmtLocalDateTime(b.last_seen_at)) + '</td><td class="td-full"><div class="actions-bar"><div class="actions-safe">' + (!isAdmin ? "" : '<button type="button" class="sm" data-edit-browser="' + esc(b.id) + '">' + (isEditing ? "Close" : "Edit") + "</button>") + (isThis ? '<button type="button" class="sm" data-reconnect-browser="1" title="Reconnect this browser to the relay">Reconnect</button>' : "") + '</div><div class="actions-danger">' + (!isAdmin ? "" : b.revoked_at ? '<button type="button" class="ok-btn sm" data-reactivate-browser="' + esc(b.id) + '">Reactivate</button><button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">Delete</button>' : '<button type="button" class="danger sm" data-revoke-browser="' + esc(b.id) + '">Revoke</button>') + "</div></div></td></tr>"
       );
       if (isEditing) {
         rows.push(

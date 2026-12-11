@@ -97,7 +97,8 @@ export class WorkspaceRelayDO {
           created_by TEXT NOT NULL,
           created_at TEXT NOT NULL,
           last_seen_at TEXT DEFAULT NULL,
-          revoked_at TEXT DEFAULT NULL
+          revoked_at TEXT DEFAULT NULL,
+          device_meta_json TEXT DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS policies (
           domain TEXT PRIMARY KEY,
@@ -121,6 +122,11 @@ export class WorkspaceRelayDO {
           detail TEXT DEFAULT ''
         );
       `);
+      try {
+        this.ctx.storage.sql.exec("ALTER TABLE browsers ADD COLUMN device_meta_json TEXT DEFAULT ''");
+      } catch {
+        // column already exists
+      }
     };
 
     if (typeof this.ctx?.blockConcurrencyWhile === 'function') {
@@ -129,6 +135,61 @@ export class WorkspaceRelayDO {
       });
     } else {
       initSchema();
+    }
+  }
+
+  _parseDeviceMeta(rawParam = '', userAgent = '') {
+    let parsed = null;
+    if (rawParam) {
+      try {
+        const obj = JSON.parse(rawParam);
+        if (obj && typeof obj === 'object') {
+          parsed = {
+            os: String(obj.os || '').slice(0, 32),
+            arch: String(obj.arch || '').slice(0, 24),
+            formFactor: String(obj.formFactor || '').slice(0, 24),
+            browser: String(obj.browser || '').slice(0, 40),
+            deviceModel: String(obj.deviceModel || '').slice(0, 48),
+            extVersion: String(obj.extVersion || '').slice(0, 24),
+            timezone: String(obj.timezone || '').slice(0, 48),
+            summary: String(obj.summary || '').slice(0, 120),
+          };
+        }
+      } catch {}
+    }
+    if (!parsed && userAgent) {
+      const ua = String(userAgent);
+      let os = 'Unknown OS';
+      if (/Android/i.test(ua)) os = 'Android';
+      else if (/Windows/i.test(ua)) os = 'Windows';
+      else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+      else if (/CrOS/i.test(ua)) os = 'ChromeOS';
+      else if (/Linux/i.test(ua)) os = 'Linux';
+      const isMobile = /Android|Mobile|iPhone|iPad/i.test(ua);
+      const formFactor = isMobile ? 'Mobile' : 'Desktop';
+      let browser = 'Chrome';
+      const edg = /Edg(?:A|iOS)?\/(\d+)/.exec(ua);
+      const fx = /Firefox\/(\d+)/.exec(ua);
+      const chr = /Chrome\/(\d+)/.exec(ua);
+      if (edg) browser = `Edge ${edg[1]}`;
+      else if (fx) browser = `Firefox ${fx[1]}`;
+      else if (chr) browser = `Chrome ${chr[1]}`;
+      let deviceModel = '';
+      const am = /Android\s+[\d.]+;\s*([^;)]+?)(?:\s+Build\/|[;)])/i.exec(ua);
+      if (am && am[1] && !/^K$/i.test(am[1].trim())) deviceModel = am[1].trim().slice(0, 40);
+      const summary = [deviceModel ? `${deviceModel} (${os})` : `${os} ${formFactor}`, browser].filter(Boolean).join(' · ');
+      parsed = { os, arch: '', formFactor, browser, deviceModel, extVersion: '', timezone: '', summary };
+    }
+    return parsed;
+  }
+
+  _decodeDeviceMeta(rawJson = '') {
+    if (!rawJson) return null;
+    try {
+      const obj = JSON.parse(rawJson);
+      return obj && typeof obj === 'object' ? obj : null;
+    } catch {
+      return null;
     }
   }
 
@@ -386,13 +447,14 @@ export class WorkspaceRelayDO {
 
     if (toolName === 'browser_list_browsers') {
       const connected = this._listConnectedBrowserSockets();
-      const rows = this._sqlAll('SELECT id, name, created_at, last_seen_at FROM browsers WHERE revoked_at IS NULL ORDER BY created_at DESC');
+      const rows = this._sqlAll('SELECT id, name, created_at, last_seen_at, device_meta_json FROM browsers WHERE revoked_at IS NULL ORDER BY created_at DESC');
       const connectedIds = new Set(connected.map((c) => c.browserId));
       const browsers = rows.map((r) => ({
         browserId: r.id,
         name: r.name,
         online: connectedIds.has(r.id),
         lastSeenAt: r.last_seen_at,
+        device: this._decodeDeviceMeta(r.device_meta_json),
       }));
       this._recordAudit({ actor: principal, method: toolName, status: 'ok', detail: `${browsers.length} browsers (${connected.length} online)` });
       return {
@@ -649,10 +711,24 @@ export class WorkspaceRelayDO {
 
     const url = new URL(request.url);
     const browserLabel = (url.searchParams.get('browserName') || auth.browser.name || 'Browser').slice(0, 80);
+    const deviceMeta = this._parseDeviceMeta(url.searchParams.get('deviceMeta'), request.headers.get('User-Agent') || '');
+    if (deviceMeta) {
+      try {
+        this.ctx.storage.sql.exec(
+          'UPDATE browsers SET device_meta_json = ?, last_seen_at = ? WHERE id = ?',
+          JSON.stringify(deviceMeta),
+          new Date().toISOString(),
+          auth.browser.id
+        );
+      } catch {
+        // non-fatal
+      }
+    }
     const attachment = {
       browserId: auth.browser.id,
       browserName: browserLabel,
       workspaceId,
+      device: deviceMeta,
       connectedAt: new Date().toISOString(),
     };
 
@@ -856,9 +932,16 @@ export class WorkspaceRelayDO {
         }));
         const connectedSet = new Set(this._listConnectedBrowserSockets().map((c) => c.browserId));
         const browsers = this._sqlAll(
-          'SELECT id, name, token_prefix, created_by, created_at, last_seen_at, revoked_at FROM browsers ORDER BY created_at DESC'
+          'SELECT id, name, token_prefix, created_by, created_at, last_seen_at, revoked_at, device_meta_json FROM browsers ORDER BY created_at DESC'
         ).map((b) => ({
-          ...b,
+          id: b.id,
+          name: b.name,
+          token_prefix: b.token_prefix,
+          created_by: b.created_by,
+          created_at: b.created_at,
+          last_seen_at: b.last_seen_at,
+          revoked_at: b.revoked_at,
+          device: this._decodeDeviceMeta(b.device_meta_json),
           online: connectedSet.has(b.id) && !b.revoked_at,
         }));
         const audit = this._sqlAll('SELECT * FROM audit_events ORDER BY id DESC LIMIT 50');

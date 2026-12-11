@@ -1756,11 +1756,16 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     for (const b of pg.pageRows) {
       const isEditing = isAdmin && editingState.browserId === b.id;
       const isThis = thisBrowserId && b.id === thisBrowserId;
+      const devSummary = b.device?.summary
+        ? b.device.summary + (b.device.extVersion ? ' · v' + b.device.extVersion : '')
+        : '';
+      const wsIdText = overview?.workspace?.id || '';
       rows.push(
         '<tr>' +
         '<td class="' + (isAdmin ? 'td-chk' : 'td-chk-empty') + '">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? ' checked' : '') + ' />' : '') + '</td>' +
         '<td class="td-primary"><div class="cell-name">' + esc(b.name) + (isThis ? ' <span class="badge info">this browser</span>' : '') + (b.revoked_at ? ' <span class="badge err">revoked</span>' : '') + '</div>' +
-        '<div class="cell-sub"><code>' + esc(b.token_prefix || '') + '</code></div></td>' +
+        (devSummary ? '<div class="cell-sub">' + esc(devSummary) + '</div>' : '') +
+        '<div class="cell-sub">Browser ID: <code>' + esc(b.id || '') + '</code>' + (wsIdText ? ' · Workspace: <code>' + esc(wsIdText) + '</code>' : '') + '</div></td>' +
         '<td data-label="Status"><span class="badge ' + (b.online ? 'ok' : '') + '">' + (b.online ? 'ONLINE' : 'offline') + '</span></td>' +
         '<td data-label="Last Seen" title="' + esc(b.last_seen_at || '') + '">' + esc(fmtLocalDateTime(b.last_seen_at)) + '</td>' +
         '<td class="td-full"><div class="actions-bar">' +

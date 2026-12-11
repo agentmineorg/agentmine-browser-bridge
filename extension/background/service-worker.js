@@ -1144,12 +1144,93 @@ chrome.downloads.onChanged.addListener(async (delta) => {
 
 // --- Cloud Relay Outbound WebSocket (bridge.agentmine.org) ---
 
-function buildRelayWsUrl() {
+let cachedDeviceProfile = null;
+
+async function detectDeviceProfile() {
+  if (cachedDeviceProfile) return cachedDeviceProfile;
+  const ua = String(globalThis.navigator?.userAgent || '');
+  const uad = globalThis.navigator?.userAgentData || null;
+  let plat = { os: '', arch: '' };
+  try {
+    if (typeof chrome?.runtime?.getPlatformInfo === 'function') {
+      plat = (await chrome.runtime.getPlatformInfo()) || {};
+    }
+  } catch {}
+  const osMap = {
+    linux: 'Linux',
+    android: 'Android',
+    win: 'Windows',
+    mac: 'macOS',
+    cros: 'ChromeOS',
+    openbsd: 'OpenBSD',
+  };
+  let os = osMap[String(plat.os || '').toLowerCase()] || '';
+  if (!os) {
+    if (/Android/i.test(ua)) os = 'Android';
+    else if (/Windows/i.test(ua)) os = 'Windows';
+    else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+    else if (/CrOS/i.test(ua)) os = 'ChromeOS';
+    else if (/Linux/i.test(ua)) os = 'Linux';
+    else os = String(uad?.platform || 'Unknown OS');
+  }
+  const arch = String(plat.arch || '').replace(/_/g, '-');
+  const isMobile = Boolean(uad?.mobile) || /Android|Mobile|iPhone|iPad/i.test(ua);
+  const formFactor = isMobile ? 'Mobile' : 'Desktop';
+
+  let browser = 'Chrome';
+  const edg = /Edg(?:A|iOS)?\/(\d+)/.exec(ua);
+  const fx = /Firefox\/(\d+)/.exec(ua);
+  const opr = /OPR\/(\d+)/.exec(ua);
+  const chr = /Chrome\/(\d+)/.exec(ua);
+  if (edg) browser = `Edge ${edg[1]}`;
+  else if (fx) browser = `Firefox ${fx[1]}`;
+  else if (opr) browser = `Opera ${opr[1]}`;
+  else if (chr) browser = `Chrome ${chr[1]}`;
+
+  let deviceModel = '';
+  const androidModel = /Android\s+[\d.]+;\s*([^;)]+?)(?:\s+Build\/|[;)])/i.exec(ua);
+  if (androidModel && androidModel[1] && !/^K$/i.test(androidModel[1].trim())) {
+    deviceModel = androidModel[1].trim().slice(0, 40);
+  }
+  const extVersion = String(chrome?.runtime?.getManifest?.()?.version || '2.4.7');
+  let timezone = '';
+  try {
+    timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch {}
+  const summaryParts = [
+    deviceModel ? `${deviceModel} (${os})` : `${os} ${formFactor}`,
+    arch ? arch : '',
+    browser,
+  ].filter(Boolean);
+  const summary = summaryParts.join(' · ');
+  const suggestedName = `${browser.split(' ')[0]} · ${deviceModel || `${os} ${formFactor}`}`.slice(0, 64);
+
+  cachedDeviceProfile = {
+    os,
+    arch,
+    formFactor,
+    browser,
+    deviceModel,
+    extVersion,
+    timezone,
+    summary,
+    suggestedName,
+  };
+  return cachedDeviceProfile;
+}
+
+function buildRelayWsUrl(deviceProfile = cachedDeviceProfile) {
   const origin = String(state.cloudRelay.relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
   const wsOrigin = origin.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
   const token = state.cloudRelay.browserToken || '';
-  const name = state.cloudRelay.browserName || 'Browser';
-  return `${wsOrigin}/ws/extension?token=${encodeURIComponent(token)}&browserName=${encodeURIComponent(name)}`;
+  const name = state.cloudRelay.browserName || deviceProfile?.suggestedName || 'Browser';
+  let url = `${wsOrigin}/ws/extension?token=${encodeURIComponent(token)}&browserName=${encodeURIComponent(name)}`;
+  if (deviceProfile) {
+    try {
+      url += `&deviceMeta=${encodeURIComponent(JSON.stringify(deviceProfile))}`;
+    } catch {}
+  }
+  return url;
 }
 
 async function applySyncedAdminPolicies(policies = {}) {
@@ -1211,7 +1292,7 @@ function disconnectCloudRelay() {
   if (wasActive) broadcastPopupUpdate();
 }
 
-function connectCloudRelay() {
+async function connectCloudRelay() {
   if (!state.cloudRelay?.enabled || !state.cloudRelay?.browserToken) {
     disconnectCloudRelay();
     return;
@@ -1219,8 +1300,12 @@ function connectCloudRelay() {
   if (cloudWs && (cloudWs.readyState === WebSocket.OPEN || cloudWs.readyState === WebSocket.CONNECTING)) {
     return;
   }
+  const deviceProfile = await detectDeviceProfile().catch(() => null);
+  if (cloudWs && (cloudWs.readyState === WebSocket.OPEN || cloudWs.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
   try {
-    const ws = new WebSocket(buildRelayWsUrl());
+    const ws = new WebSocket(buildRelayWsUrl(deviceProfile));
     cloudWs = ws;
     cloudLastError = null;
 
@@ -2473,10 +2558,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             state.cloudRelay = { ...state.cloudRelay, ...existingSaved, enabled: true };
           } else {
             try {
+              const prof = await detectDeviceProfile().catch(() => null);
+              const defaultPairName =
+                state.cloudRelay.browserName && !/^(my browser|chrome browser|browser)$/i.test(state.cloudRelay.browserName.trim())
+                  ? state.cloudRelay.browserName
+                  : prof?.suggestedName || 'Chrome Browser';
               const brRes = await fetch(`${relayOrigin}/api/v1/workspaces/${encodeURIComponent(firstWs.workspaceId)}/browsers`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rawSes}` },
-                body: JSON.stringify({ name: state.cloudRelay.browserName || 'Chrome Browser' }),
+                body: JSON.stringify({ name: defaultPairName }),
               });
               const brData = await brRes.json().catch(() => ({}));
               if (brRes.ok && brData?.browser?.token) {
