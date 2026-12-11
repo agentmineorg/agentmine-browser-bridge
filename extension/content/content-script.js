@@ -183,7 +183,9 @@
     if (alt && alt.trim()) return alt.trim();
 
     const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-    return text.slice(0, 140);
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    const maxLen = role === 'article' ? 500 : 160;
+    return text.slice(0, maxLen);
   }
 
   function isSecretLikeElement(el) {
@@ -689,8 +691,11 @@
       const node = {
         refId,
         role,
-        name: name.slice(0, 140),
+        name: name.slice(0, role === 'article' ? 500 : 160),
       };
+      if (role === 'link' && el.href && /^https?:\/\//i.test(String(el.href))) {
+        node.href = String(el.href).slice(0, 260);
+      }
 
       if (el.hasAttribute('placeholder')) {
         node.placeholder = el.getAttribute('placeholder');
