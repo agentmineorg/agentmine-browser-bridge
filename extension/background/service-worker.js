@@ -2475,6 +2475,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         broadcastPopupUpdate();
         sendResponse({ ok: true, account: state.account });
+        // If handoff came from a temporary auth.agentmine.org login tab, focus any open Extension tab and close the auth tab cleanly!
+        const authTabId = sender?.tab?.id;
+        const fromAuthTab = Number.isInteger(authTabId) && senderUrl.startsWith('https://auth.agentmine.org/');
+        if (fromAuthTab) {
+          setTimeout(async () => {
+            try {
+              const extTabs = await chrome.tabs.query({ url: `${extOrigin}popup/popup.html*` });
+              if (extTabs[0]?.id) {
+                await chrome.tabs.update(extTabs[0].id, { active: true }).catch(() => {});
+              }
+              await chrome.tabs.remove(authTabId).catch(() => {});
+            } catch {}
+          }, 150);
+        }
         return;
       }
 

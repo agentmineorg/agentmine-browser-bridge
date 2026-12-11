@@ -682,11 +682,39 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       });
     }
   }
-  function startAccountSignIn() {
+  async function startAccountSignIn() {
     const redirect = encodeURIComponent(getApiOrigin() + "/console");
     const uiParam = encodeURIComponent(buildUiQueryParam());
     if (isExt) {
-      const target = AUTH_ORIGIN + "/login?client=extension&redirect=" + redirect + "&ui=" + uiParam;
+      const btn = $("account-signin-btn");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(AUTH_ORIGIN + "/api/v1/auth/extension-session", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label: "Browser Bridge Extension" })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.ok && data?.sessionToken) {
+          const handoff = await sendBg({
+            type: "abb_account_set_session",
+            sessionToken: data.sessionToken,
+            user: data.user || null,
+            workspaces: Array.isArray(data.workspaces) ? data.workspaces : []
+          });
+          if (handoff?.ok) {
+            manualAddWsOpen = false;
+            await reloadAll();
+            showBanner("ok", "Signed in as " + (data.user?.name || data.user?.email || "AgentMine User") + ".", 3e3);
+            if (btn) btn.disabled = false;
+            return;
+          }
+        }
+      } catch {
+      }
+      if (btn) btn.disabled = false;
+      const target = AUTH_ORIGIN + "/login?client=extension&auto=1&redirect=" + redirect + "&ui=" + uiParam;
       if (chrome.tabs?.create) chrome.tabs.create({ url: target });
       else window.open(target, "_blank", "noopener");
     } else {
