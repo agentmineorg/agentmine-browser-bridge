@@ -647,8 +647,9 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     if (signedIn) {
       renderWorkspacesTable();
     }
+    $("advanced-auth-details")?.classList.toggle("hidden", signedIn);
     if ($("advanced-auth-summary")) {
-      $("advanced-auth-summary").textContent = signedIn ? "Advanced: Join Workspace" : isExt ? "Advanced: Join Workspace or Local Mode" : "Advanced: Join Workspace";
+      $("advanced-auth-summary").textContent = isExt ? "Advanced: Join Workspace or Local Mode" : "Advanced: Join Workspace";
     }
     $("local-only-row")?.classList.toggle("hidden", signedIn);
     if ($("login-form-title")) {
@@ -893,11 +894,16 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     }
     const deleteWorkspaces = async (ids) => {
       if (!ids.length) return;
-      if (accountUser) {
-        if (ids.length === 1) {
-          await api("/api/v1/workspaces/" + encodeURIComponent(ids[0]), { method: "DELETE" });
-        } else {
-          await api("/api/v1/me/workspaces/bulk-delete", { method: "POST", body: JSON.stringify({ workspaceIds: ids }) });
+      const accountIds = ids.filter((id) => accountWorkspaces.some((w) => w.workspaceId === id));
+      if (accountUser && accountIds.length > 0) {
+        try {
+          if (accountIds.length === 1) {
+            await api("/api/v1/workspaces/" + encodeURIComponent(accountIds[0]), { method: "DELETE" });
+          } else {
+            await api("/api/v1/me/workspaces/bulk-delete", { method: "POST", body: JSON.stringify({ workspaceIds: accountIds }) });
+          }
+        } catch (err) {
+          if (err.status !== 403 && err.status !== 404) throw err;
         }
       }
       for (const id of ids) {
@@ -984,11 +990,12 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       const isEditing = editingState.workspaceId === w.workspaceId;
       const checked = st.selected.has(w.workspaceId) ? " checked" : "";
       const activeBadge = w.active ? ' <span class="badge ok">active</span>' : "";
-      const canRename = w.role === "owner" || w.role === "admin";
+      const localOnlyBadge = !w.fromAccount ? ' <span class="badge warn">browser only</span>' : "";
+      const canRename = w.fromAccount && (w.role === "owner" || w.role === "admin");
       const safeBtns = '<button type="button" class="sm' + (w.active ? " ok-btn" : " primary") + '" data-open-ws="' + esc(w.workspaceId) + '">' + (w.active ? "Current" : "Open") + "</button>" + (canRename ? '<button type="button" class="sm" data-edit-ws="' + esc(w.workspaceId) + '">Edit</button>' : "");
       const dangerBtns = '<button type="button" class="sm danger" data-delete-ws="' + esc(w.workspaceId) + '">Delete</button>';
       rows.push(
-        '<tr><td class="td-chk"><input type="checkbox" class="dg-chk" data-sel-ws="' + esc(w.workspaceId) + '"' + checked + ' /></td><td class="td-primary"><div class="cell-name">' + esc(w.workspaceName) + activeBadge + '</div><div class="cell-sub"><code>' + esc(w.workspaceId) + '</code></div></td><td data-label="Role"><span class="badge">' + esc(w.role) + '</span></td><td class="td-full"><div class="actions-bar"><div class="actions-safe">' + safeBtns + '</div><div class="actions-danger">' + dangerBtns + "</div></div></td></tr>"
+        '<tr><td class="td-chk"><input type="checkbox" class="dg-chk" data-sel-ws="' + esc(w.workspaceId) + '"' + checked + ' /></td><td class="td-primary"><div class="cell-name">' + esc(w.workspaceName) + activeBadge + localOnlyBadge + '</div><div class="cell-sub"><code>' + esc(w.workspaceId) + '</code></div></td><td data-label="Role"><span class="badge">' + esc(w.role) + '</span></td><td class="td-full"><div class="actions-bar"><div class="actions-safe">' + safeBtns + '</div><div class="actions-danger">' + dangerBtns + "</div></div></td></tr>"
       );
       if (isEditing) {
         rows.push(
