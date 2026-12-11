@@ -805,6 +805,14 @@ export default {
       // Use shared user session if caller did not supply a workspace-scoped abb_* token
       if (!bearer || bearer.startsWith('am_ses_')) {
         const userAuth = await resolveAuthenticatedUser(env, request);
+        if (!userAuth && bearer && bearer.startsWith('am_ses_')) {
+          return json(
+            { ok: false, code: 'SESSION_EXPIRED', error: 'Your AgentMine session expired. Please sign in again.' },
+            401,
+            0,
+            request
+          );
+        }
         if (userAuth) {
           const membership = await getUserWorkspaceMembership(env, targetWsId, userAuth.user.id);
           if (!membership) {

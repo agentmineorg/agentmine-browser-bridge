@@ -2399,11 +2399,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         try {
-          const extTabs = await chrome.tabs.query({ url: `${extOrigin}popup/popup.html*` });
-          if (extTabs[0]?.id) {
-            await chrome.tabs.update(extTabs[0].id, { active: true }).catch(() => {});
+          if (msg.inTab) {
+            await chrome.tabs.update(authTabId, { url: `${extOrigin}popup/popup.html?tab=1` });
+          } else {
+            const extTabs = await chrome.tabs.query({ url: `${extOrigin}popup/popup.html*` });
+            if (extTabs[0]?.id) {
+              await chrome.tabs.update(extTabs[0].id, { active: true }).catch(() => {});
+            }
+            await chrome.tabs.remove(authTabId).catch(() => {});
           }
-          await chrome.tabs.remove(authTabId).catch(() => {});
         } catch {}
         sendResponse({ ok: true });
         return;

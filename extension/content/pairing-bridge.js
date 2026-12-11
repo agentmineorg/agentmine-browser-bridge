@@ -169,7 +169,7 @@
         origin === 'https://auth.agentmine.org' ||
         /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
       if (!trustedAuth) return;
-      chrome.runtime.sendMessage({ type: 'abb_return_to_extension' }).catch(() => {});
+      chrome.runtime.sendMessage({ type: 'abb_return_to_extension', inTab: Boolean(msg.inTab) }).catch(() => {});
       return;
     }
 

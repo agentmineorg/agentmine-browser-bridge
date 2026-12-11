@@ -483,14 +483,19 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       if (res.ok && data?.authenticated && data?.user) {
         accountUser = data.user;
         accountWorkspaces = Array.isArray(data.workspaces) ? data.workspaces : [];
-        return true;
+        return 'ok';
+      }
+      if (res.ok && data?.authenticated === false) {
+        accountUser = null;
+        accountWorkspaces = [];
+        return 'unauthenticated';
       }
     } catch {}
     if (!isExt) {
       accountUser = null;
       accountWorkspaces = [];
     }
-    return false;
+    return 'error';
   }
 
   function rememberWorkspace(wsId, wsName, tok) {
@@ -2337,8 +2342,34 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         accountUser = acc.authenticated ? (acc.user || null) : null;
         accountWorkspaces = Array.isArray(acc.workspaces) ? acc.workspaces : [];
         if (accountSessionToken && (!accountWorkspaces.length || Date.now() - lastAccountSyncAt > 30_000)) {
-          await fetchAccountMe();
+          const meStatus = await fetchAccountMe();
           lastAccountSyncAt = Date.now();
+          if (meStatus === 'unauthenticated') {
+            // Self-heal revoked/expired session cleanly instead of showing "Invalid token format"
+            await sendBg({ type: 'abb_account_logout' });
+            accountSessionToken = '';
+            accountUser = null;
+            accountWorkspaces = [];
+            workspaceId = '';
+            sessionToken = '';
+            renderAccountUi();
+            openAddWorkspacePanel({ manual: false });
+            showBanner('warn', 'Your session ended. Sign in again to continue.', 4500);
+            lastSyncAt = Date.now();
+            return;
+          }
+          // Self-heal if active cloud workspace was deleted on another device (e.g. Web Dashboard)
+          if (meStatus === 'ok' && cloud.workspaceId && !cloud.ownerToken) {
+            const stillMember = accountWorkspaces.some((w) => w.workspaceId === cloud.workspaceId);
+            if (!stillMember) {
+              await sendBg({ type: 'abb_cloud_disconnect', forget: true });
+              cloud.workspaceId = '';
+              if (accountWorkspaces[0]?.workspaceId) {
+                await sendBg({ type: 'abb_account_switch_workspace', workspaceId: accountWorkspaces[0].workspaceId });
+                cloud.workspaceId = accountWorkspaces[0].workspaceId;
+              }
+            }
+          }
         }
         workspaceId = extState.localOnlyMode ? '' : (cloud.workspaceId || accountWorkspaces[0]?.workspaceId || '');
         sessionToken = extState.localOnlyMode ? '' : (cloud.ownerToken || '');
@@ -2365,13 +2396,42 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
           try {
             await loadDashboardOverview();
           } catch (err) {
-            latestData = null;
-            setAdminStatus('Could not load workspace details: ' + err.message, true);
-            applyPermissionsUI(null);
-            renderAccessTable(null);
-            renderBrowsersTable(null);
-            renderPoliciesTable();
-            await loadAuditPage(false);
+            // Self-heal revoked session (401) or workspace deleted on Web (403) automatically!
+            if (accountSessionToken && (err.status === 401 || err.code === 'SESSION_EXPIRED')) {
+              await sendBg({ type: 'abb_account_logout' });
+              accountSessionToken = ''; accountUser = null; accountWorkspaces = []; workspaceId = ''; sessionToken = '';
+              renderAccountUi();
+              openAddWorkspacePanel({ manual: false });
+              showBanner('warn', 'Your session expired. Sign in again to continue.', 4500);
+              lastSyncAt = Date.now();
+              return;
+            }
+            if (accountSessionToken && err.status === 403 && workspaceId && !sessionToken) {
+              await sendBg({ type: 'abb_cloud_disconnect', forget: true });
+              await fetchAccountMe();
+              lastAccountSyncAt = Date.now();
+              if (accountWorkspaces[0]?.workspaceId) {
+                await sendBg({ type: 'abb_account_switch_workspace', workspaceId: accountWorkspaces[0].workspaceId });
+                workspaceId = accountWorkspaces[0].workspaceId;
+                await loadDashboardOverview();
+                showBanner('ok', 'Switched to "' + (accountWorkspaces[0].workspaceName || workspaceId) + '" (previous workspace was deleted).', 4500);
+              } else {
+                workspaceId = '';
+                renderAccountUi();
+                openAddWorkspacePanel({ manual: false });
+                showBanner('warn', 'That workspace was deleted. Create a new workspace below.', 4500);
+                lastSyncAt = Date.now();
+                return;
+              }
+            } else {
+              latestData = null;
+              setAdminStatus('Could not load workspace details: ' + err.message, true);
+              applyPermissionsUI(null);
+              renderAccessTable(null);
+              renderBrowsersTable(null);
+              renderPoliciesTable();
+              await loadAuditPage(false);
+            }
           }
         } else {
           latestData = null;
@@ -2529,9 +2589,21 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   });
   $('pop-account-manage-btn')?.addEventListener('click', () => {
     const uiParam = encodeURIComponent(buildUiQueryParam());
-    const target = AUTH_ORIGIN + '/account?ui=' + uiParam + (isExt ? '&from=extension' : '');
-    if (isExt && chrome.tabs?.create) chrome.tabs.create({ url: target });
-    else window.open(target, '_blank', 'noopener');
+    if (isExt) {
+      const inFullTab = new URLSearchParams(window.location.search).get('tab') === '1';
+      const target = AUTH_ORIGIN + '/account?ui=' + uiParam + '&from=extension' + (inFullTab ? '&inTab=1' : '');
+      if (inFullTab) {
+        // Already in a full browser tab (e.g. Android or detached Extension tab) -> stay in the SAME tab (0 extra tabs!)
+        window.location.href = target;
+      } else if (chrome.tabs?.create) {
+        chrome.tabs.create({ url: target });
+      } else {
+        window.location.href = target;
+      }
+    } else {
+      // On Web -> navigate cleanly in the SAME tab (0 extra tabs!)
+      window.location.href = AUTH_ORIGIN + '/account?ui=' + uiParam;
+    }
   });
   $('pop-account-logout-btn')?.addEventListener('click', async () => {
     $('ui-menu-popover')?.classList.add('hidden');
@@ -3044,7 +3116,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         }
       }
 
-      const signedInAccount = await fetchAccountMe();
+      const signedInAccount = (await fetchAccountMe()) === 'ok';
       renderAccountUi();
       if (signedInAccount) {
         // If returning from "Sign in & Save" on a Guest Workspace, automatically claim it into the AgentMine Account!
