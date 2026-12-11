@@ -491,6 +491,9 @@ body.mode-extension.popout-mode {
   width: 100%;
   min-height: 100vh;
 }
+:root {
+  --ui-topbar-h: 50px;
+}
 a {
   color: var(--accent);
   text-decoration: none;
@@ -965,7 +968,7 @@ button.sm {
 }
 .status-banner {
   position: sticky;
-  top: 54px;
+  top: calc(var(--ui-topbar-h, 50px) + 8px);
   z-index: 25;
   border-radius: var(--radius-card);
   padding: 9px 12px;

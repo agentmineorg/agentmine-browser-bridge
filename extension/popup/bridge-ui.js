@@ -203,13 +203,24 @@ function attachScrollChrome({
   let ticking = false;
   const topBar = doc.querySelector?.(".ui-top-bar");
   let appliedFixedTop = false;
-  if (topBar && doc.documentElement?.style) {
-    const h = Math.round(topBar.getBoundingClientRect?.().height || 0);
-    if (h >= 28 && h <= 72) {
-      doc.documentElement.style.setProperty("--ui-topbar-h", `${h}px`);
+  let topBarObserver = null;
+  const syncTopBarHeight = () => {
+    if (topBar && doc.documentElement?.style) {
+      const h = Math.round(topBar.getBoundingClientRect?.().height || 0);
+      if (h >= 28 && h <= 72) {
+        doc.documentElement.style.setProperty("--ui-topbar-h", `${h}px`);
+      }
     }
+  };
+  if (topBar && doc.documentElement?.style) {
+    syncTopBarHeight();
     doc.body.classList.add("ui-fixed-topbar");
     appliedFixedTop = true;
+    win.addEventListener("resize", syncTopBarHeight, { passive: true });
+    if (typeof win.ResizeObserver === "function") {
+      topBarObserver = new win.ResizeObserver(syncTopBarHeight);
+      topBarObserver.observe(topBar);
+    }
   }
   const syncBottomNavHeight = () => {
     const bNav = doc.querySelector?.(".ui-bottom-nav");
@@ -248,6 +259,8 @@ function attachScrollChrome({
   const detach = () => {
     win.removeEventListener("scroll", onScroll);
     win.removeEventListener("resize", syncBottomNavHeight);
+    win.removeEventListener("resize", syncTopBarHeight);
+    topBarObserver?.disconnect?.();
     doc.body.classList.remove("ui-chrome-hidden");
     if (appliedFixedTop) doc.body.classList.remove("ui-fixed-topbar");
   };
