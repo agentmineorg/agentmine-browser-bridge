@@ -1209,9 +1209,12 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     });
     if (refresh) refreshIfStale(2e3);
   }
+  function hasCloudAuth() {
+    return Boolean(sessionToken || accountUser || accountSessionToken);
+  }
   function refreshIfStale(minAgeMs = 2e3) {
     if (document.hidden || isSyncing) return;
-    if (!sessionToken || !workspaceId) return;
+    if (!hasCloudAuth() || !workspaceId) return;
     if (Date.now() - lastSyncAt < minAgeMs) return;
     reloadAll().catch(() => {
     });
@@ -1256,15 +1259,16 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     $("new-token-banner").scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
   function applyPermissionsUI(data) {
-    const role = displayRole(data?.viewer?.role || (isExt && !sessionToken ? "local" : "viewer"));
+    const authed = hasCloudAuth();
+    const role = displayRole(data?.viewer?.role || (isExt && !authed ? "local" : "viewer"));
     const isAdmin = Boolean(data?.permissions?.isAdmin);
     const canPairBrowser = Boolean(data?.permissions?.canPairBrowser);
     currentPerms = { isAdmin, canPairBrowser };
     const warnBanner = $("role-warning-banner");
     if (warnBanner) {
-      if (!isAdmin && sessionToken && data) {
+      if (!isAdmin && authed && data) {
         $("role-warning-title").textContent = "Read-Only Console Session (role: " + role + ")";
-        $("role-warning-desc").textContent = "You signed in with a " + role + " key. Creating keys, changing site rules, or managing workspace settings requires an Owner or Admin key.";
+        $("role-warning-desc").textContent = "You signed in with a " + role + " role. Creating keys, changing site rules, or managing workspace settings requires an Owner or Admin role.";
         warnBanner.classList.remove("hidden");
       } else {
         warnBanner.classList.add("hidden");
@@ -1272,9 +1276,9 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
     }
     $("ws-rename-toggle-btn")?.classList.toggle("hidden", !isAdmin);
     $("pop-ws-rename-btn")?.classList.toggle("hidden", !isAdmin);
-    const hasCloudAdmin = Boolean(sessionToken && data && isAdmin);
-    const adminNote = !sessionToken && isExt ? "Link a Cloud Workspace with an Owner or Admin key to manage remote access keys." : "Your current role (" + role + ") cannot edit workspace settings. Sign in with an Owner or Admin key.";
-    const browserNote = !sessionToken && isExt ? "Link a Cloud Workspace to pair and manage remote browsers." : "Your current role (" + role + ") cannot pair browsers (Owner, Admin, or Operator required).";
+    const hasCloudAdmin = Boolean(authed && data && isAdmin);
+    const adminNote = !authed && isExt ? "Sign in or switch to Cloud Mode to manage remote access keys." : "Your current role (" + role + ") cannot edit workspace settings. Owner or Admin role required.";
+    const browserNote = !authed && isExt ? "Sign in or switch to Cloud Mode to add and manage remote browsers." : "Your current role (" + role + ") cannot add browsers (Owner, Admin, or Operator required).";
     const lockForm = (formId, badgeId, noteId, allowed, noteText) => {
       const form = $(formId);
       if (form) form.querySelectorAll("input,select,button").forEach((el) => {
@@ -1288,7 +1292,7 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
       }
     };
     lockForm("create-access-form", "access-lock-badge", "access-lock-note", hasCloudAdmin, adminNote);
-    lockForm("pair-browser-form", "browsers-lock-badge", "browsers-lock-note", Boolean(sessionToken && data && canPairBrowser), browserNote);
+    lockForm("pair-browser-form", "browsers-lock-badge", "browsers-lock-note", Boolean(authed && data && canPairBrowser), browserNote);
     const canEditSites = isExt ? true : hasCloudAdmin;
     lockForm("policy-form", "policies-lock-badge", "policies-lock-note", canEditSites, adminNote);
   }
@@ -2435,7 +2439,7 @@ function initBridgeUi({ mode = "web", baseUrl = "" } = {}) {
   }
   async function loadAuditPage(skipToolbar = false) {
     const st = tableStates.audit;
-    if (sessionToken && workspaceId) {
+    if (hasCloudAuth() && workspaceId) {
       const offset = (st.page - 1) * st.pageSize;
       const qs = new URLSearchParams({ limit: String(st.pageSize), offset: String(offset), sortBy: st.sortBy || "ts", sortDir: st.sortDir || "desc" });
       if (st.search.trim()) qs.set("search", st.search.trim());
