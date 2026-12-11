@@ -192,14 +192,15 @@ export function evaluateDomainPolicy(rawUrl, allowlistMap = {}) {
   }
 
   const host = parsed.hostname.toLowerCase();
-  const entry = allowlistMap[host];
+  const apexHost = host.startsWith('www.') ? host.slice(4) : host;
+  const entry = allowlistMap[host] || (apexHost !== host ? allowlistMap[apexHost] : null);
   if (!entry || !entry.enabled) {
     return {
       allowed: false,
       level: RISK_LEVELS.BLOCKED,
       origin: parsed.origin,
       hostname: host,
-      reason: `Domain "${host}" is not enabled in the Autonomous Browser Bridge allowlist.`,
+      reason: `${host} is not enabled yet. Allow it in your app's Connections tab or in Browser Bridge.`,
     };
   }
 

@@ -40,6 +40,14 @@ test('Allowlist enforces 3-level risk policy (autonomous, confirm, blocked)', ()
   const ex = evaluateDomainPolicy('https://example.com/page', allowlist);
   assert.equal(ex.allowed, false);
   assert.equal(ex.level, RISK_LEVELS.BLOCKED);
+
+  // www.* subdomains automatically match their apex domain policy
+  const apexAllowlist = {
+    'youtube.com': { enabled: true, level: RISK_LEVELS.AUTONOMOUS },
+  };
+  const wwwYt = evaluateDomainPolicy('https://www.youtube.com/watch?v=123', apexAllowlist);
+  assert.equal(wwwYt.allowed, true);
+  assert.equal(wwwYt.level, RISK_LEVELS.AUTONOMOUS);
 });
 
 test('Payments, checkout, banking, and account-deletion origins/paths/actions are permanently blocked', () => {

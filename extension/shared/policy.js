@@ -113,7 +113,8 @@ export function evaluateDomainPolicy(rawUrl, allowlist = {}) {
   }
 
   const host = parsed.hostname.toLowerCase();
-  const entry = allowlist[host];
+  const apexHost = host.replace(/^www\./, '');
+  const entry = allowlist[host] || (apexHost !== host ? allowlist[apexHost] : null);
   if (!entry || !entry.enabled) {
     return {
       allowed: false,
@@ -121,7 +122,7 @@ export function evaluateDomainPolicy(rawUrl, allowlist = {}) {
       level: RISK_LEVELS.BLOCKED,
       origin: parsed.origin,
       hostname: host,
-      reason: `Domain "${host}" is not enabled yet. Click "Approve Ultra Domains" in the app or enable it in the Browser Bridge popup.`,
+      reason: `${host} is not enabled yet. Allow it in your app's Connections tab or in Browser Bridge.`,
     };
   }
 
