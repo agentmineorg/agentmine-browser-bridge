@@ -141,6 +141,20 @@ export class WorkspaceRelayDO {
     return rows.length > 0 ? rows[0] : null;
   }
 
+  _broadcastConsoleEvent(reason = 'updated') {
+    if (typeof this.ctx?.getWebSockets !== 'function') return;
+    const sockets = this.ctx.getWebSockets('console');
+    if (!sockets || sockets.length === 0) return;
+    const payload = JSON.stringify({ type: 'workspace_changed', reason, ts: Date.now() });
+    for (const ws of sockets) {
+      try {
+        ws.send(payload);
+      } catch {
+        // Closed console socket will be cleaned up by runtime
+      }
+    }
+  }
+
   _recordAudit({ actor, source = 'cloud_relay', method, browserId = '', tabId = null, domain = '', status, detail = '' }) {
     this.ctx.storage.sql.exec(
       `INSERT INTO audit_events (ts, actor_id, actor_name, actor_role, source, method, browser_id, tab_id, domain, status, detail)
@@ -157,6 +171,7 @@ export class WorkspaceRelayDO {
       status,
       String(detail || '').slice(0, 400)
     );
+    this._broadcastConsoleEvent(method || 'audit');
   }
 
   _getMeta() {
@@ -688,6 +703,32 @@ export class WorkspaceRelayDO {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  async _handleConsoleWebSocket(request, workspaceId) {
+    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return jsonRes({ ok: false, error: 'Expected WebSocket upgrade.' }, 426);
+    }
+    const auth = await this._authenticate(request, workspaceId);
+    if (auth.kind === TOKEN_KINDS.EXTENSION) {
+      return jsonRes({ ok: false, error: 'Extension tokens cannot subscribe to console events.' }, 403);
+    }
+    if (typeof WebSocketPair !== 'function') {
+      return jsonRes({ ok: false, error: 'WebSocketPair is not available in this runtime.' }, 501);
+    }
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    const attachment = { console: true, workspaceId, connectedAt: new Date().toISOString() };
+    if (typeof this.ctx?.acceptWebSocket === 'function') {
+      this.ctx.acceptWebSocket(server, ['console']);
+      if (typeof server.serializeAttachment === 'function') server.serializeAttachment(attachment);
+      else server.__abbAttachment = attachment;
+    } else {
+      server.accept();
+      server.__abbAttachment = attachment;
+    }
+    server.send(JSON.stringify({ type: 'console_ready', workspaceId, serverTime: new Date().toISOString() }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
   webSocketMessage(ws, message) {
     let parsed;
     try {
@@ -729,6 +770,7 @@ export class WorkspaceRelayDO {
         waiter.reject(makeError('The browser closed the WebSocket connection.', 'BROWSER_DISCONNECTED', 503));
       }
     }
+    this._broadcastConsoleEvent('browser_disconnected');
   }
 
   webSocketError(ws) {
@@ -753,6 +795,11 @@ export class WorkspaceRelayDO {
       // Extension WebSocket relay route
       if (pathname === '/ws/extension' && request.method === 'GET') {
         return await this._handleExtensionWebSocket(request, workspaceId);
+      }
+
+      // Console live push event stream (Hibernatable WebSocket, 0 polling!)
+      if (pathname === '/ws/console' && request.method === 'GET') {
+        return await this._handleConsoleWebSocket(request, workspaceId);
       }
 
       // Remote MCP Streamable HTTP endpoint

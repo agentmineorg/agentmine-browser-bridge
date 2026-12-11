@@ -763,6 +763,29 @@ export default {
       return forwardToWorkspaceDo(request, env, parsed.workspaceId);
     }
 
+    // Cloud Relay: Live push event stream for Web Dashboard (Hibernatable WebSocket, 0 polling!)
+    if (pathname === '/ws/console' && request.method === 'GET') {
+      const tokenParam = extractBearerToken(request);
+      const parsed = parseScopedToken(tokenParam);
+      let targetWsId = String(url.searchParams.get('workspaceId') || parsed?.workspaceId || '').trim().toLowerCase();
+      if (!/^ws_[a-f0-9]{8,32}$/i.test(targetWsId)) {
+        return json({ ok: false, code: 'INVALID_INPUT', error: 'Valid workspaceId is required.' }, 400, 0, request);
+      }
+      let verifiedUser = null;
+      if (!parsed) {
+        const userAuth = await resolveAuthenticatedUser(env, request);
+        if (!userAuth) {
+          return json({ ok: false, code: 'UNAUTHORIZED', error: 'Sign in or provide an access key.' }, 401, 0, request);
+        }
+        const membership = await getUserWorkspaceMembership(env, targetWsId, userAuth.user.id);
+        if (!membership) {
+          return json({ ok: false, code: 'FORBIDDEN', error: 'Your AgentMine account does not belong to this workspace.' }, 403, 0, request);
+        }
+        verifiedUser = { user: userAuth.user, role: membership.role };
+      }
+      return forwardToWorkspaceDo(request, env, targetWsId, null, verifiedUser);
+    }
+
     // Cloud Relay: Remote MCP Streamable HTTP endpoint (single URL, token routes to workspace DO)
     if (pathname === '/mcp') {
       const parsed = parseScopedToken(extractBearerToken(request));

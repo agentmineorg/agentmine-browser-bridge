@@ -1006,6 +1006,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     $('role-warning-banner')?.classList.add('hidden');
     $('ws-rename-form')?.classList.add('hidden');
     $('auth-cancel-btn')?.classList.add('hidden');
+    if (typeof disconnectConsoleEvents === 'function') disconnectConsoleEvents();
     const adv = $('advanced-auth-details');
     if (adv) adv.open = Boolean(focusLogin);
     renderAccountUi();
@@ -2303,6 +2304,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       if (window.innerWidth <= 780 && !document.body.classList.contains('mobile-tabbed')) {
         setMobileSection('sites');
       }
+      if (typeof connectConsoleEvents === 'function') connectConsoleEvents();
     }
     $('pop-ws-info')?.classList.remove('hidden');
     if ($('ws-title')) $('ws-title').textContent = wsName + ' (' + wsIdStr + ')';
@@ -2923,29 +2925,97 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
 
     setMobileSection('sites', { refresh: false });
     reloadAll().catch(() => {});
-  } else {
-    // Web live-sync: start poll timer ONLY while tab is visible (0 active timers when hidden -> saves mobile RAM!).
-    let webPollTimer = null;
-    const stopWebPoll = () => { if (webPollTimer) { clearInterval(webPollTimer); webPollTimer = null; } };
-    const startWebPoll = () => {
-      if (webPollTimer || document.hidden) return;
-      webPollTimer = setInterval(() => {
-        if (document.hidden || (!sessionToken && !accountUser) || !workspaceId) return;
-        if (activeTab === 'activity' || activeTab === 'browsers' || window.innerWidth > 780) {
-          refreshIfStale(9500);
+  }
+
+  let consoleWs = null;
+  let consoleWsId = '';
+  let consoleWsReconnectTimer = null;
+  let consoleWsAttempts = 0;
+  let consoleWsRefreshTimer = null;
+
+  function disconnectConsoleEvents() {
+    if (consoleWsReconnectTimer) { clearTimeout(consoleWsReconnectTimer); consoleWsReconnectTimer = null; }
+    if (consoleWsRefreshTimer) { clearTimeout(consoleWsRefreshTimer); consoleWsRefreshTimer = null; }
+    const old = consoleWs;
+    consoleWs = null;
+    consoleWsId = '';
+    if (old) {
+      try { old.close(1000, 'cleanup'); } catch {}
+    }
+  }
+
+  function connectConsoleEvents() {
+    if (isExt || document.hidden || !workspaceId || (!accountUser && !sessionToken)) {
+      disconnectConsoleEvents();
+      return;
+    }
+    if (consoleWs && consoleWsId === workspaceId && (consoleWs.readyState === WebSocket.OPEN || consoleWs.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    disconnectConsoleEvents();
+    const targetWsId = workspaceId;
+    try {
+      const origin = getApiOrigin();
+      const wsProto = origin.startsWith('https://') ? 'wss://' : 'ws://';
+      const host = origin.replace(/^https?:\/\//i, '');
+      let wsUrl = wsProto + host + '/ws/console?workspaceId=' + encodeURIComponent(targetWsId);
+      if (!accountUser && sessionToken) {
+        wsUrl += '&token=' + encodeURIComponent(sessionToken);
+      }
+      const ws = new WebSocket(wsUrl);
+      consoleWs = ws;
+      consoleWsId = targetWsId;
+      ws.addEventListener('open', () => {
+        if (consoleWs !== ws) { try { ws.close(1000, 'superseded'); } catch {} return; }
+        consoleWsAttempts = 0;
+      });
+      ws.addEventListener('message', (ev) => {
+        if (consoleWs !== ws || document.hidden) return;
+        let msg;
+        try { msg = JSON.parse(String(ev.data || '')); } catch { return; }
+        if (msg?.type === 'workspace_changed') {
+          if (consoleWsRefreshTimer) return;
+          consoleWsRefreshTimer = setTimeout(() => {
+            consoleWsRefreshTimer = null;
+            if (!document.hidden && workspaceId === targetWsId) {
+              reloadAll().catch(() => {});
+            }
+          }, 220);
         }
-      }, 10_000);
-    };
+      });
+      ws.addEventListener('close', () => {
+        if (consoleWs !== ws) return;
+        consoleWs = null;
+        consoleWsId = '';
+        if (!document.hidden && workspaceId === targetWsId && (accountUser || sessionToken)) {
+          const delay = Math.min(30_000, 3_000 * Math.pow(2, Math.min(consoleWsAttempts, 3)));
+          consoleWsAttempts += 1;
+          consoleWsReconnectTimer = setTimeout(() => {
+            consoleWsReconnectTimer = null;
+            connectConsoleEvents();
+          }, delay);
+        }
+      });
+      ws.addEventListener('error', () => {
+        // Close event handles clean backoff reconnect
+      });
+    } catch {}
+  }
+
+  // Web live-sync: 100% pure event-driven via Hibernatable WebSocket (/ws/console) — ZERO polling intervals!
+  if (!isExt) {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
-        stopWebPoll();
+        disconnectConsoleEvents();
       } else {
-        refreshIfStale(1500);
-        startWebPoll();
+        connectConsoleEvents();
+        refreshIfStale(1200);
       }
     });
-    window.addEventListener('focus', () => refreshIfStale(2500));
-    if (!document.hidden) startWebPoll();
+    window.addEventListener('focus', () => {
+      connectConsoleEvents();
+      refreshIfStale(2500);
+    });
 
     // Web auto-login: 1) Shared AgentMine Account (.agentmine.org SSO cookie), 2) #token=... handoff, 3) saved legacy key
     (async () => {
