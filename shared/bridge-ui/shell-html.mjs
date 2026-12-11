@@ -62,41 +62,19 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
         </div>
       </div>
       <div id="pop-account-signedout">
-        <button type="button" id="pop-account-signin-btn" class="primary sm" style="width:100%;">${svgIcon('shield', 13, 'ic')} Sign in with AgentMine</button>
-      </div>
-      <div class="pop-divider"></div>
-    </div>
-    <div id="pop-ws-info" class="pop-sec hidden">
-      <div class="pop-label">
-        <span>Workspace</span>
-        <span class="row" style="gap:4px;">
-          <span id="pop-ws-role" class="badge info"></span>
-          ${isExt ? `<span id="ext-version-badge" class="badge">v${version}</span>` : ''}
-        </span>
-      </div>
-      <div id="pop-ws-name" style="font-weight:700;font-size:13.5px;word-break:break-word;"></div>
-      <div id="pop-ws-meta" class="muted small">ID: <code id="cloud-ws-id">—</code></div>
-      <form id="pop-ws-rename-form" class="row hidden" style="margin-top:4px;flex-wrap:nowrap;">
-        <input id="pop-ws-rename-input" placeholder="Rename workspace" style="padding:5px 8px;font-size:12px;" />
-        <button type="submit" id="pop-ws-rename-save" class="primary sm">Save</button>
-      </form>
-      <div class="pop-actions" style="margin-top:2px;">
-        <button type="button" id="pop-ws-rename-btn" class="sm hidden">${svgIcon('edit', 13, 'ic')} Rename</button>
-        ${
-          isExt
-            ? `<button type="button" id="cloud-console-btn" class="sm">${svgIcon('externalLink', 13, 'ic')} Web Dashboard</button>`
-            : ''
-        }
-        <button type="button" id="cloud-disconnect-btn" class="sm danger hidden">${svgIcon('logOut', 13, 'ic')} Disconnect</button>
-        <button type="button" id="pop-logout-btn" class="sm danger hidden">${svgIcon('logOut', 13, 'ic')} Sign Out</button>
-      </div>
-      <div id="disconnect-guard-box" class="disconnect-guard hidden">
-        <div><strong>Save your Owner Key before forgetting this workspace.</strong></div>
-        <div class="row">
-          <button type="button" id="disc-copy-owner-btn" class="ok-btn sm">Copy Owner Key</button>
-          <button type="button" id="disc-keep-btn" class="sm">Keep Saved</button>
-          <button type="button" id="disc-forget-btn" class="danger sm">Forget</button>
-          <button type="button" id="disc-cancel-btn" class="sm">Cancel</button>
+        <button type="button" id="pop-account-signin-btn" class="primary sm" style="width:100%;">${svgIcon('shield', 13, 'ic')} Sign In</button>
+        <div class="pop-actions" style="margin-top:6px;">
+          <button type="button" id="cloud-disconnect-btn" class="sm danger hidden" style="width:100%;">${svgIcon('logOut', 13, 'ic')} Sign Out</button>
+          <button type="button" id="pop-logout-btn" class="sm danger hidden" style="width:100%;">${svgIcon('logOut', 13, 'ic')} Sign Out</button>
+        </div>
+        <div id="disconnect-guard-box" class="disconnect-guard hidden">
+          <div><strong>Save your Owner Key before forgetting this workspace.</strong></div>
+          <div class="row">
+            <button type="button" id="disc-copy-owner-btn" class="ok-btn sm">Copy Owner Key</button>
+            <button type="button" id="disc-keep-btn" class="sm">Keep Saved</button>
+            <button type="button" id="disc-forget-btn" class="danger sm">Forget</button>
+            <button type="button" id="disc-cancel-btn" class="sm">Cancel</button>
+          </div>
         </div>
       </div>
       <div class="pop-divider"></div>
@@ -138,6 +116,17 @@ export function renderBridgeUiBody({ mode = 'web', version = '1.7.0' } = {}) {
         <button type="button" class="seg-btn" data-set-hand="right">${svgIcon('handRight', 14, 'ic')} Right</button>
       </div>
     </div>
+    ${
+      isExt
+        ? `<div class="pop-sec" style="padding-top:4px;">
+             <div class="pop-divider" style="margin-bottom:8px;"></div>
+             <div class="row" style="justify-content:space-between;align-items:center;">
+               <span id="ext-version-badge" class="muted small">Browser Bridge v${version}</span>
+               <button type="button" id="cloud-console-btn" class="sm">${svgIcon('externalLink', 12, 'ic')} Web Dashboard</button>
+             </div>
+           </div>`
+        : ''
+    }
   </div>
   <div id="ui-hand-toast" class="ui-hand-toast" role="status" aria-live="polite"></div>
 

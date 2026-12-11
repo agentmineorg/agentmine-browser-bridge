@@ -679,7 +679,8 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     // 3. Unlock with wsB's real ownerToken -> loads Target Workspace B overview cleanly!
     await popup.fill('#admin-unlock-input', wsB.owner.token);
     await popup.click('#admin-unlock-form button[type="submit"]');
-    await popup.waitForFunction(() => (document.getElementById('pop-ws-name')?.textContent || '').includes('Target Workspace B'));
+    await popup.waitForFunction(() => (document.getElementById('ws-title')?.textContent || '').includes('Target Workspace B'));
+    assert.equal(await popup.locator('#pop-ws-info').count(), 0, 'Redundant Workspace block must be removed from top-right Controls menu');
     assert.equal(await popup.isVisible('#access-section'), true, 'Unified Access & Keys section should load after unlock');
     assert.equal(await popup.isHidden('#admin-unlock-box'), true, 'Unlock box should hide once unlocked');
 
@@ -738,7 +739,7 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     assert.equal(await popup.textContent('#pop-mode-badge'), 'Local', 'Controls popover must show Local mode active');
     await popup.click('[data-set-mode="cloud"]');
     await popup.waitForSelector('#local-mode-banner.hidden', { state: 'attached' });
-    await popup.waitForFunction((id) => document.getElementById('cloud-ws-id')?.textContent === id, wsB.workspace.id);
+    await popup.waitForFunction((id) => document.getElementById('ws-switcher')?.value === id, wsB.workspace.id);
 
     // Switch to Local again, then tap "Switch Mode" on banner -> cleanly returns to calm 1-CTA Sign-In screen even with site rules present!
     await popup.click('#ui-menu-btn');
@@ -788,7 +789,7 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     await popup.click('#mobile-bottom-nav button[data-mobile-tab="access"]');
     await popup.waitForTimeout(300);
     assert.equal((await popup.textContent('#admin-status-msg') || '').trim(), '', 'No cross-workspace error after app pairing switch');
-    assert.equal(await popup.textContent('#cloud-ws-id'), wsB.workspace.id);
+    assert.equal(await popup.inputValue('#ws-switcher'), wsB.workspace.id);
   } finally {
     await context.close();
     await relay.close();
