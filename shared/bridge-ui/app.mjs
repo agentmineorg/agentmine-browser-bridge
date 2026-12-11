@@ -1759,7 +1759,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       const devSummary = b.device?.summary
         ? b.device.summary + (b.device.extVersion ? ' · v' + b.device.extVersion : '')
         : '';
-      const wsIdText = overview?.workspace?.id || '';
+      const wsIdText = latestData?.workspace?.id || workspaceId || '';
       rows.push(
         '<tr>' +
         '<td class="' + (isAdmin ? 'td-chk' : 'td-chk-empty') + '">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? ' checked' : '') + ' />' : '') + '</td>' +
