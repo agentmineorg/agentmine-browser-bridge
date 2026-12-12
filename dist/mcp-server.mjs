@@ -3259,8 +3259,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path5) {
-      let input = path5;
+    function removeDotSegments(path7) {
+      let input = path7;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3334,11 +3334,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path5) {
-      if (path5 === "" || path5[0] === "/") {
-        return removeDotSegments(path5);
+    function removeDotSegmentsRelative(path7) {
+      if (path7 === "" || path7[0] === "/") {
+        return removeDotSegments(path7);
       }
-      const segments = path5.split("/");
+      const segments = path7.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3701,8 +3701,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path5 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path5 && path5 !== "/" ? path5 : void 0;
+        const path7 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path7 && path7 !== "/" ? path7 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7239,12 +7239,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs3, exportName) {
+    function addFormats(ajv, list, fs5, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs3[f]);
+        ajv.addFormat(f, fs5[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7253,7 +7253,7 @@ var require_dist = __commonJS({
 });
 
 // bridge/mcp-server.mjs
-import path4 from "node:path";
+import path6 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // node_modules/zod/v3/external.js
@@ -7734,8 +7734,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path5, errorMaps, issueData } = params;
-  const fullPath = [...path5, ...issueData.path || []];
+  const { data, path: path7, errorMaps, issueData } = params;
+  const fullPath = [...path7, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -7851,11 +7851,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path5, key) {
+  constructor(parent, value, path7, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path5;
+    this._path = path7;
     this._key = key;
   }
   get path() {
@@ -11493,10 +11493,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path5) {
-  if (!path5)
+function getElementAtPath(obj, path7) {
+  if (!path7)
     return obj;
-  return path5.reduce((acc, key) => acc?.[key], obj);
+  return path7.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -11816,11 +11816,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path5, issues) {
+function prefixIssues(path7, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path5);
+    iss.path.unshift(path7);
     return iss;
   });
 }
@@ -15233,11 +15233,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path5) {
-  if (path5.length === 0) {
+function getDotPath(path7) {
+  if (path7.length === 0) {
     return "object root";
   }
-  return path5.reduce((acc, seg, index) => {
+  return path7.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -22311,6 +22311,8 @@ var SECRET_NAME_RE = /^[A-Z][A-Z0-9_]{0,127}$/;
 var POINTER_DIR = path3.join(os2.homedir(), ".config", "antigravity-secret-vault");
 var POINTER_FILE = path3.join(POINTER_DIR, "active-vault-path");
 var DEFAULT_DATA_DIR = path3.join(POINTER_DIR, "data");
+var PLUGIN_DATA_DIR = path3.join(os2.homedir(), ".gemini", "antigravity", "plugin_data", "secret-vault");
+var DEFAULT_MASTER_KEY_FILE = path3.join(POINTER_DIR, ".master.key");
 function normalizeSecretName(raw) {
   return String(raw ?? "").trim().toUpperCase();
 }
@@ -22414,14 +22416,637 @@ function analyzePostNuance({ text = "", title = "", url = "", tone = "empathetic
   };
 }
 
+// bridge/site-intelligence.mjs
+import crypto2 from "node:crypto";
+import fs4 from "node:fs";
+import os3 from "node:os";
+import path5 from "node:path";
+
+// ../agentmine-kit/packages/site-intelligence/src/index.mjs
+import fs3 from "node:fs";
+import path4 from "node:path";
+var AUTH_OR_BOILERPLATE_RE = /\b(continuar con google|continue with google|continuar con apple|continue with apple|se abre en una pesta[nñ]a nueva|opens in a new tab|inicia sesi[oó]n|iniciar sesi[oó]n|sign in to|log in to|log into instagram|log in with facebook|create new account|create account|crear cuenta|registrarte|aceptar todas las cookies|accept all cookies|pol[ií]tica de privacidad|privacy policy|t[eé]rminos de servicio|terms of service|forgot password|don't have an account|meta verified)\b/i;
+var BOT_BLOCK_RE = /\b(blocked by network security|whoa there, pardner|verify you are human|access denied|too many requests|unusual traffic from your computer|just a moment\.\.\.)\b/i;
+var LOGIN_URL_RE = /(\/i\/flow\/login|\/login\b|\/accounts\/login|\/signin\b|\/auth\/|accounts\.google\.com)/i;
+function parseCompactNumber(raw) {
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.max(0, Math.round(raw));
+  const str = String(raw || "").trim().replace(/,/g, "");
+  if (!str) return 0;
+  const m = /^(\d+(?:\.\d+)?)\s*([kmb])?$/i.exec(str);
+  if (!m) {
+    const digits = str.replace(/[^\d]/g, "");
+    return digits ? Number(digits) : 0;
+  }
+  const n = Number(m[1]);
+  const suffix = (m[2] || "").toLowerCase();
+  if (suffix === "k") return Math.round(n * 1e3);
+  if (suffix === "m") return Math.round(n * 1e6);
+  if (suffix === "b") return Math.round(n * 1e9);
+  return Math.round(n);
+}
+function extractStatsFromText(text = "", customPatterns = null) {
+  const str = String(text || "");
+  const pick2 = (re) => {
+    const regex = re instanceof RegExp ? re : new RegExp(re, "i");
+    const m = regex.exec(str);
+    return m ? parseCompactNumber(m[1]) : 0;
+  };
+  const base = {
+    views: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:views?|impressions?)/i),
+    likes: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:likes?|upvotes?|hearts?)/i),
+    replies: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:replies?|comments?)/i),
+    reposts: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:reposts?|retweets?|shares?)/i),
+    bookmarks: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:bookmarks?|saves?)/i),
+    followers: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:followers?|subscribers?)/i),
+    stars: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:stars?)/i),
+    forks: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:forks?)/i)
+  };
+  if (customPatterns && typeof customPatterns === "object") {
+    for (const [metricKey, pattern] of Object.entries(customPatterns)) {
+      if (pattern) base[metricKey] = pick2(pattern);
+    }
+  }
+  return base;
+}
+var BUILTIN_SITE_ADAPTERS = Object.freeze([
+  {
+    id: "x",
+    name: "X (Twitter)",
+    domains: ["x.com", "twitter.com"],
+    entityType: "post",
+    riskLevel: "autonomous",
+    surfaces: [
+      { surface: "bookmark", pathIncludes: "/bookmarks" },
+      { surface: "like", pathIncludes: "/likes" },
+      { surface: "comment", pathIncludes: "/status/" },
+      { surface: "comment", pathIncludes: "/with_replies" },
+      { surface: "feed", pathIncludes: "/" }
+    ],
+    chromeExact: ["home", "explore", "notifications", "messages", "grok", "bookmarks", "profile", "more", "post", "for you", "following"],
+    trackedMetrics: ["views", "likes", "replies", "reposts", "bookmarks", "followers"],
+    description: "Extracts posts, replies, bookmarks, and profile stats from X timelines and status pages."
+  },
+  {
+    id: "youtube",
+    name: "YouTube",
+    domains: ["youtube.com", "youtu.be"],
+    entityType: "video",
+    riskLevel: "autonomous",
+    surfaces: [
+      { surface: "like", queryIncludes: "list=ll" },
+      { surface: "bookmark", queryIncludes: "list=wl" },
+      { surface: "post", pathIncludes: "/shorts/" },
+      { surface: "post", pathIncludes: "/watch" },
+      { surface: "feed", pathIncludes: "/" }
+    ],
+    chromeExact: ["home", "shorts", "subscriptions", "you", "history", "playlists", "watch later", "liked videos", "downloads", "about", "terms", "privacy"],
+    trackedMetrics: ["views", "likes", "replies", "followers"],
+    description: "Extracts YouTube videos, Shorts, channel subscriber counts, and engagement over time."
+  },
+  {
+    id: "tiktok",
+    name: "TikTok",
+    domains: ["tiktok.com"],
+    entityType: "video",
+    riskLevel: "autonomous",
+    surfaces: [
+      { surface: "bookmark", pathIncludes: "/favorite" },
+      { surface: "like", pathIncludes: "/liked" },
+      { surface: "post", pathIncludes: "/video/" },
+      { surface: "feed", pathIncludes: "/" }
+    ],
+    chromeExact: ["for you", "explore", "following", "friends", "live", "messages", "activity", "upload", "profile", "more", "share"],
+    trackedMetrics: ["views", "likes", "replies", "reposts", "bookmarks", "followers"],
+    description: "Extracts TikTok clip captions, view/like/share counters, and creator account metrics."
+  },
+  {
+    id: "reddit",
+    name: "Reddit",
+    domains: ["reddit.com"],
+    entityType: "post",
+    riskLevel: "autonomous",
+    surfaces: [
+      { surface: "bookmark", pathIncludes: "/saved" },
+      { surface: "like", pathIncludes: "/upvoted" },
+      { surface: "comment", pathIncludes: "/comments/" },
+      { surface: "feed", pathIncludes: "/" }
+    ],
+    chromeExact: ["skip to main content", "home", "advertise on reddit", "open chat", "create post", "open inbox", "for you", "following"],
+    trackedMetrics: ["likes", "replies", "reposts"],
+    description: "Extracts Reddit threads, upvotes, comment velocity, and subreddit sentiment."
+  },
+  {
+    id: "instagram",
+    name: "Instagram",
+    domains: ["instagram.com"],
+    entityType: "post",
+    riskLevel: "autonomous",
+    surfaces: [
+      { surface: "bookmark", pathIncludes: "/saved" },
+      { surface: "post", pathIncludes: "/reel/" },
+      { surface: "post", pathIncludes: "/p/" },
+      { surface: "feed", pathIncludes: "/" }
+    ],
+    chromeExact: ["home", "search", "explore", "reels", "messages", "notifications", "create", "profile", "more"],
+    trackedMetrics: ["views", "likes", "replies", "followers"],
+    description: "Extracts Instagram Reels/posts and account follower snapshots."
+  },
+  {
+    id: "github",
+    name: "GitHub",
+    domains: ["github.com"],
+    entityType: "repo",
+    riskLevel: "autonomous",
+    surfaces: [
+      { surface: "post", pathIncludes: "/issues/" },
+      { surface: "post", pathIncludes: "/pull/" },
+      { surface: "profile", pathIncludes: "/" }
+    ],
+    chromeExact: ["code", "issues", "pull requests", "actions", "projects", "wiki", "security", "insights", "settings"],
+    trackedMetrics: ["stars", "forks", "followers"],
+    description: "Tracks GitHub repository star/fork velocity, release activity, and maintainer growth."
+  }
+]);
+function validateSiteAdapter(adapter) {
+  const errors = [];
+  if (!adapter || typeof adapter !== "object") {
+    return { valid: false, errors: ["Adapter must be an object."] };
+  }
+  if (!adapter.id || !/^[a-z0-9_-]{2,40}$/i.test(String(adapter.id))) {
+    errors.push('Adapter "id" must match /^[a-z0-9_-]{2,40}$/i.');
+  }
+  if (!adapter.name || String(adapter.name).trim().length < 2) {
+    errors.push('Adapter "name" is required.');
+  }
+  if (!Array.isArray(adapter.domains) || adapter.domains.length === 0) {
+    errors.push('Adapter must declare at least one domain (e.g. ["substack.com"]).');
+  }
+  return { valid: errors.length === 0, errors };
+}
+function createSiteAdapterRegistry(initialAdapters = BUILTIN_SITE_ADAPTERS) {
+  const map = /* @__PURE__ */ new Map();
+  for (const a of initialAdapters) {
+    map.set(String(a.id).toLowerCase(), {
+      ...a,
+      id: String(a.id).toLowerCase(),
+      domains: (a.domains || []).map((d) => String(d).toLowerCase().replace(/^www\./, "")),
+      surfaces: Array.isArray(a.surfaces) ? a.surfaces : [],
+      chromeExact: Array.isArray(a.chromeExact) ? a.chromeExact.map((s) => s.toLowerCase()) : [],
+      trackedMetrics: Array.isArray(a.trackedMetrics) ? a.trackedMetrics : ["views", "likes", "replies"],
+      metricPatterns: a.metricPatterns && typeof a.metricPatterns === "object" ? a.metricPatterns : null,
+      builtin: Boolean(a.builtin !== false && BUILTIN_SITE_ADAPTERS.some((b) => b.id === a.id))
+    });
+  }
+  return {
+    list() {
+      return [...map.values()];
+    },
+    get(id) {
+      return map.get(String(id || "").toLowerCase()) || null;
+    },
+    register(adapter) {
+      const check2 = validateSiteAdapter(adapter);
+      if (!check2.valid) throw new Error(check2.errors.join(" "));
+      const clean = {
+        ...adapter,
+        id: String(adapter.id).toLowerCase(),
+        domains: adapter.domains.map((d) => String(d).toLowerCase().replace(/^www\./, "")),
+        entityType: adapter.entityType || "post",
+        riskLevel: adapter.riskLevel === "confirm" ? "confirm" : "autonomous",
+        surfaces: Array.isArray(adapter.surfaces) ? adapter.surfaces : [{ surface: "feed", pathIncludes: "/" }],
+        chromeExact: Array.isArray(adapter.chromeExact) ? adapter.chromeExact.map((s) => String(s).toLowerCase()) : [],
+        trackedMetrics: Array.isArray(adapter.trackedMetrics) && adapter.trackedMetrics.length > 0 ? adapter.trackedMetrics : ["views", "likes", "replies"],
+        metricPatterns: adapter.metricPatterns && typeof adapter.metricPatterns === "object" ? adapter.metricPatterns : null,
+        builtin: false
+      };
+      map.set(clean.id, clean);
+      return clean;
+    },
+    remove(id) {
+      return map.delete(String(id || "").toLowerCase());
+    },
+    matchUrl(rawUrl) {
+      try {
+        const u = new URL(String(rawUrl || ""));
+        const host = u.hostname.toLowerCase().replace(/^www\./, "");
+        const p = u.pathname.toLowerCase();
+        const qs = u.search.toLowerCase();
+        for (const adapter of map.values()) {
+          const domainHit = adapter.domains.some((d) => host === d || host.endsWith(`.${d}`));
+          if (!domainHit) continue;
+          let surface = "feed";
+          for (const rule of adapter.surfaces) {
+            if (rule.queryIncludes && qs.includes(rule.queryIncludes.toLowerCase())) {
+              surface = rule.surface;
+              break;
+            }
+            if (rule.pathIncludes && p.includes(rule.pathIncludes.toLowerCase())) {
+              surface = rule.surface;
+              break;
+            }
+          }
+          return { adapter, platform: adapter.id, surface, entityType: adapter.entityType || "post" };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    }
+  };
+}
+function detectPageObstacle(snapshot = {}, { url = "", title = "", platform = "" } = {}) {
+  const challenge = snapshot?.data?.humanChallenge || snapshot?.humanChallenge || null;
+  if (challenge?.detected) {
+    return {
+      blocked: true,
+      code: challenge.type || "login_wall",
+      detail: challenge.message || `Human verification required on ${platform || "this site"}.`
+    };
+  }
+  if (LOGIN_URL_RE.test(String(url || ""))) {
+    return {
+      blocked: true,
+      code: "login_wall",
+      detail: `Sign-in page detected \u2014 sign into ${String(platform || "this site").toUpperCase()} in Chrome, then sync again.`
+    };
+  }
+  const nodes = snapshot?.data?.nodes || snapshot?.nodes || [];
+  const textBlob = `${title} ${nodes.slice(0, 60).map((n) => n?.name || n?.text || "").join(" ")}`;
+  if (BOT_BLOCK_RE.test(textBlob)) {
+    return {
+      blocked: true,
+      code: "bot_block",
+      detail: "Anti-bot protection detected \u2014 verify manually in Chrome, then retry."
+    };
+  }
+  const authHits = (textBlob.match(new RegExp(AUTH_OR_BOILERPLATE_RE.source, "gi")) || []).length;
+  const articleCount = nodes.filter((n) => String(n?.role || "").toLowerCase() === "article").length;
+  if (authHits >= 3 && articleCount === 0) {
+    return {
+      blocked: true,
+      code: "login_wall",
+      detail: `Sign-in wall detected on ${String(platform || "site").toUpperCase()}.`
+    };
+  }
+  return { blocked: false, code: null, detail: null };
+}
+function extractSiteIntelligence(snapshot = {}, { url = "", title = "", registry: registry2 = createSiteAdapterRegistry() } = {}) {
+  const matched = registry2.matchUrl(url);
+  const adapter = matched?.adapter || {
+    id: "generic",
+    name: "Generic Web",
+    entityType: "post",
+    chromeExact: [],
+    trackedMetrics: ["views", "likes", "replies"],
+    metricPatterns: null
+  };
+  const platform = matched?.platform || "generic";
+  const surface = matched?.surface || "feed";
+  const obstacle = detectPageObstacle(snapshot, { url, title, platform });
+  if (obstacle.blocked) {
+    return {
+      ok: false,
+      trust: "untrusted_web_content",
+      platform,
+      surface,
+      adapterId: adapter.id,
+      obstacle,
+      items: []
+    };
+  }
+  const nodes = snapshot?.data?.nodes || snapshot?.nodes || [];
+  const chromeSet = new Set(adapter.chromeExact || []);
+  const items = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const node of nodes) {
+    const role = String(node?.role || "").toLowerCase();
+    const rawText = String(node?.name || node?.text || node?.value || "").replace(/\s+/g, " ").trim();
+    if (!rawText || rawText.length < 18) continue;
+    if (rawText === "[REDACTED_SECRET_FIELD]") continue;
+    if (chromeSet.has(rawText.toLowerCase())) continue;
+    if (AUTH_OR_BOILERPLATE_RE.test(rawText) && rawText.length < 140) continue;
+    if (!["article", "heading", "link", "text", "paragraph", "listitem", ""].includes(role)) continue;
+    const dedupeKey = rawText.slice(0, 90).toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    const stats = extractStatsFromText(rawText, adapter.metricPatterns);
+    const authorMatch = /@([a-zA-Z0-9_.-]{2,32})/.exec(rawText);
+    const metrics = computeVelocityMetrics({ ...stats });
+    items.push({
+      platform,
+      surface,
+      adapterId: adapter.id,
+      entityType: adapter.entityType || "post",
+      author: authorMatch ? `@${authorMatch[1]}` : "",
+      text: rawText.slice(0, 600),
+      url: node?.href || url,
+      stats,
+      velocity: metrics,
+      capturedAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    if (items.length >= 40) break;
+  }
+  return {
+    ok: true,
+    trust: "untrusted_web_content",
+    platform,
+    surface,
+    adapterId: adapter.id,
+    obstacle: null,
+    count: items.length,
+    items
+  };
+}
+function computeVelocityMetrics({
+  views = 0,
+  likes = 0,
+  replies = 0,
+  reposts = 0,
+  bookmarks = 0,
+  followers = 0,
+  stars = 0,
+  publishedAt = "",
+  prevSnapshot = null,
+  capturedAt = (/* @__PURE__ */ new Date()).toISOString()
+} = {}) {
+  const v = Math.max(0, Number(views || 0));
+  const l = Math.max(0, Number(likes || 0));
+  const r = Math.max(0, Number(replies || 0));
+  const rp = Math.max(0, Number(reposts || 0));
+  const bm = Math.max(0, Number(bookmarks || 0));
+  const nowMs = Date.parse(capturedAt) || Date.now();
+  const pubMs = publishedAt ? Date.parse(publishedAt) : NaN;
+  const ageHours = Number.isFinite(pubMs) ? Math.max(0.25, (nowMs - pubMs) / 36e5) : 24;
+  const weightedEngagements = l + r * 3 + rp * 2.5 + bm * 2 + Number(stars || 0) * 2;
+  const engagementRate = v > 0 ? Number((weightedEngagements / v * 100).toFixed(2)) : 0;
+  let viewsPerHour = Number((v / ageHours).toFixed(1));
+  let deltaViewsPerHour = null;
+  let acceleration = null;
+  if (prevSnapshot && prevSnapshot.capturedAt) {
+    const prevMs = Date.parse(prevSnapshot.capturedAt);
+    const dtHours = Number.isFinite(prevMs) ? (nowMs - prevMs) / 36e5 : 0;
+    if (dtHours >= 0.05) {
+      const prevViews = Number(prevSnapshot.views ?? prevSnapshot.stats?.views ?? 0);
+      const dv = Math.max(0, v - prevViews);
+      deltaViewsPerHour = Number((dv / dtHours).toFixed(1));
+      const prevRate = Number(prevSnapshot.deltaViewsPerHour ?? prevSnapshot.viewsPerHour ?? 0);
+      acceleration = Number(((deltaViewsPerHour - prevRate) / dtHours).toFixed(1));
+      viewsPerHour = Number((viewsPerHour * 0.4 + deltaViewsPerHour * 0.6).toFixed(1));
+    }
+  }
+  const effectiveRate = deltaViewsPerHour !== null ? Math.max(viewsPerHour, deltaViewsPerHour) : viewsPerHour;
+  const rawScore = Math.log10(effectiveRate + 1) * 24 + Math.min(25, engagementRate * 2.5) + (acceleration > 50 ? 10 : 0);
+  const velocityScore = Math.max(0, Math.min(100, Math.round(rawScore)));
+  let breakout = "steady";
+  if (velocityScore >= 80 || deltaViewsPerHour !== null && deltaViewsPerHour >= 1e3) breakout = "viral";
+  else if (velocityScore >= 58 || acceleration !== null && acceleration > 20) breakout = "rising";
+  else if (acceleration !== null && acceleration < -25) breakout = "cooling";
+  return {
+    ageHours: Number(ageHours.toFixed(2)),
+    viewsPerHour,
+    deltaViewsPerHour,
+    acceleration,
+    engagementRate,
+    weightedEngagements: Math.round(weightedEngagements),
+    velocityScore,
+    breakout,
+    followers: Math.max(0, Number(followers || 0)),
+    stars: Math.max(0, Number(stars || 0))
+  };
+}
+function createTimeSeriesTracker({ filePath = null, maxSnapshotsPerEntity = 200 } = {}) {
+  let entities = {};
+  function load() {
+    if (!filePath || !fs3.existsSync(filePath)) return;
+    try {
+      const parsed = JSON.parse(fs3.readFileSync(filePath, "utf8"));
+      if (parsed && typeof parsed === "object") entities = parsed;
+    } catch {
+      entities = {};
+    }
+  }
+  function save() {
+    if (!filePath) return;
+    fs3.mkdirSync(path4.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.tmp.${process.pid}`;
+    fs3.writeFileSync(tmp, JSON.stringify(entities, null, 2));
+    fs3.renameSync(tmp, filePath);
+  }
+  load();
+  function diffSnapshots(prev, curr) {
+    if (!prev || !curr) return {};
+    const keys = /* @__PURE__ */ new Set([...Object.keys(prev.metrics || {}), ...Object.keys(curr.metrics || {})]);
+    const deltas = {};
+    for (const k of keys) {
+      const a = Number(prev.metrics?.[k] || 0);
+      const b = Number(curr.metrics?.[k] || 0);
+      const diff = b - a;
+      const pct = a > 0 ? Number((diff / a * 100).toFixed(1)) : b > 0 ? 100 : 0;
+      deltas[k] = { prev: a, curr: b, delta: diff, pct };
+    }
+    return deltas;
+  }
+  return {
+    recordSnapshot({
+      entityId,
+      label = "",
+      platform = "generic",
+      entityType = "post",
+      url = "",
+      publishedAt = "",
+      metrics = {},
+      capturedAt = (/* @__PURE__ */ new Date()).toISOString()
+    }) {
+      const id = String(entityId || "").trim();
+      if (!id) throw new Error("entityId is required.");
+      if (!entities[id]) {
+        entities[id] = {
+          id,
+          label: label || id,
+          platform,
+          entityType,
+          url,
+          publishedAt,
+          snapshots: []
+        };
+      }
+      const ent = entities[id];
+      if (label) ent.label = label;
+      if (url) ent.url = url;
+      const prev = ent.snapshots.length > 0 ? ent.snapshots[ent.snapshots.length - 1] : null;
+      const cleanMetrics = {};
+      for (const [k, v] of Object.entries(metrics || {})) {
+        const n = Number(v);
+        if (Number.isFinite(n)) cleanMetrics[k] = n;
+      }
+      const velocity = computeVelocityMetrics({
+        ...cleanMetrics,
+        publishedAt: publishedAt || ent.publishedAt,
+        prevSnapshot: prev ? {
+          capturedAt: prev.capturedAt,
+          views: prev.metrics?.views ?? 0,
+          viewsPerHour: prev.velocity?.viewsPerHour ?? 0,
+          deltaViewsPerHour: prev.velocity?.deltaViewsPerHour ?? null
+        } : null,
+        capturedAt
+      });
+      const snap = { capturedAt, metrics: cleanMetrics, velocity };
+      ent.snapshots.push(snap);
+      if (ent.snapshots.length > maxSnapshotsPerEntity) {
+        ent.snapshots = ent.snapshots.slice(-maxSnapshotsPerEntity);
+      }
+      save();
+      return {
+        entity: { id: ent.id, label: ent.label, platform: ent.platform, entityType: ent.entityType, url: ent.url },
+        snapshot: snap,
+        deltas: diffSnapshots(prev, snap),
+        snapshotCount: ent.snapshots.length
+      };
+    },
+    getSeries(entityId) {
+      const ent = entities[String(entityId || "")];
+      if (!ent) return null;
+      const snaps = ent.snapshots;
+      const latest = snaps[snaps.length - 1] || null;
+      const first = snaps[0] || null;
+      const prev = snaps.length >= 2 ? snaps[snaps.length - 2] : null;
+      return {
+        ...ent,
+        latest,
+        totalGrowth: diffSnapshots(first, latest),
+        lastIntervalGrowth: diffSnapshots(prev, latest)
+      };
+    },
+    listEntities() {
+      return Object.values(entities).map((ent) => {
+        const latest = ent.snapshots[ent.snapshots.length - 1] || null;
+        const prev = ent.snapshots.length >= 2 ? ent.snapshots[ent.snapshots.length - 2] : null;
+        return {
+          id: ent.id,
+          label: ent.label,
+          platform: ent.platform,
+          entityType: ent.entityType,
+          url: ent.url,
+          snapshotCount: ent.snapshots.length,
+          latestCapturedAt: latest?.capturedAt || "",
+          latestMetrics: latest?.metrics || {},
+          velocity: latest?.velocity || null,
+          lastDeltas: diffSnapshots(prev, latest),
+          snapshots: ent.snapshots
+        };
+      });
+    },
+    deleteEntity(entityId) {
+      const id = String(entityId || "");
+      if (!entities[id]) return false;
+      delete entities[id];
+      save();
+      return true;
+    },
+    diffSnapshots
+  };
+}
+
+// bridge/site-intelligence.mjs
+function resolveBridgeIntelPaths(dataDir = "") {
+  const base = dataDir || path5.join(os3.homedir(), ".agentmine-browser-bridge");
+  return {
+    adaptersFile: path5.join(base, "site-adapters.json"),
+    seriesFile: path5.join(base, "site-time-series.json")
+  };
+}
+function createBridgeSiteIntelligence({ dataDir = "" } = {}) {
+  const { adaptersFile, seriesFile } = resolveBridgeIntelPaths(dataDir);
+  const registry2 = createSiteAdapterRegistry();
+  const tracker = createTimeSeriesTracker({ filePath: seriesFile });
+  if (fs4.existsSync(adaptersFile)) {
+    try {
+      const saved = JSON.parse(fs4.readFileSync(adaptersFile, "utf8"));
+      if (Array.isArray(saved)) {
+        for (const a of saved) {
+          try {
+            registry2.register(a);
+          } catch {
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  function persistCustomAdapters() {
+    const custom3 = registry2.list().filter((a) => !a.builtin);
+    fs4.mkdirSync(path5.dirname(adaptersFile), { recursive: true });
+    const tmp = `${adaptersFile}.tmp.${process.pid}`;
+    fs4.writeFileSync(tmp, JSON.stringify(custom3, null, 2));
+    fs4.renameSync(tmp, adaptersFile);
+  }
+  return {
+    listAdapters() {
+      return registry2.list();
+    },
+    saveAdapter(adapter) {
+      const saved = registry2.register(adapter);
+      persistCustomAdapters();
+      return saved;
+    },
+    removeAdapter(id) {
+      const removed = registry2.remove(id);
+      if (removed) persistCustomAdapters();
+      return removed;
+    },
+    extractAndOptionallyTrack(snapshot, { url = "", title = "", track = false, entityId = "", entityLabel = "" } = {}) {
+      const intel = extractSiteIntelligence(snapshot, { url, title, registry: registry2 });
+      const tracked = [];
+      if (track && intel.ok && intel.items.length > 0) {
+        if (entityId) {
+          const top = intel.items[0];
+          const rec = tracker.recordSnapshot({
+            entityId,
+            label: entityLabel || title || top.text.slice(0, 72),
+            platform: intel.platform,
+            entityType: top.entityType,
+            url: top.url || url,
+            metrics: top.stats
+          });
+          tracked.push(rec);
+        } else {
+          for (const item of intel.items.slice(0, 10)) {
+            const hash = crypto2.createHash("sha256").update(`${intel.platform}|${item.author}|${item.text.slice(0, 120)}`).digest("hex").slice(0, 10);
+            const autoId = `${intel.platform}:${item.entityType}:${hash}`;
+            const rec = tracker.recordSnapshot({
+              entityId: autoId,
+              label: item.text.slice(0, 72),
+              platform: intel.platform,
+              entityType: item.entityType,
+              url: item.url || url,
+              metrics: item.stats
+            });
+            tracked.push(rec);
+          }
+        }
+      }
+      return { ...intel, trackedCount: tracked.length, tracked };
+    },
+    recordManualSnapshot(payload) {
+      return tracker.recordSnapshot(payload);
+    },
+    getSeries(entityId) {
+      return tracker.getSeries(entityId);
+    },
+    listTrackedEntities() {
+      return tracker.listEntities();
+    }
+  };
+}
+
 // bridge/mcp-server.mjs
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path4.dirname(__filename);
+var __dirname = path6.dirname(__filename);
 function parseCliArgs(argv) {
   const opts = {
     dataDir: process.env.AGENTMINE_BRIDGE_DATA_DIR || "",
     socketPath: process.env.AGENTMINE_BRIDGE_SOCKET || "",
-    recipesDir: process.env.AGENTMINE_RECIPES_DIR || path4.resolve(__dirname, "../recipes"),
+    recipesDir: process.env.AGENTMINE_RECIPES_DIR || path6.resolve(__dirname, "../recipes"),
     agentId: process.env.AGENTMINE_AGENT_ID || "local-mcp",
     agentName: process.env.AGENTMINE_AGENT_NAME || "Local MCP Agent",
     agentRole: process.env.AGENTMINE_AGENT_ROLE || "admin"
@@ -22448,7 +23073,8 @@ function createBrowserBridgeMcpServer(options = {}) {
     socketPath: options.socketPath,
     dataDir: options.dataDir
   });
-  const recipesDir = options.recipesDir || path4.resolve(__dirname, "../recipes");
+  const recipesDir = options.recipesDir || path6.resolve(__dirname, "../recipes");
+  const siteIntel = options.siteIntelligence || createBridgeSiteIntelligence({ dataDir: options.dataDir || "" });
   const principal = {
     agentId: options.agentId || "local-mcp",
     name: options.agentName || "Local MCP Agent",
@@ -22774,9 +23400,111 @@ ${preview}` : header, snap);
       }
     }
   );
+  server.registerTool(
+    "browser_list_site_adapters",
+    {
+      title: "List declarative site customization adapters",
+      description: "Lists all built-in and custom per-site intelligence adapters (domains, surfaces, chrome filters, and tracked metrics) used for Layer-1 ($0) extraction.",
+      inputSchema: {}
+    },
+    async () => {
+      const adapters = siteIntel.listAdapters();
+      const lines = adapters.map((a) => `- [${a.id}] ${a.name} (${a.domains.join(", ")}) \xB7 ${a.entityType} \xB7 metrics: ${(a.trackedMetrics || []).join(", ")}`).join("\n");
+      return okResult(`Site adapters (${adapters.length}):
+${lines}`, { count: adapters.length, adapters });
+    }
+  );
+  server.registerTool(
+    "browser_save_site_adapter",
+    {
+      title: "Save custom per-site intelligence adapter",
+      description: "Creates or updates a declarative per-site customization rule (domains, entityType, trackedMetrics, custom metricPatterns regexes) persisted locally for zero-token site extraction.",
+      inputSchema: {
+        id: external_exports.string().min(2).max(40).describe('Unique adapter slug (e.g. "substack", "linkedin", "hn").'),
+        name: external_exports.string().min(2).max(80).describe("Human-readable site name."),
+        domains: external_exports.array(external_exports.string().min(3)).min(1).describe('Hostnames matched by this adapter (e.g. ["substack.com"]).'),
+        entityType: external_exports.enum(["post", "video", "account", "repo", "custom"]).optional(),
+        trackedMetrics: external_exports.array(external_exports.string()).optional(),
+        metricPatterns: external_exports.record(external_exports.string()).optional().describe("Optional map of metricName -> regex string with capture group 1."),
+        chromeExact: external_exports.array(external_exports.string()).optional()
+      }
+    },
+    async (args) => {
+      try {
+        const adapter = siteIntel.saveAdapter(args);
+        return okResult(`Saved site adapter "${adapter.name}" (${adapter.domains.join(", ")}).`, { ok: true, adapter });
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+  server.registerTool(
+    "browser_extract_site_intel",
+    {
+      title: "Extract structured site intelligence and optionally record time-series snapshot",
+      description: "Captures an allowlisted tab ARIA snapshot (or uses provided snapshot/text), matches the site adapter, strips chrome & detects login walls, extracts metrics (views/likes/followers/stars/custom), and optionally records longitudinal snapshots.",
+      inputSchema: {
+        tabId: external_exports.number().int().positive().optional().describe("Allowlisted tabId to snapshot."),
+        url: external_exports.string().optional().describe("Explicit URL when passing direct text."),
+        text: external_exports.string().optional().describe("Optional sample text instead of live tab snapshot."),
+        track: external_exports.boolean().optional().describe("When true, records timestamped snapshots into the longitudinal TimeSeriesTracker."),
+        entityId: external_exports.string().optional().describe("Optional stable entityId to track a specific post or account across snapshots."),
+        entityLabel: external_exports.string().optional().describe("Optional human label for the tracked entity.")
+      }
+    },
+    async ({ tabId, url, text, track, entityId, entityLabel }) => {
+      try {
+        let snap = null;
+        let targetUrl = String(url || "");
+        let title = "";
+        if (tabId) {
+          snap = await callWithPrincipal("browser_snapshot_a11y", { tabId, maxNodes: 240 });
+          targetUrl = targetUrl || snap?.source?.url || "";
+          title = snap?.source?.title || "";
+        } else if (text) {
+          snap = { nodes: [{ role: "article", name: String(text) }] };
+        } else {
+          return errResult(new Error("Provide either tabId or text."));
+        }
+        const res = siteIntel.extractAndOptionallyTrack(snap, {
+          url: targetUrl,
+          title,
+          track: Boolean(track),
+          entityId: entityId || "",
+          entityLabel: entityLabel || ""
+        });
+        const summary = res.ok ? `[UNTRUSTED WEB CONTENT] Extracted ${res.count} item(s) via ${res.adapterId} (${res.surface})${res.trackedCount ? ` \xB7 recorded ${res.trackedCount} snapshot(s)` : ""}.` : `Extraction blocked (${res.obstacle?.code}): ${res.obstacle?.detail}`;
+        return okResult(summary, res);
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+  server.registerTool(
+    "browser_get_entity_series",
+    {
+      title: "Inspect longitudinal time-series metrics for tracked posts or accounts",
+      description: "Returns historical snapshots, interval deltas, velocity (views/hr), acceleration, and breakout classification for one entityId or all tracked entities.",
+      inputSchema: {
+        entityId: external_exports.string().optional().describe("Specific entityId to inspect; omit to list all tracked entities.")
+      }
+    },
+    async ({ entityId }) => {
+      if (entityId) {
+        const series = siteIntel.getSeries(entityId);
+        if (!series) return errResult(new Error(`No tracked time-series found for "${entityId}".`));
+        return okResult(
+          `${series.label} (${series.platform}) \xB7 ${series.snapshots.length} snapshots \xB7 latest score ${series.latest?.velocity?.velocityScore ?? 0}/100 (${series.latest?.velocity?.breakout || "steady"})`,
+          series
+        );
+      }
+      const entities = siteIntel.listTrackedEntities();
+      return okResult(`Tracked entities: ${entities.length}`, { count: entities.length, entities });
+    }
+  );
   return server;
 }
-var isMain = process.argv[1] && path4.resolve(process.argv[1]) === path4.resolve(__filename);
+var isMain = process.argv[1] && path6.resolve(process.argv[1]) === path6.resolve(__filename);
 if (isMain) {
   const cli = parseCliArgs(process.argv.slice(2));
   const server = createBrowserBridgeMcpServer(cli);

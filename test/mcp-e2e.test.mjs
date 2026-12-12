@@ -145,6 +145,8 @@ test('Full E2E: Mock Chrome Extension <-> Real Native Host <-> Unix Socket <-> R
     command: process.execPath,
     args: [
       path.join(ROOT, 'dist/mcp-server.mjs'),
+      '--data-dir',
+      path.dirname(socketPath),
       '--socket',
       socketPath,
       '--recipes-dir',
@@ -157,7 +159,7 @@ test('Full E2E: Mock Chrome Extension <-> Real Native Host <-> Unix Socket <-> R
   try {
     await mcpClient.connect(transport);
 
-    // Verify all 8 tools are registered (7 core + Contra-Ruido con Matiz)
+    // Verify all 13 tools are registered (9 core + 4 Site Customization & Time-Series Intelligence tools)
     const listedTools = await mcpClient.listTools();
     const names = listedTools.tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
@@ -165,12 +167,47 @@ test('Full E2E: Mock Chrome Extension <-> Real Native Host <-> Unix Socket <-> R
       'browser_analyze_post_nuance',
       'browser_capture_secret_to_vault',
       'browser_download_to',
+      'browser_extract_site_intel',
+      'browser_get_entity_series',
+      'browser_list_site_adapters',
       'browser_list_tabs',
       'browser_release_tab_lock',
       'browser_request_human_step',
       'browser_run_recipe',
+      'browser_save_site_adapter',
       'browser_snapshot_a11y',
     ]);
+
+    // Site Intelligence MCP tools E2E check
+    const adaptersRes = await mcpClient.callTool({ name: 'browser_list_site_adapters', arguments: {} });
+    assert.equal(adaptersRes.isError, undefined);
+    assert.ok(adaptersRes.structuredContent.count >= 6);
+
+    const saveAdapterRes = await mcpClient.callTool({
+      name: 'browser_save_site_adapter',
+      arguments: { id: 'hn', name: 'Hacker News', domains: ['news.ycombinator.com'], entityType: 'post', trackedMetrics: ['likes', 'replies'] },
+    });
+    assert.equal(saveAdapterRes.isError, undefined);
+
+    const extractRes = await mcpClient.callTool({
+      name: 'browser_extract_site_intel',
+      arguments: {
+        url: 'https://x.com/home',
+        text: '@agentmine launched Site Intelligence MCP tools — 11.2K views 380 likes 29 replies',
+        track: true,
+        entityId: 'x:post:e2e_1',
+        entityLabel: 'E2E Tracked Post',
+      },
+    });
+    assert.equal(extractRes.isError, undefined);
+    assert.equal(extractRes.structuredContent.trackedCount, 1);
+
+    const seriesRes = await mcpClient.callTool({
+      name: 'browser_get_entity_series',
+      arguments: { entityId: 'x:post:e2e_1' },
+    });
+    assert.equal(seriesRes.isError, undefined);
+    assert.equal(seriesRes.structuredContent.snapshots.length, 1);
 
     // Tool 1: browser_list_tabs
     const tabsRes = await mcpClient.callTool({ name: 'browser_list_tabs', arguments: {} });

@@ -9,6 +9,7 @@ import { executeRecipe, loadRecipesFromDir } from './recipe-engine.mjs';
 import { ALLOWED_ACT_TYPES, isActionBlocked } from './policy.mjs';
 import { normalizeSecretName, validateSecretName } from './vault-writer.mjs';
 import { analyzePostNuance, extractReadableTextFromSnapshot } from './nuance-analyzer.mjs';
+import { createBridgeSiteIntelligence } from './site-intelligence.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,6 +47,7 @@ export function createBrowserBridgeMcpServer(options = {}) {
     dataDir: options.dataDir,
   });
   const recipesDir = options.recipesDir || path.resolve(__dirname, '../recipes');
+  const siteIntel = options.siteIntelligence || createBridgeSiteIntelligence({ dataDir: options.dataDir || '' });
   const principal = {
     agentId: options.agentId || 'local-mcp',
     name: options.agentName || 'Local MCP Agent',
@@ -507,6 +509,123 @@ export function createBrowserBridgeMcpServer(options = {}) {
       } catch (err) {
         return errResult(err);
       }
+    }
+  );
+
+  // 10. browser_list_site_adapters
+  server.registerTool(
+    'browser_list_site_adapters',
+    {
+      title: 'List declarative site customization adapters',
+      description:
+        'Lists all built-in and custom per-site intelligence adapters (domains, surfaces, chrome filters, and tracked metrics) used for Layer-1 ($0) extraction.',
+      inputSchema: {},
+    },
+    async () => {
+      const adapters = siteIntel.listAdapters();
+      const lines = adapters
+        .map((a) => `- [${a.id}] ${a.name} (${a.domains.join(', ')}) · ${a.entityType} · metrics: ${(a.trackedMetrics || []).join(', ')}`)
+        .join('\n');
+      return okResult(`Site adapters (${adapters.length}):\n${lines}`, { count: adapters.length, adapters });
+    }
+  );
+
+  // 11. browser_save_site_adapter
+  server.registerTool(
+    'browser_save_site_adapter',
+    {
+      title: 'Save custom per-site intelligence adapter',
+      description:
+        'Creates or updates a declarative per-site customization rule (domains, entityType, trackedMetrics, custom metricPatterns regexes) persisted locally for zero-token site extraction.',
+      inputSchema: {
+        id: z.string().min(2).max(40).describe('Unique adapter slug (e.g. "substack", "linkedin", "hn").'),
+        name: z.string().min(2).max(80).describe('Human-readable site name.'),
+        domains: z.array(z.string().min(3)).min(1).describe('Hostnames matched by this adapter (e.g. ["substack.com"]).'),
+        entityType: z.enum(['post', 'video', 'account', 'repo', 'custom']).optional(),
+        trackedMetrics: z.array(z.string()).optional(),
+        metricPatterns: z.record(z.string()).optional().describe('Optional map of metricName -> regex string with capture group 1.'),
+        chromeExact: z.array(z.string()).optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const adapter = siteIntel.saveAdapter(args);
+        return okResult(`Saved site adapter "${adapter.name}" (${adapter.domains.join(', ')}).`, { ok: true, adapter });
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  // 12. browser_extract_site_intel
+  server.registerTool(
+    'browser_extract_site_intel',
+    {
+      title: 'Extract structured site intelligence and optionally record time-series snapshot',
+      description:
+        'Captures an allowlisted tab ARIA snapshot (or uses provided snapshot/text), matches the site adapter, strips chrome & detects login walls, extracts metrics (views/likes/followers/stars/custom), and optionally records longitudinal snapshots.',
+      inputSchema: {
+        tabId: z.number().int().positive().optional().describe('Allowlisted tabId to snapshot.'),
+        url: z.string().optional().describe('Explicit URL when passing direct text.'),
+        text: z.string().optional().describe('Optional sample text instead of live tab snapshot.'),
+        track: z.boolean().optional().describe('When true, records timestamped snapshots into the longitudinal TimeSeriesTracker.'),
+        entityId: z.string().optional().describe('Optional stable entityId to track a specific post or account across snapshots.'),
+        entityLabel: z.string().optional().describe('Optional human label for the tracked entity.'),
+      },
+    },
+    async ({ tabId, url, text, track, entityId, entityLabel }) => {
+      try {
+        let snap = null;
+        let targetUrl = String(url || '');
+        let title = '';
+        if (tabId) {
+          snap = await callWithPrincipal('browser_snapshot_a11y', { tabId, maxNodes: 240 });
+          targetUrl = targetUrl || snap?.source?.url || '';
+          title = snap?.source?.title || '';
+        } else if (text) {
+          snap = { nodes: [{ role: 'article', name: String(text) }] };
+        } else {
+          return errResult(new Error('Provide either tabId or text.'));
+        }
+        const res = siteIntel.extractAndOptionallyTrack(snap, {
+          url: targetUrl,
+          title,
+          track: Boolean(track),
+          entityId: entityId || '',
+          entityLabel: entityLabel || '',
+        });
+        const summary = res.ok
+          ? `[UNTRUSTED WEB CONTENT] Extracted ${res.count} item(s) via ${res.adapterId} (${res.surface})${res.trackedCount ? ` · recorded ${res.trackedCount} snapshot(s)` : ''}.`
+          : `Extraction blocked (${res.obstacle?.code}): ${res.obstacle?.detail}`;
+        return okResult(summary, res);
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  // 13. browser_get_entity_series
+  server.registerTool(
+    'browser_get_entity_series',
+    {
+      title: 'Inspect longitudinal time-series metrics for tracked posts or accounts',
+      description:
+        'Returns historical snapshots, interval deltas, velocity (views/hr), acceleration, and breakout classification for one entityId or all tracked entities.',
+      inputSchema: {
+        entityId: z.string().optional().describe('Specific entityId to inspect; omit to list all tracked entities.'),
+      },
+    },
+    async ({ entityId }) => {
+      if (entityId) {
+        const series = siteIntel.getSeries(entityId);
+        if (!series) return errResult(new Error(`No tracked time-series found for "${entityId}".`));
+        return okResult(
+          `${series.label} (${series.platform}) · ${series.snapshots.length} snapshots · latest score ${series.latest?.velocity?.velocityScore ?? 0}/100 (${series.latest?.velocity?.breakout || 'steady'})`,
+          series
+        );
+      }
+      const entities = siteIntel.listTrackedEntities();
+      return okResult(`Tracked entities: ${entities.length}`, { count: entities.length, entities });
     }
   );
 
