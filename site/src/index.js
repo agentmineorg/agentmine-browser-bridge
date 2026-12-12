@@ -38,14 +38,14 @@ const RECIPES = [flowRecipe, keyRecipe, ytRecipe, nuanceRecipe].map((r) => ({
 }));
 
 const MCP_TOOLS = [
-  { name: 'browser_list_tabs', risk: 'low', desc_es: 'Lista solo pestañas abiertas de dominios activados en tu allowlist.', desc_en: 'Lists open tabs strictly from domains enabled in your allowlist.' },
-  { name: 'browser_snapshot_a11y', risk: 'low', desc_es: 'Extrae árbol ARIA compacto con refIds estables y redacta campos secretos.', desc_en: 'Extracts a compact ARIA tree with stable refIds and redacts password/secret inputs.' },
-  { name: 'browser_act', risk: 'medium', desc_es: 'Ejecuta click, fill, select, wait_for, scroll o press_key respetando la política del dominio.', desc_en: 'Executes click, fill, select, wait_for, scroll, or press_key under domain risk policy.' },
-  { name: 'browser_run_recipe', risk: 'medium', desc_es: 'Corre una Site Recipe declarativa con fallback ui_drift_fallback si cambia la web.', desc_en: 'Runs a declarative Site Recipe with ui_drift_fallback if the target UI changes.' },
-  { name: 'browser_download_to', risk: 'low', desc_es: 'Guarda descargas en raíces locales permitidas (con protección anti path-traversal).', desc_en: 'Saves downloads strictly inside allowed local roots (path-traversal protected).' },
-  { name: 'browser_capture_secret_to_vault', risk: 'high', desc_es: 'Con confirmación 1-clic, guarda API keys directo en Secret Vault (0600) sin exponerlas al LLM.', desc_en: 'After 1-click confirmation, saves API keys directly to Secret Vault (0600) with zero LLM exposure.' },
-  { name: 'browser_request_human_step', risk: 'pause', desc_es: 'Enfoca la pestaña y pausa limpiamente ante 2FA, login o CAPTCHA hasta que pulses Reanudar.', desc_en: 'Focuses the tab and pauses cleanly on 2FA, login, or CAPTCHA until you click Resume.' },
-  { name: 'browser_analyze_post_nuance', risk: 'low', desc_es: 'Modo Contra-Ruido con Matiz (solo lectura): separa verdad vs. sesgo y redacta respuesta empática + guion 35s sin auto-publicar.', desc_en: 'Nuance / Contra-Ruido mode (read-only): separates valid truth vs. missing context and drafts an empathetic reply + 35s script without auto-posting.' },
+  { name: 'browser_list_tabs', risk: 'low', desc: 'Lists open tabs strictly from domains enabled in your allowlist.' },
+  { name: 'browser_snapshot_a11y', risk: 'low', desc: 'Extracts a compact ARIA tree with stable refIds and redacts password/secret inputs.' },
+  { name: 'browser_act', risk: 'medium', desc: 'Executes click, fill, select, wait_for, scroll, or press_key under domain risk policy and RBAC.' },
+  { name: 'browser_run_recipe', risk: 'medium', desc: 'Runs a declarative Site Recipe with ui_drift_fallback if the target UI changes.' },
+  { name: 'browser_download_to', risk: 'low', desc: 'Saves downloads strictly inside allowed local roots (path-traversal protected).' },
+  { name: 'browser_capture_secret_to_vault', risk: 'high', desc: 'After 1-click confirmation, saves API keys directly to local Secret Vault (0600) with zero LLM exposure.' },
+  { name: 'browser_request_human_step', risk: 'pause', desc: 'Focuses the tab and pauses cleanly on 2FA, login, or CAPTCHA until you click Resume.' },
+  { name: 'browser_analyze_post_nuance', risk: 'low', desc: 'Local read-only post nuance analyzer that drafts balanced replies without auto-posting.' },
 ];
 
 const CORS = {
@@ -131,13 +131,10 @@ function renderFaviconSvg() {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#25f4ee"/><stop offset="1" stop-color="#fe2c55"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g)"/><text x="16" y="22" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="17" fill="#070910">B</text></svg>`;
 }
 
-function renderPrivacyHtml(baseUrl, lang = 'en') {
-  const isEn = lang === 'en';
-  const title = isEn
-    ? 'Privacy Policy — Autonomous Browser Bridge (AgentMine)'
-    : 'Política de Privacidad — Autonomous Browser Bridge (AgentMine)';
+function renderPrivacyHtml(baseUrl) {
+  const title = 'Privacy Policy — AgentMine Browser Bridge';
   return `<!doctype html>
-<html lang="${isEn ? 'en' : 'es'}">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -149,11 +146,15 @@ function renderPrivacyHtml(baseUrl, lang = 'en') {
     * { box-sizing:border-box; }
     body { margin:0; font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.65; }
     a { color:var(--cyan); text-decoration:none; }
+    a:hover { text-decoration:underline; }
     .wrap { max-width:820px; margin:0 auto; padding:32px 18px 72px; }
     .card { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:24px; margin-top:18px; }
     h1 { margin:0 0 8px; font-size:28px; letter-spacing:-0.02em; }
-    h2 { margin:22px 0 8px; font-size:18px; color:var(--cyan); }
-    p, li { color:#cbd5e1; font-size:14.5px; }
+    h2 { margin:24px 0 8px; font-size:18px; color:var(--cyan); }
+    p, li { color:#cbd5e1; font-size:14.5px; overflow-wrap:anywhere; }
+    code { overflow-wrap:anywhere; }
+    ul { padding-left:20px; }
+    li { margin-bottom:6px; }
     .pill { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; background:rgba(16,185,129,0.14); color:#6ee7b7; border:1px solid rgba(16,185,129,0.35); }
     .top { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:20px; }
   </style>
@@ -161,71 +162,60 @@ function renderPrivacyHtml(baseUrl, lang = 'en') {
 <body>
   <main class="wrap">
     <div class="top">
-      <a href="/">← ${isEn ? 'Back to bridge.agentmine.org' : 'Volver a bridge.agentmine.org'}</a>
-      <a href="/privacy?lang=${isEn ? 'es' : 'en'}">🌐 ${isEn ? 'Ver en Español' : 'Read in English'}</a>
+      <a href="/">← Back to bridge.agentmine.org</a>
+      <a href="/console">Open Bridge Dashboard</a>
     </div>
-    <span class="pill">100% Local-First · Zero Telemetry</span>
+    <span class="pill">Default-Deny · Zero Telemetry · Limited Use Compliant</span>
     <h1 style="margin-top:10px;">${esc(title)}</h1>
-    <p style="color:var(--muted);">Effective date / Fecha de vigencia: ${esc(releaseMeta.updated_at)} · Extension: <strong>Autonomous Browser Bridge</strong> (AgentMine)</p>
+    <p style="color:var(--muted);">Effective date: ${esc(releaseMeta.updated_at)} · Extension: <strong>AgentMine Browser Bridge</strong> (v${esc(releaseMeta.version)})</p>
 
     <div class="card">
-      <h2>1. ${isEn ? 'No Remote Data Collection' : 'Sin recolección de datos remotos'}</h2>
-      <p>${
-        isEn
-          ? 'Autonomous Browser Bridge operates 100% locally on your device. The extension does NOT send browsing history, cookies, page DOM content, screenshots, credentials, analytics, or telemetry to AgentMine servers or any third-party cloud service.'
-          : 'Autonomous Browser Bridge opera 100% de forma local en tu dispositivo. La extensión NO envía historial de navegación, cookies, contenido DOM, capturas de pantalla, credenciales, analítica ni telemetría a servidores de AgentMine ni a terceros.'
-      }</p>
+      <h2>1. Default-Deny Architecture &amp; Zero Background Collection</h2>
+      <p>AgentMine Browser Bridge is inactive on all websites by default. The extension does <strong>not</strong> collect browsing history, session cookies, passwords, advertising identifiers, analytics, or telemetry. No page content is ever read unless you explicitly enable a specific domain in your allowlist and invoke an action through your own connected local or cloud workspace.</p>
 
-      <h2>2. ${isEn ? 'How Permissions Are Used' : 'Cómo se usan los permisos'}</h2>
+      <h2>2. Operating Modes (Local Mode vs. Optional Cloud Relay)</h2>
       <ul>
-        <li><strong>activeTab, tabs, scripting:</strong> ${isEn ? 'Used exclusively on domains you explicitly enable in the default-deny allowlist to build ARIA snapshots and run requested actions.' : 'Usados exclusivamente en los dominios que actives explícitamente en la allowlist (inactiva por defecto) para leer el árbol ARIA y ejecutar acciones solicitadas.'}</li>
-        <li><strong>nativeMessaging:</strong> ${isEn ? 'Communicates strictly with your local Native Messaging Host (com.agentmine.browser_bridge) over local stdin/stdout and a user-private Unix socket (0600).' : 'Comunica estrictamente con tu Native Messaging Host local (com.agentmine.browser_bridge) por stdin/stdout local y socket Unix privado del usuario (0600).'}</li>
-        <li><strong>storage:</strong> ${isEn ? 'Stores your domain allowlist, risk levels, and pause state locally via chrome.storage.local.' : 'Guarda tu allowlist de dominios, niveles de riesgo y estado de pausa localmente en chrome.storage.local.'}</li>
-        <li><strong>downloads & notifications:</strong> ${isEn ? 'Saves user-requested media downloads strictly inside bounded local folders and notifies you whenever 1-click approval or 2FA/CAPTCHA human pause is needed.' : 'Guarda descargas solicitadas solo dentro de carpetas locales permitidas y te notifica cuando se requiere confirmación 1-clic o pausa humana por 2FA/CAPTCHA.'}</li>
+        <li><strong>Local Mode (100% Offline):</strong> When using Local Mode, all commands and ARIA snapshots stay strictly on your device over Chrome Native Messaging (<code>com.agentmine.browser_bridge</code>) and a user-private Unix socket (<code>0600</code>). No data leaves your computer.</li>
+        <li><strong>Optional Cloud Relay Mode (<code>bridge.agentmine.org</code>):</strong> If you explicitly sign in via <code>auth.agentmine.org</code> or pair a Cloud Workspace, the extension establishes an encrypted outbound WebSocket (<code>wss://bridge.agentmine.org/ws/extension</code>) to sync your workspace domain allowlist, browser online status, and user-initiated tool calls strictly for domains you have enabled. Workspace access keys are stored as SHA-256 hashes on the server; page content is relayed on-demand to your authorized MCP/API client and is never sold, shared with advertisers, or used to train third-party AI models.</li>
       </ul>
 
-      <h2>3. ${isEn ? 'Zero-Exposure Secret Handling' : 'Manejo Zero-Exposure de secretos'}</h2>
-      <p>${
-        isEn
-          ? 'Password fields are automatically redacted ([REDACTED_SECRET_FIELD]) in ARIA snapshots. When capturing a provider API key via 1-click approval, the raw value is written directly from the local Native Host to your local Secret Vault file (0600 permissions) and is never returned to any AI model context or remote server.'
-          : 'Los campos de contraseña se redactan automáticamente ([REDACTED_SECRET_FIELD]) en los snapshots ARIA. Al capturar una API key tras tu confirmación de 1 clic, el valor viaja directo del Native Host local a tu archivo local de Secret Vault (permisos 0600) y nunca se devuelve al contexto de ningún modelo IA ni a servidores remotos.'
-      }</p>
+      <h2>3. How Every Browser Permission Is Used</h2>
+      <ul>
+        <li><strong><code>activeTab</code>, <code>tabs</code>, <code>scripting</code>:</strong> Used exclusively on domains you explicitly enable in your default-deny allowlist to inject the on-demand content script, extract semantic ARIA snapshots, and perform user-requested actions (<code>click</code>, <code>fill</code>, <code>select</code>, <code>scroll</code>).</li>
+        <li><strong>Host permissions (<code>http://*/*</code>, <code>https://*/*</code>):</strong> Required only so users can add arbitrary web apps (such as custom dashboards, creator studios, or developer consoles) to their personal allowlist. The extension never injects scripts on non-allowlisted domains, and payment/banking domains are permanently hard-blocked.</li>
+        <li><strong><code>storage</code>:</strong> Stores your domain allowlist, risk levels, UI preferences, and optional workspace connection state locally via <code>chrome.storage.local</code>.</li>
+        <li><strong><code>nativeMessaging</code>:</strong> Communicates with the optional local Native Messaging Host (<code>com.agentmine.browser_bridge</code>) for offline MCP execution and local zero-exposure Secret Vault storage.</li>
+        <li><strong><code>downloads</code> &amp; <code>notifications</code>:</strong> Saves user-requested media downloads strictly inside bounded local folders and notifies you whenever 1-click approval or 2FA/CAPTCHA human pause is required.</li>
+        <li><strong><code>alarms</code>:</strong> Maintains reliable WebSocket keepalive heartbeats only while an optional Cloud Workspace is actively connected (cleared immediately on disconnect or Local Mode).</li>
+      </ul>
 
-      <h2>4. ${isEn ? 'Permanent Safety Blocks' : 'Bloqueos permanentes de seguridad'}</h2>
-      <p>${
-        isEn
-          ? 'Payment/checkout pages (Stripe, PayPal, Google Pay), banking/transfers, and account deletion actions are permanently blocked in both the extension and local bridge.'
-          : 'Páginas de pago/checkout (Stripe, PayPal, Google Pay), banca/transferencias y borrado de cuentas están bloqueados permanentemente tanto en la extensión como en el bridge local.'
-      }</p>
+      <h2>4. Zero-Exposure Secret Handling &amp; Permanent Safety Blocks</h2>
+      <p>Password and secret input fields are automatically redacted (<code>[REDACTED_SECRET_FIELD]</code>) in ARIA snapshots. When capturing a provider API key via explicit 1-click confirmation in Local Mode, the raw value is written directly from the local Native Host to your local Secret Vault file (<code>0600</code> permissions) and is never sent to any AI model or remote server.</p>
+      <p>Payment and checkout origins (Stripe, PayPal, Google Pay/Payments), banking and crypto exchange domains, wire-transfer buttons, and account-deletion flows are <strong>permanently hard-blocked</strong> in both the extension and the relay.</p>
 
-      <h2>5. ${isEn ? 'Open Source Audit & Contact' : 'Código abierto y contacto'}</h2>
-      <p>${
-        isEn
-          ? 'Full source code is auditable under the MIT License at '
-          : 'El código fuente completo es auditable bajo licencia MIT en '
-      }<a href="https://github.com/agentmineorg/agentmine-browser-bridge" target="_blank" rel="noopener">github.com/agentmineorg/agentmine-browser-bridge</a>. Contact: <code>agentmine8@gmail.com</code>.</p>
+      <h2>5. Chrome Web Store User Data Policy (Limited Use)</h2>
+      <p>AgentMine Browser Bridge adheres strictly to the Chrome Web Store User Data Policy, including the Limited Use requirements. User data is used solely to provide and execute the user-facing browser automation features explicitly requested by the user. We never sell user data, never transfer it to third parties for advertising or profiling, and never use it to determine creditworthiness or for lending purposes.</p>
+
+      <h2>6. Data Deletion, Open-Source Audit &amp; Support</h2>
+      <p>You can disconnect your browser, revoke any workspace/agent key, or delete your Cloud Workspace at any time from the extension or <a href="/console">bridge.agentmine.org/console</a>. All local settings are cleared immediately when you uninstall the extension.</p>
+      <p>Full source code is publicly auditable under the MIT License at <a href="https://github.com/agentmineorg/agentmine-browser-bridge" target="_blank" rel="noopener">github.com/agentmineorg/agentmine-browser-bridge</a>. For support or data deletion requests, open an issue on <a href="https://github.com/agentmineorg/agentmine-browser-bridge/issues" target="_blank" rel="noopener">GitHub Issues</a> or email <code>agentmine8@gmail.com</code>.</p>
     </div>
   </main>
 </body>
 </html>`;
 }
 
-function renderHomeHtml(baseUrl, initialLang = 'es') {
-  const isEn = initialLang === 'en';
-  const title = isEn
-    ? 'AgentMine Browser Bridge — Turn Authenticated Web Apps into Local MCP Tools'
-    : 'AgentMine Browser Bridge — Convierte Web Apps Autenticadas en Herramientas MCP Locales';
-  const desc = isEn
-    ? 'Open-source Chrome/Brave/Android MV3 extension + Native Messaging Host + local MCP server with default-deny allowlists, Site Recipes, CRX/ZIP downloads, and zero-exposure Secret Vault.'
-    : 'Extensión open-source MV3 para Chrome/Brave/Móvil + Native Messaging Host + servidor MCP local con allowlist por defecto, Site Recipes, descarga CRX/ZIP y Secret Vault zero-exposure.';
+function renderHomeHtml(baseUrl) {
+  const title = 'AgentMine Browser Bridge — Default-Deny AI Browser Automation & MCP Relay';
+  const desc = 'Open-source Chrome/Brave/Android MV3 extension with 1-click site rules, optional Cloud Relay MCP/API, local Native Messaging Host, and zero-exposure Secret Vault.';
   const zipKb = Math.max(1, Math.round((releaseMeta.zip?.size_bytes || 0) / 1024));
   const crxKb = Math.max(1, Math.round((releaseMeta.crx?.size_bytes || 0) / 1024));
   const jsonLd = JSON.stringify({
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
-    name: 'Autonomous Browser Bridge (AgentMine)',
+    name: 'AgentMine Browser Bridge',
     applicationCategory: 'DeveloperApplication',
-    operatingSystem: 'Linux, macOS, Windows, Android (Kiwi/Mises/Quetta)',
+    operatingSystem: 'Linux, macOS, Windows, Android',
     softwareVersion: releaseMeta.version,
     license: 'https://opensource.org/licenses/MIT',
     url: `${baseUrl}/`,
@@ -234,16 +224,18 @@ function renderHomeHtml(baseUrl, initialLang = 'es') {
     publisher: { '@type': 'Organization', name: 'AgentMine', url: 'https://agentmine.org' },
   }).replace(/</g, '\\u003c');
 
+  const icShield = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
+  const icDownload = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+  const icCode = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
+  const icLayout = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>';
+
   return `<!doctype html>
-<html lang="${isEn ? 'en' : 'es'}">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${esc(title)}</title>
   <link rel="canonical" href="${baseUrl}/" />
-  <link rel="alternate" hreflang="es" href="${baseUrl}/" />
-  <link rel="alternate" hreflang="en" href="${baseUrl}/?lang=en" />
-  <link rel="alternate" hreflang="x-default" href="${baseUrl}/" />
   <link rel="icon" type="image/svg+xml" href="/favicon.ico" />
   <meta name="description" content="${esc(desc)}" />
   <meta property="og:type" content="website" />
@@ -268,11 +260,11 @@ function renderHomeHtml(baseUrl, initialLang = 'es') {
     button { font-family:inherit; cursor:pointer; }
     code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
     .topbar { position:sticky; top:0; z-index:30; background:rgba(7,9,16,0.9); backdrop-filter:blur(14px); border-bottom:1px solid var(--border); }
-    .topbar-inner { max-width:1160px; margin:0 auto; padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
-    .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:16px; letter-spacing:-0.02em; }
-    .brand-icon { width:32px; height:32px; border-radius:10px; background:linear-gradient(135deg,var(--cyan),var(--accent)); display:grid; place-items:center; color:#070910; font-weight:900; }
+    .topbar-inner { max-width:1160px; margin:0 auto; padding:10px 16px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:15px; letter-spacing:-0.02em; }
+    .brand-icon { width:30px; height:30px; border-radius:9px; background:linear-gradient(135deg,var(--cyan),var(--accent)); display:grid; place-items:center; color:#070910; font-weight:900; }
     .eco-nav { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-    .eco-link { font-size:12px; font-weight:600; color:var(--muted); padding:6px 10px; border-radius:999px; border:1px solid var(--border); background:var(--surface); transition:all 0.15s; }
+    .eco-link { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; color:var(--muted); padding:6px 10px; border-radius:999px; border:1px solid var(--border); background:var(--surface); transition:all 0.15s; }
     .eco-link:hover { color:var(--text); border-color:rgba(255,255,255,0.24); }
     .eco-link.active { color:#070910; background:var(--cyan); border-color:var(--cyan); }
     .wrap { max-width:1160px; margin:0 auto; padding:28px 16px 72px; }
@@ -290,8 +282,7 @@ function renderHomeHtml(baseUrl, initialLang = 'es') {
     .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:11px 16px; border-radius:12px; font-weight:700; font-size:13.5px; border:1px solid var(--border); background:var(--surface-2); color:var(--text); transition:transform 0.12s, border-color 0.15s; }
     .btn:hover { transform:translateY(-1px); border-color:var(--cyan); }
     .btn.primary { background:linear-gradient(135deg,var(--cyan),#38bdf8); color:#070910; border-color:transparent; }
-    .btn.accent { background:linear-gradient(135deg,var(--accent),#f97316); color:#fff; border-color:transparent; }
-    .meta-line { font-size:11.5px; color:var(--muted); margin-top:8px; word-break:break-all; }
+    .meta-line { font-size:11.5px; color:var(--muted); margin-top:12px; word-break:break-word; }
     .sec-title { margin:28px 0 12px; font-size:20px; font-weight:800; letter-spacing:-0.02em; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
     .grid-3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
     .grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
@@ -321,17 +312,14 @@ function renderHomeHtml(baseUrl, initialLang = 'es') {
         <span>AgentMine Browser Bridge</span>
       </a>
       <nav class="eco-nav">
-        <a class="eco-link" href="https://agentmine.org">⛏️ AgentMine</a>
-        <a class="eco-link" href="https://shorts.agentmine.org">🎬 Shorts</a>
-        <a class="eco-link" href="https://models.agentmine.org">📡 Models</a>
-        <a class="eco-link" href="https://transparencia.agentmine.org">🏛️ Transparencia</a>
-        <a class="eco-link active" href="/">🔌 Bridge</a>
-        <a class="eco-link" href="/console">🛡️ Console</a>
-        <a class="eco-link" href="/privacy">🔒 <span data-i18n="navPrivacy">${isEn ? 'Privacy' : 'Privacidad'}</span></a>
+        <a class="eco-link" href="https://agentmine.org">AgentMine</a>
+        <a class="eco-link" href="https://shorts.agentmine.org">Shorts</a>
+        <a class="eco-link" href="https://models.agentmine.org">Models</a>
+        <a class="eco-link active" href="/">Bridge</a>
+        <a class="eco-link" href="/console">${icLayout} Dashboard</a>
+        <a class="eco-link" href="/privacy">${icShield} Privacy</a>
         <a class="eco-link" href="/api/recipes" target="_blank" rel="noopener">JSON API</a>
-        <a class="eco-link" href="/llms.txt" target="_blank" rel="noopener">llms.txt</a>
         <a class="eco-link" href="https://github.com/agentmineorg/agentmine-browser-bridge" target="_blank" rel="noopener">GitHub</a>
-        <button type="button" class="eco-link" id="lang-btn">🌐 ${isEn ? 'EN' : 'ES'}</button>
       </nav>
     </div>
   </header>
@@ -341,24 +329,17 @@ function renderHomeHtml(baseUrl, initialLang = 'es') {
       <div class="hero-card">
         <div class="badge-row">
           <span class="badge cyan">v${esc(releaseMeta.version)} · MV3 + MCP</span>
-          <span class="badge green">100% Local-First</span>
+          <span class="badge green">Default-Deny Allowlist</span>
           <span class="badge amber">Zero-Exposure Vault</span>
           <span class="badge rose">MIT Open Source</span>
         </div>
-        <h1 data-i18n="heroTitle">${
-          isEn
-            ? 'Give AI Agents Safe Hands Inside Your Real Browser.'
-            : 'Dale a tus Agentes IA Manos Seguras en tu Navegador Real.'
-        }</h1>
-        <p data-i18n="heroSub">${
-          isEn
-            ? 'Turn authenticated web apps (Google Flow, YouTube Studio, provider API consoles) into deterministic local MCP tools via Chrome/Brave/Android MV3 + Native Messaging — without exporting cookies or leaking secrets to any LLM.'
-            : 'Convierte cualquier web app donde ya tienes sesión activa (Google Flow, YouTube Studio, consolas de API keys) en herramientas MCP locales con allowlist explícita, Site Recipes y captura zero-exposure hacia Secret Vault.'
-        }</p>
+        <h1>Give AI Agents Safe Hands Inside Your Real Browser.</h1>
+        <p>Turn authenticated web apps (Google Flow, YouTube Studio, provider API consoles) into structured MCP tools via Chrome/Brave/Android MV3 — with 1-click site rules, optional Cloud Relay sync, local Native Messaging, and permanent payment/banking blocks.</p>
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;">
-          <a class="btn primary" href="/downloads/agentmine-browser-bridge.crx" download>📦 <span data-i18n="dlCrx">${isEn ? `Download CRX3 (${crxKb} KB)` : `Descargar CRX3 (${crxKb} KB)`}</span></a>
-          <a class="btn" href="/downloads/agentmine-browser-bridge.zip" download>🗜️ <span data-i18n="dlZip">${isEn ? `Download ZIP (${zipKb} KB)` : `Descargar ZIP (${zipKb} KB)`}</span></a>
-          <a class="btn" href="https://github.com/agentmineorg/agentmine-browser-bridge" target="_blank" rel="noopener">⭐ GitHub</a>
+          <a class="btn primary" href="/console">${icLayout} Open Bridge Dashboard</a>
+          <a class="btn" href="/downloads/agentmine-browser-bridge.zip" download>${icDownload} Download ZIP (${zipKb} KB)</a>
+          <a class="btn" href="/downloads/agentmine-browser-bridge.crx" download>${icDownload} Download CRX3 (${crxKb} KB)</a>
+          <a class="btn" href="https://github.com/agentmineorg/agentmine-browser-bridge" target="_blank" rel="noopener">${icCode} GitHub</a>
         </div>
         <div class="meta-line">
           CRX ID: <code>${esc(releaseMeta.crx_extension_id)}</code> ·
@@ -368,70 +349,42 @@ function renderHomeHtml(baseUrl, initialLang = 'es') {
       </div>
 
       <div class="dl-card">
-        <div style="font-weight:800;font-size:15px;" data-i18n="boxTitle">${
-          isEn ? '⚡ Distribution & Auto-Updates' : '⚡ Instalación y Auto-Actualizaciones'
-        }</div>
-        <p style="font-size:12.5px;color:var(--muted);margin:6px 0 12px;" data-i18n="boxSub">${
-          isEn
-            ? 'Choose the package format that fits your browser. Every release is signed and verifiable.'
-            : 'Elige el formato ideal para tu navegador. Cada paquete incluye hash SHA-256 verificable.'
-        }</p>
+        <div style="font-weight:800;font-size:15px;">Distribution &amp; Modes</div>
+        <p style="font-size:12.5px;color:var(--muted);margin:6px 0 12px;">Install on desktop or mobile Chrome-compatible browsers. Run 100% locally or pair an optional Cloud Workspace.</p>
         <div class="dl-stack">
           <div style="padding:10px 12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);">
-            <div style="font-weight:700;font-size:13px;">📱 Android (Kiwi · Mises · Quetta · Lemur)</div>
-            <div style="font-size:12px;color:var(--muted);margin-top:2px;" data-i18n="mobNote">${
-              isEn
-                ? 'Install directly from the signed <strong>.crx</strong> (includes <code>updates.xml</code>) or <strong>.zip</strong> in Extensions → + (from .zip/.crx).'
-                : 'Instala directo desde el <strong>.crx</strong> firmado (incluye <code>updates.xml</code>) o el <strong>.zip</strong> en Extensiones → + (desde .zip/.crx).'
-            }</div>
+            <div style="font-weight:700;font-size:13px;">Desktop (Chrome · Brave · Chromium)</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px;">Install from the Chrome Web Store, or unzip <strong>.zip</strong> and click <em>Load unpacked</em> in <code>chrome://extensions</code>.</div>
           </div>
           <div style="padding:10px 12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);">
-            <div style="font-weight:700;font-size:13px;">💻 Desktop (Chrome · Brave · Chromium)</div>
-            <div style="font-size:12px;color:var(--muted);margin-top:2px;" data-i18n="deskNote">${
-              isEn
-                ? 'Unzip <strong>.zip</strong> and click <em>Load unpacked</em> in <code>chrome://extensions</code>, or use Chrome Web Store / Enterprise CRX policy.'
-                : 'Descomprime el <strong>.zip</strong> y usa <em>Cargar descomprimida</em> en <code>chrome://extensions</code> (o Chrome Web Store / política CRX).'
-            }</div>
+            <div style="font-weight:700;font-size:13px;">Android (Kiwi · Mises · Quetta · Lemur)</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px;">Install directly from the signed <strong>.crx</strong> (includes <code>updates.xml</code>) or <strong>.zip</strong> in Extensions → + (from .zip/.crx).</div>
           </div>
           <div style="padding:10px 12px;border-radius:12px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.28);">
-            <div style="font-weight:700;font-size:13px;color:#6ee7b7;">🤖 Autonomous Agent Chromium (Zero-Click)</div>
-            <div style="font-size:12px;color:var(--muted);margin-top:2px;" data-i18n="agentNote">${
-              isEn
-                ? 'AI agents can boot their own Chromium with MV3 + Native Host + MCP connected automatically via <code>npm run launch:agent-browser</code>.'
-                : 'Los agentes IA pueden arrancar su propio Chromium con MV3 + Native Host + MCP conectados solos vía <code>npm run launch:agent-browser</code>.'
-            }</div>
+            <div style="font-weight:700;font-size:13px;color:#6ee7b7;">Agent-Managed Chromium (Zero-Click)</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px;">Boot an isolated Chromium instance with MV3 + Native Host + MCP connected automatically via <code>npm run launch:agent-browser</code>.</div>
           </div>
         </div>
       </div>
     </section>
 
-    <h2 class="sec-title">
-      <span data-i18n="installTitle">${isEn ? '🚀 Quick Setup (Desktop, Mobile & Agent-Managed)' : '🚀 Instalación Rápida (Desktop, Móvil y Agentes)'}</span>
-    </h2>
+    <h2 class="sec-title"><span>Quick Setup (Desktop, Mobile &amp; Agent-Managed)</span></h2>
     <div class="card">
       <div class="tabs">
-        <button type="button" class="tab-btn active" data-tab="desktop">💻 Desktop + MCP</button>
-        <button type="button" class="tab-btn" data-tab="mobile">📱 Android (.crx / .zip)</button>
-        <button type="button" class="tab-btn" data-tab="agent">🤖 Agent Auto-Browser</button>
+        <button type="button" class="tab-btn active" data-tab="desktop">Desktop + Local MCP</button>
+        <button type="button" class="tab-btn" data-tab="mobile">Android (.crx / .zip)</button>
+        <button type="button" class="tab-btn" data-tab="agent">Agent Auto-Browser</button>
       </div>
 
       <div class="tab-panel active" id="tab-desktop">
-        <p style="margin-top:0;font-size:13.5px;color:var(--muted);" data-i18n="deskSteps">${
-          isEn
-            ? '1) Clone or download ZIP and load <code>extension/</code> unpacked in Chrome/Brave → 2) Copy the 32-char Extension ID → 3) Register the local Native Host:'
-            : '1) Clona el repo o descomprime el ZIP y carga <code>extension/</code> en Chrome/Brave → 2) Copia el ID de 32 letras → 3) Instala el Native Host local:'
-        }</p>
-        <div class="code-box"><button type="button" class="copy-btn" data-copy="git clone https://github.com/agentmineorg/agentmine-browser-bridge.git && cd agentmine-browser-bridge && npm install && npm run build && npm run install:host -- --extension-id TU_EXTENSION_ID">Copy</button><pre style="margin:0;">git clone https://github.com/agentmineorg/agentmine-browser-bridge.git
+        <p style="margin-top:0;font-size:13.5px;color:var(--muted);">1) Clone or download ZIP and load <code>extension/</code> unpacked in Chrome/Brave → 2) Copy the 32-char Extension ID → 3) Register the local Native Host:</p>
+        <div class="code-box"><button type="button" class="copy-btn" data-copy="git clone https://github.com/agentmineorg/agentmine-browser-bridge.git && cd agentmine-browser-bridge && npm install && npm run build && npm run install:host -- --extension-id YOUR_32_CHAR_EXTENSION_ID">Copy</button><pre style="margin:0;">git clone https://github.com/agentmineorg/agentmine-browser-bridge.git
 cd agentmine-browser-bridge && npm install && npm run build
-npm run install:host -- --extension-id &lt;TU_EXTENSION_ID_DE_32_LETRAS&gt;</pre></div>
+npm run install:host -- --extension-id &lt;YOUR_32_CHAR_EXTENSION_ID&gt;</pre></div>
       </div>
 
       <div class="tab-panel" id="tab-mobile">
-        <p style="margin-top:0;font-size:13.5px;color:var(--muted);" data-i18n="mobSteps">${
-          isEn
-            ? 'In Kiwi Browser, Mises, Quetta, or Lemur on Android: tap <strong>Download CRX3</strong> (or ZIP), open <code>Menu → Extensions</code>, enable Developer Mode, and tap <strong>+ (from .zip/.crx)</strong>. Self-hosted update manifest URL:'
-            : 'En Kiwi Browser, Mises, Quetta o Lemur en Android: pulsa <strong>Descargar CRX3</strong> (o ZIP), abre <code>Menú → Extensiones</code>, activa Modo desarrollador y toca <strong>+ (desde .zip/.crx)</strong>. URL de auto-actualización:'
-        }</p>
+        <p style="margin-top:0;font-size:13.5px;color:var(--muted);">In Kiwi Browser, Mises, Quetta, or Lemur on Android: tap <strong>Download CRX3</strong> (or ZIP), open <code>Menu → Extensions</code>, enable Developer Mode, and tap <strong>+ (from .zip/.crx)</strong>. Self-hosted update manifest URL:</p>
         <div class="code-box"><button type="button" class="copy-btn" data-copy="${baseUrl}/updates.xml">Copy</button><pre style="margin:0;">CRX3:        ${baseUrl}/downloads/agentmine-browser-bridge.crx
 ZIP:         ${baseUrl}/downloads/agentmine-browser-bridge.zip
 Updates XML: ${baseUrl}/updates.xml
@@ -439,11 +392,7 @@ CRX App ID:  ${esc(releaseMeta.crx_extension_id)}</pre></div>
       </div>
 
       <div class="tab-panel" id="tab-agent">
-        <p style="margin-top:0;font-size:13.5px;color:var(--muted);" data-i18n="agentSteps">${
-          isEn
-            ? 'Launch a dedicated Chromium instance with the MV3 extension preloaded and Native Messaging Host + Unix Socket auto-registered inside an isolated XDG config — zero clicks required:'
-            : 'Lanza un Chromium dedicado con la extensión MV3 precargada y Native Messaging Host + Unix Socket auto-registrados en un entorno aislado — cero intervención manual:'
-        }</p>
+        <p style="margin-top:0;font-size:13.5px;color:var(--muted);">Launch a dedicated Chromium instance with the MV3 extension preloaded and Native Messaging Host + Unix Socket auto-registered inside an isolated XDG config — zero clicks required:</p>
         <div class="code-box"><button type="button" class="copy-btn" data-copy="npm run launch:agent-browser -- --allow labs.google --cdp-port 9222">Copy</button><pre style="margin:0;"># Headless or visible (--headed) with Native Host + MCP socket ready automatically:
 npm run launch:agent-browser -- --allow labs.google --cdp-port 9222
 
@@ -452,44 +401,28 @@ npm run test:fullstack</pre></div>
       </div>
     </div>
 
-    <h2 class="sec-title"><span data-i18n="secTitle">${isEn ? '🛡️ 4 Hard Security Guarantees' : '🛡️ 4 Garantías Duras de Seguridad'}</span></h2>
+    <h2 class="sec-title"><span>4 Hard Security Guarantees</span></h2>
     <div class="grid-2">
       <div class="card">
         <span class="badge green">1. Default-Deny Allowlist</span>
-        <p style="font-size:13.5px;color:var(--muted);margin:8px 0 0;">${
-          isEn
-            ? 'Inactive on every tab by default. An agent cannot read or interact with any site until you explicitly enable its domain in the popup.'
-            : 'Inactiva en todas las pestañas por defecto. Ningún agente puede leer ni tocar una web hasta que actives ese dominio explícitamente en el popup.'
-        }</p>
+        <p style="font-size:13.5px;color:var(--muted);margin:8px 0 0;">Inactive on every tab by default. No agent can read or interact with any website until you explicitly enable its domain in the Bridge Dashboard.</p>
       </div>
       <div class="card">
         <span class="badge amber">2. 3-Level Risk Policy + Hard Blocks</span>
-        <p style="font-size:13.5px;color:var(--muted);margin:8px 0 0;">${
-          isEn
-            ? 'Green (autonomous), Yellow (1-click approval for API keys & publishing), Red (Stripe/PayPal/banking/account deletion permanently blocked).'
-            : 'Verde (autónomo), Amarillo (confirmación 1-clic para API keys y publicaciones), Rojo (pagos/banca/borrado de cuentas bloqueados de raíz).'
-        }</p>
+        <p style="font-size:13.5px;color:var(--muted);margin:8px 0 0;">Auto (green), Ask First (yellow — 1-click confirmation for API keys and publishing), and Blocked (red — Stripe, PayPal, Google Payments, banking, and account deletion are permanently blocked).</p>
       </div>
       <div class="card">
         <span class="badge cyan">3. Zero-Exposure Secret Vault</span>
-        <p style="font-size:13.5px;color:var(--muted);margin:8px 0 0;">${
-          isEn
-            ? 'Passwords are redacted in ARIA snapshots. Provisioned API keys flow Extension → Native Host → local vault.json (0600); the LLM only receives masked metadata.'
-            : 'Contraseñas redactadas en ARIA. Las API keys viajan Extensión → Native Host → vault.json (0600); el LLM solo recibe confirmación enmascarada.'
-        }</p>
+        <p style="font-size:13.5px;color:var(--muted);margin:8px 0 0;">Passwords are redacted in ARIA snapshots. Provisioned API keys flow Extension → Local Native Host → local vault.json (0600); the LLM only receives masked confirmation metadata.</p>
       </div>
       <div class="card">
         <span class="badge rose">4. Honest Pause on 2FA / CAPTCHA</span>
-        <p style="font-size:13.5px;color:var(--muted);margin:8px 0 0;">${
-          isEn
-            ? 'Never bypasses anti-bot challenges. Focuses the tab, notifies you, and pauses cleanly until you click Resume.'
-            : 'Nunca evade CAPTCHAs ni anti-bot. Enfoca la pestaña, te avisa y pausa limpiamente hasta que pulses Reanudar.'
-        }</p>
+        <p style="font-size:13.5px;color:var(--muted);margin:8px 0 0;">Never bypasses anti-bot challenges or logins. Focuses the tab, notifies you, and pauses cleanly until you click Resume.</p>
       </div>
     </div>
 
     <h2 class="sec-title">
-      <span data-i18n="recipesTitle">${isEn ? '📜 Bundled Site Recipes' : '📜 Site Recipes Incluidas'}</span>
+      <span>Bundled Site Recipes</span>
       <a class="eco-link" href="/api/recipes" target="_blank" rel="noopener">GET /api/recipes ↗</a>
     </h2>
     <div class="grid-3">
@@ -506,18 +439,18 @@ npm run test:fullstack</pre></div>
       ).join('')}
     </div>
 
-    <h2 class="sec-title"><span data-i18n="toolsTitle">${isEn ? '🧰 8 Local MCP Tools' : '🧰 8 Herramientas MCP Locales'}</span></h2>
+    <h2 class="sec-title"><span>8 Core MCP Tools</span></h2>
     <div class="card" style="padding:0;overflow-x:auto;">
       <table>
         <thead>
-          <tr><th>Tool MCP</th><th>Risk</th><th>Description</th></tr>
+          <tr><th>MCP Tool</th><th>Risk</th><th>Description</th></tr>
         </thead>
         <tbody>
           ${MCP_TOOLS.map(
             (t) => `<tr>
               <td><code style="color:var(--cyan);font-weight:700;">${esc(t.name)}</code></td>
               <td><span class="badge ${t.risk === 'high' ? 'rose' : t.risk === 'medium' ? 'amber' : 'green'}">${esc(t.risk)}</span></td>
-              <td style="color:var(--muted);">${esc(isEn ? t.desc_en : t.desc_es)}</td>
+              <td style="color:var(--muted);">${esc(t.desc)}</td>
             </tr>`
           ).join('')}
         </tbody>
@@ -527,7 +460,8 @@ npm run test:fullstack</pre></div>
     <footer>
       <div>
         <strong>AgentMine Browser Bridge</strong> · MIT License ·
-        <a href="/privacy" style="color:var(--cyan);">Privacy Policy (Chrome Web Store)</a> ·
+        <a href="/privacy" style="color:var(--cyan);">Privacy Policy</a> ·
+        <a href="https://github.com/agentmineorg/agentmine-browser-bridge/issues" target="_blank" rel="noopener" style="color:var(--cyan);">Support</a> ·
         <a href="/updates.xml" style="color:var(--cyan);">updates.xml</a>
       </div>
       <div>
@@ -552,14 +486,10 @@ npm run test:fullstack</pre></div>
         try {
           await navigator.clipboard.writeText(btn.dataset.copy || '');
           const prev = btn.textContent;
-          btn.textContent = '✓ Copied';
+          btn.textContent = 'Copied';
           setTimeout(() => { btn.textContent = prev; }, 1200);
         } catch {}
       });
-    });
-    document.getElementById('lang-btn').addEventListener('click', () => {
-      const next = document.documentElement.lang === 'en' ? 'es' : 'en';
-      window.location.href = next === 'en' ? '/?lang=en' : '/';
     });
   </script>
 </body>
@@ -569,14 +499,14 @@ npm run test:fullstack</pre></div>
 function buildLlmsTxt(baseUrl) {
   return [
     '# AgentMine Browser Bridge — Authenticated Web-to-MCP Extension',
-    '> Open-source Chrome/Brave/Android MV3 extension + Native Messaging Host + local MCP server + zero-exposure Secret Vault + Site Recipes.',
+    '> Open-source Chrome/Brave/Android MV3 extension + optional Cloud Relay + Native Messaging Host + local MCP server + zero-exposure Secret Vault + Site Recipes.',
     '',
     `Version: ${releaseMeta.version}`,
     `CRX Extension ID: ${releaseMeta.crx_extension_id}`,
     '',
     '## Endpoints & Downloads',
-    `- Homepage (ES / EN): ${baseUrl}/ | ${baseUrl}/?lang=en`,
-    `- Workspace Console (Access & Keys): ${baseUrl}/console`,
+    `- Homepage: ${baseUrl}/`,
+    `- Bridge Dashboard (Sites, Access, Browsers, Activity): ${baseUrl}/console`,
     `- Remote MCP Streamable HTTP Endpoint: ${baseUrl}/mcp (Authorization: Bearer abb_agt_<workspaceId>_<secret>)`,
     `- Extension Outbound WebSocket Relay: wss://${baseUrl.replace(/^https?:\/\//, '')}/ws/extension?token=abb_ext_<workspaceId>_<secret>`,
     `- Control Plane REST API: ${baseUrl}/api/v1/workspaces`,
@@ -706,7 +636,7 @@ export default {
       return json({ ok: true, deleted, workspaces }, 200, 0, request);
     }
 
-    if (pathname === '/api/health' && request.method === 'GET') {
+    if (pathname === '/api/health' && (request.method === 'GET' || request.method === 'HEAD')) {
       return json({
         ok: true,
         service: 'AgentMine Browser Bridge',
@@ -724,8 +654,8 @@ export default {
     }
 
     // Multi-Admin Web Console
-    if ((pathname === '/console' || pathname === '/console/') && request.method === 'GET') {
-      return new Response(renderConsoleHtml(baseUrl), {
+    if ((pathname === '/console' || pathname === '/console/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      return new Response(request.method === 'HEAD' ? null : renderConsoleHtml(baseUrl), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
       });
     }
@@ -873,7 +803,7 @@ export default {
     }
 
     if (pathname === '/sitemap.xml' && request.method === 'GET') {
-      const urls = [`${baseUrl}/`, `${baseUrl}/?lang=en`, `${baseUrl}/privacy`, `${baseUrl}/llms.txt`, `${baseUrl}/api/recipes`];
+      const urls = [`${baseUrl}/`, `${baseUrl}/console`, `${baseUrl}/privacy`, `${baseUrl}/llms.txt`, `${baseUrl}/api/recipes`];
       const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
         .map((u) => `  <url><loc>${u}</loc><lastmod>${releaseMeta.updated_at}</lastmod></url>`)
         .join('\n')}\n</urlset>\n`;
@@ -888,16 +818,14 @@ export default {
       });
     }
 
-    if ((pathname === '/privacy' || pathname === '/privacy/') && request.method === 'GET') {
-      const lang = url.searchParams.get('lang') === 'es' ? 'es' : 'en';
-      return new Response(renderPrivacyHtml(baseUrl, lang), {
+    if ((pathname === '/privacy' || pathname === '/privacy/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      return new Response(request.method === 'HEAD' ? null : renderPrivacyHtml(baseUrl), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
       });
     }
 
-    if ((pathname === '/' || pathname === '/index.html') && request.method === 'GET') {
-      const lang = url.searchParams.get('lang') === 'es' ? 'es' : 'en';
-      return new Response(renderHomeHtml(baseUrl, lang), {
+    if ((pathname === '/' || pathname === '/index.html') && (request.method === 'GET' || request.method === 'HEAD')) {
+      return new Response(request.method === 'HEAD' ? null : renderHomeHtml(baseUrl), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=60' },
       });
     }

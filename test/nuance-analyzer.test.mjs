@@ -36,5 +36,5 @@ test('extractReadableTextFromSnapshot redacts secrets and deduplicates ARIA node
 
   const localRes = analyzeLocalPostNuance({ text: txt, url: 'https://x.com/test' });
   assert.equal(localRes.topic, 'government_and_civic');
-  assert.match(localRes.script35s, /\[0-5s Gancho\]/);
+  assert.match(localRes.script35s, /\[0-5s Hook\]/);
 });

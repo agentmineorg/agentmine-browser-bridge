@@ -40,7 +40,7 @@
     {
       "action": "request_human_step",
       "reason": "select_local_video_file",
-      "instructions": "Selecciona el archivo local {{videoPath}} en el diálogo de YouTube Studio y pulsa 'Reanudar agente' cuando inicie la subida.",
+      "instructions": "Select the local file {{videoPath}} in the YouTube Studio file picker and click 'Resume Agent' once the upload starts.",
       "timeoutSec": 300
     },
     {
@@ -64,7 +64,7 @@
     },
     {
       "action": "confirm_step",
-      "message": "Confirmar publicación/guardado del Short \"{{title}}\" con visibilidad {{visibility}} en tu canal de YouTube Studio."
+      "message": "Confirm saving/publishing the Short \"{{title}}\" with visibility {{visibility}} on your YouTube Studio channel."
     },
     {
       "action": "click_role",

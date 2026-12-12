@@ -151,7 +151,7 @@ export function requiresConfirmation({ domainPolicy = RISK_LEVELS.BLOCKED, actio
       confirm: true,
       reason: explicitConfirm
         ? 'Action explicitly requires 1-click user confirmation.'
-        : 'Domain policy is set to Confirmación 1-clic (yellow).',
+        : 'Domain policy is set to Ask First (1-click confirmation).',
     };
   }
   if (action === 'click' && targetLabel && CONFIRM_ACTION_TEXT_RE.test(targetLabel)) {

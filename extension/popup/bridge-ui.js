@@ -85,12 +85,16 @@ function loadUiPrefs(storageKey = "agentmine_ui_prefs_v1", storage = globalThis.
     }
     return fromCookie;
   }
+  const systemDefault = () => {
+    const prefersLight = Boolean(globalThis.window?.matchMedia?.("(prefers-color-scheme: light)")?.matches);
+    return { ...DEFAULT_PREFS, theme: prefersLight ? "light" : DEFAULT_PREFS.theme };
+  };
   try {
     const raw = storage?.getItem?.(storageKey);
-    if (!raw) return { ...DEFAULT_PREFS };
+    if (!raw) return systemDefault();
     return normalizePrefs(JSON.parse(raw));
   } catch {
-    return { ...DEFAULT_PREFS };
+    return systemDefault();
   }
 }
 function saveUiPrefs(prefs, storageKey = "agentmine_ui_prefs_v1", storage = globalThis.localStorage) {

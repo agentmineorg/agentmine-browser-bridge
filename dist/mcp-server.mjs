@@ -22417,12 +22417,13 @@ function analyzePostNuance({ text = "", title = "", url = "", tone = "empathetic
 }
 
 // bridge/site-intelligence.mjs
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import fs4 from "node:fs";
 import os3 from "node:os";
 import path5 from "node:path";
 
 // ../agentmine-kit/packages/site-intelligence/src/index.mjs
+import crypto2 from "node:crypto";
 import fs3 from "node:fs";
 import path4 from "node:path";
 var AUTH_OR_BOILERPLATE_RE = /\b(continuar con google|continue with google|continuar con apple|continue with apple|se abre en una pesta[nñ]a nueva|opens in a new tab|inicia sesi[oó]n|iniciar sesi[oó]n|sign in to|log in to|log into instagram|log in with facebook|create new account|create account|crear cuenta|registrarte|aceptar todas las cookies|accept all cookies|pol[ií]tica de privacidad|privacy policy|t[eé]rminos de servicio|terms of service|forgot password|don't have an account|meta verified)\b/i;
@@ -22447,18 +22448,22 @@ function parseCompactNumber(raw) {
 function extractStatsFromText(text = "", customPatterns = null) {
   const str = String(text || "");
   const pick2 = (re) => {
-    const regex = re instanceof RegExp ? re : new RegExp(re, "i");
-    const m = regex.exec(str);
-    return m ? parseCompactNumber(m[1]) : 0;
+    try {
+      const regex = re instanceof RegExp ? re : new RegExp(re, "i");
+      const m = regex.exec(str);
+      return m ? parseCompactNumber(m[1]) : 0;
+    } catch {
+      return 0;
+    }
   };
   const base = {
-    views: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:views?|impressions?)/i),
-    likes: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:likes?|upvotes?|hearts?)/i),
-    replies: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:replies?|comments?)/i),
-    reposts: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:reposts?|retweets?|shares?)/i),
-    bookmarks: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:bookmarks?|saves?)/i),
-    followers: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:followers?|subscribers?)/i),
-    stars: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:stars?)/i),
+    views: pick2(/(\d[\d,]*(?:\.\d+)?[kmb]?)\s*(?:views?|impressions?)/i),
+    likes: pick2(/(\d[\d,]*(?:\.\d+)?[kmb]?)\s*(?:likes?|upvotes?|hearts?)/i),
+    replies: pick2(/(\d[\d,]*(?:\.\d+)?[kmb]?)\s*(?:replies?|comments?)/i),
+    reposts: pick2(/(\d[\d,]*(?:\.\d+)?[kmb]?)\s*(?:reposts?|retweets?|shares?)/i),
+    bookmarks: pick2(/(\d[\d,]*(?:\.\d+)?[kmb]?)\s*(?:bookmarks?|saves?)/i),
+    followers: pick2(/(\d[\d,]*(?:\.\d+)?[kmb]?)\s*(?:followers?|subscribers?)/i),
+    stars: pick2(/(\d[\d,]*(?:\.\d+)?[kmb]?)\s*(?:stars?)/i),
     forks: pick2(/(\d+(?:\.\d+)?[kmb]?)\s*(?:forks?)/i)
   };
   if (customPatterns && typeof customPatterns === "object") {
@@ -22572,8 +22577,8 @@ function validateSiteAdapter(adapter) {
   if (!adapter || typeof adapter !== "object") {
     return { valid: false, errors: ["Adapter must be an object."] };
   }
-  if (!adapter.id || !/^[a-z0-9_-]{2,40}$/i.test(String(adapter.id))) {
-    errors.push('Adapter "id" must match /^[a-z0-9_-]{2,40}$/i.');
+  if (!adapter.id || !/^[a-z0-9_-]{1,40}$/i.test(String(adapter.id))) {
+    errors.push('Adapter "id" must match /^[a-z0-9_-]{1,40}$/i.');
   }
   if (!adapter.name || String(adapter.name).trim().length < 2) {
     errors.push('Adapter "name" is required.');
@@ -22681,7 +22686,9 @@ function detectPageObstacle(snapshot = {}, { url = "", title = "", platform = ""
   }
   const authHits = (textBlob.match(new RegExp(AUTH_OR_BOILERPLATE_RE.source, "gi")) || []).length;
   const articleCount = nodes.filter((n) => String(n?.role || "").toLowerCase() === "article").length;
-  if (authHits >= 3 && articleCount === 0) {
+  const extractedMetrics = extractStatsFromText(textBlob);
+  const hasRealMetrics = Object.values(extractedMetrics).some((v) => Number(v) > 0);
+  if (authHits >= 3 && articleCount === 0 || authHits >= 2 && !hasRealMetrics && textBlob.trim().length < 260) {
     return {
       blocked: true,
       code: "login_wall",
@@ -22828,7 +22835,7 @@ function createTimeSeriesTracker({ filePath = null, maxSnapshotsPerEntity = 200 
   function save() {
     if (!filePath) return;
     fs3.mkdirSync(path4.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.tmp.${process.pid}`;
+    const tmp = `${filePath}.tmp.${process.pid}.${crypto2.randomBytes(4).toString("hex")}`;
     fs3.writeFileSync(tmp, JSON.stringify(entities, null, 2));
     fs3.renameSync(tmp, filePath);
   }
@@ -23011,7 +23018,7 @@ function createBridgeSiteIntelligence({ dataDir = "" } = {}) {
           tracked.push(rec);
         } else {
           for (const item of intel.items.slice(0, 10)) {
-            const hash = crypto2.createHash("sha256").update(`${intel.platform}|${item.author}|${item.text.slice(0, 120)}`).digest("hex").slice(0, 10);
+            const hash = crypto3.createHash("sha256").update(`${intel.platform}|${item.author}|${item.text.slice(0, 120)}`).digest("hex").slice(0, 10);
             const autoId = `${intel.platform}:${item.entityType}:${hash}`;
             const rec = tracker.recordSnapshot({
               entityId: autoId,

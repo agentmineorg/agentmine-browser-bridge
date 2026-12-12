@@ -1,7 +1,7 @@
 {
   "name": "agentmine-browser-bridge",
-  "version": "1.0.0",
-  "description": "Autonomous Browser Bridge: Multi-agent & multi-admin Chrome MV3 extension + Built-in AI Side Panel + Cloud Relay MCP/API + Native Messaging Host + zero-exposure Secret Vault",
+  "version": "2.5.0",
+  "description": "AgentMine Browser Bridge: Default-deny Chrome MV3 extension + Cloud Relay MCP/API + Local Native Messaging Host + zero-exposure Secret Vault",
   "license": "MIT",
   "author": "AgentMine",
   "type": "module",

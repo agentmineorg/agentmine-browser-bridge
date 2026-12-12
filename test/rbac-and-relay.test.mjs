@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import worker, { WorkspaceRelayDO } from '../site/src/index.js';
 import { authorizePrincipalAction } from '../extension/shared/rbac.js';
-import { runBrowserAgentTurn } from '../extension/shared/ai-client.js';
+import { runBrowserAgentTurn } from '../shared/ai-client.mjs';
 
 // Lightweight Cloudflare Durable Object SQLite + WebSocket harness for pure Node 24 testing
 class FakeWebSocket {
