@@ -350,7 +350,7 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     await popoutPage.click('#folders-subtab-bar button[data-folder-subtab="sites"]');
     await popoutPage.waitForSelector('#add-site-form', { state: 'visible' });
     await popoutPage.click('#folders-subtab-bar button[data-folder-subtab="access"]');
-    await popoutPage.waitForSelector('#add-agent-form', { state: 'visible' });
+    await popoutPage.waitForSelector('#access-local-cta', { state: 'visible' });
     await popoutPage.close();
 
     // 11. Test 1-click approval flow for capture_secret_to_vault via popup UI

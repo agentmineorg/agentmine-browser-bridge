@@ -190,7 +190,12 @@ export function mountAssistantModule(ctx) {
 
   async function runPrompt(promptText) {
     const clean = String(promptText || '').trim();
-    if (!clean || state.running) return;
+    if (state.running) return;
+    if (!clean) {
+      ctx.showBanner('warn', 'Enter a task prompt or tap Facebook Schedule Preset first.', 3000);
+      $('v3-asst-prompt')?.focus();
+      return;
+    }
     const graph = ctx.getGraph();
     const resolved = resolveProviderChain(graph, state.selectedFolderId, state.livePreferredKeyId || null);
     if (resolved.providers.length === 0) {

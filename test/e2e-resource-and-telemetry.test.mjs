@@ -241,3 +241,186 @@ test('Layer-1 Build Guard: Chrome Web Store build (--cws) strips 100% of telemet
     execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-ui.mjs')], { cwd: ROOT, stdio: 'pipe' });
   }
 });
+
+test('Layer-1 Interactive Gate (Android Quetta 360px & 390px): 0 clipped top-bar buttons, real Pause/Resume toggle, Refresh feedback, non-sticky Folder switcher, inline Share, & 0 dead clicks', async (t) => {
+  const exe = findChromiumExecutable();
+  if (!exe) {
+    t.skip('No local Chromium binary found');
+    return;
+  }
+
+  const relay = await startLocalRelay();
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abb-e2e-inter-'));
+  const ctx = await chromium.launchPersistentContext(userDataDir, {
+    executablePath: exe,
+    headless: true,
+    viewport: { width: 360, height: 800 },
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Quetta/1.4.0 Chrome/128.0.0.0 Mobile Safari/537.36',
+    args: [`--disable-extensions-except=${EXT_DIR}`, `--load-extension=${EXT_DIR}`, '--no-sandbox'],
+  });
+
+  const assertCleanTopBar = async (page, label) => {
+    const res = await page.evaluate(() => {
+      const bar = document.getElementById('top-bar');
+      const br = bar.getBoundingClientRect();
+      const items = [...bar.querySelectorAll('h1, select, button')]
+        .filter((el) => !el.classList.contains('hidden') && el.offsetParent !== null)
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { id: el.id || el.className, x: Math.round(r.x), right: Math.round(r.right), w: Math.round(r.width), h: Math.round(r.height) };
+        })
+        .sort((a, b) => a.x - b.x);
+      const clipped = items.filter((i) => i.x < 0 || i.right > window.innerWidth + 1);
+      const overlaps = [];
+      for (let k = 1; k < items.length; k += 1) {
+        if (items[k - 1].right > items[k].x + 1) overlaps.push([items[k - 1].id, items[k].id]);
+      }
+      return {
+        vw: window.innerWidth,
+        scrollW: document.documentElement.scrollWidth,
+        barH: Math.round(br.height),
+        clipped,
+        overlaps,
+        items,
+      };
+    });
+    assert.ok(res.barH <= 48, `[${label}] Top bar height ${res.barH} > 48px`);
+    assert.ok(res.scrollW <= res.vw + 1, `[${label}] Horizontal overflow ${res.scrollW} > ${res.vw}`);
+    assert.deepEqual(res.clipped, [], `[${label}] Clipped top-bar controls: ${JSON.stringify(res.clipped)}`);
+    assert.deepEqual(res.overlaps, [], `[${label}] Overlapping top-bar controls: ${JSON.stringify(res.overlaps)}`);
+  };
+
+  try {
+    let [sw] = ctx.serviceWorkers();
+    if (!sw) sw = await ctx.waitForEvent('serviceworker');
+    const extId = new URL(sw.url()).host;
+
+    const ws = await (
+      await fetch(`${relay.origin}/api/v1/workspaces`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Very Long Mobile Folder Name', ownerName: 'Founder' }),
+      })
+    ).json();
+
+    const page = await ctx.newPage();
+    const pageErrors = [];
+    let promptCalled = false;
+    await page.addInitScript(() => {
+      window.prompt = () => {
+        window.__PROMPT_CALLED__ = true;
+        return null;
+      };
+    });
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    // 1. Signed-Out screen at 360px (Quetta mobile): Pause/Refresh/SidePanel/Popout MUST be hidden, 0 clipped items
+    await page.goto(`chrome-extension://${extId}/popup/popup.html`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('#auth-card:not(.hidden)');
+    await assertCleanTopBar(page, 'Signed-Out 360px');
+    assert.equal(await page.isHidden('#v3-pause-all-btn'), true, 'Pause All must stay hidden on Sign-In screen');
+    assert.equal(await page.isHidden('#top-refresh-btn'), true, 'Refresh must stay hidden on Sign-In screen');
+    assert.equal(await page.isHidden('#sidepanel-btn'), true, 'Side Panel must stay hidden on Android Quetta');
+    assert.equal(await page.isHidden('#popout-btn'), true, 'Popout must stay hidden on mobile viewports');
+
+    // 2. Local Mode at 360px: verify Local CTAs (no dead Access/Browsers forms, no dead Current Site buttons, Link hint)
+    await page.click('#advanced-auth-summary');
+    await page.click('#local-only-btn');
+    await page.waitForSelector('#dash:not(.hidden)');
+    await assertCleanTopBar(page, 'Local Mode 360px');
+
+    // Verify Link Folder hint & disabled submit when only 1 folder exists
+    assert.equal(await page.isDisabled('#v3-link-submit-btn'), true, 'Link submit must disable when only 1 folder exists');
+
+    // Verify Sites current-tab buttons are disabled when no website tab is active (zero silent dead clicks!)
+    await page.click('#folders-subtab-bar button[data-folder-subtab="sites"]');
+    assert.equal(await page.isDisabled('#cur-allow-confirm-btn'), true);
+    assert.equal(await page.isDisabled('#cur-allow-auto-btn'), true);
+    assert.equal(await page.isDisabled('#cur-block-btn'), true);
+
+    // Verify Access & Browsers hide Cloud-only forms in Local Mode and show 1-tap Sign In CTA
+    await page.click('#folders-subtab-bar button[data-folder-subtab="access"]');
+    assert.equal(await page.isHidden('#add-agent-form'), true);
+    assert.equal(await page.isVisible('#access-local-cta'), true);
+    await page.click('#copy-mcp-url-btn');
+    await page.waitForSelector('#status-banner:not(.hidden)');
+    await page.click('#folders-subtab-bar button[data-folder-subtab="browsers"]');
+    assert.equal(await page.isHidden('#add-browser-form'), true);
+    assert.equal(await page.isVisible('#browsers-local-cta'), true);
+
+    // Verify Assistant empty submit shows warning banner (zero silent dead click!)
+    await page.click('[data-mobile-tab="assistant"]');
+    await page.waitForSelector('#v3-asst-folder option', { state: 'attached' });
+    await page.click('#v3-asst-run-btn');
+    await page.waitForFunction(() => /enter a task prompt/i.test(document.querySelector('#status-banner-text')?.textContent || ''));
+
+    // 3. Cloud Mode at 360px AND 390px with a long Folder name: 0 clipped buttons!
+    await page.evaluate(
+      async ({ origin, ws }) => {
+        await chrome.storage.local.set({
+          abb_state_v1: {
+            allowlist: { 'business.facebook.com': { enabled: true, level: 'confirm' } },
+            globalPaused: false,
+            localOnlyMode: false,
+            cloudRelay: {
+              enabled: true,
+              relayOrigin: origin,
+              workspaceId: ws.workspace.id,
+              workspaceName: ws.workspace.name,
+              browserId: ws.browser.id,
+              browserName: 'Android Quetta',
+              browserToken: ws.browser.token,
+              ownerToken: ws.owner.token,
+              defaultAgentToken: ws.defaultAgent.token,
+            },
+            savedWorkspaces: [],
+            connectedApps: [],
+            auditLog: [],
+          },
+        });
+      },
+      { origin: relay.origin, ws }
+    );
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('#dash:not(.hidden)');
+    await assertCleanTopBar(page, 'Cloud Mode 360px');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertCleanTopBar(page, 'Cloud Mode 390px');
+
+    // 4. Pause All -> Resume All -> Pause All MUST toggle both directions cleanly!
+    assert.equal((await page.textContent('#v3-pause-all-btn')).trim(), 'Pause All');
+    await page.click('#v3-pause-all-btn');
+    await page.waitForFunction(() => document.getElementById('v3-pause-all-btn')?.textContent?.trim() === 'Resume All');
+    await page.click('#v3-pause-all-btn');
+    await page.waitForFunction(() => document.getElementById('v3-pause-all-btn')?.textContent?.trim() === 'Pause All');
+
+    // 5. Refresh button gives visible "Synced." confirmation!
+    await page.click('#top-refresh-btn');
+    await page.waitForFunction(() => /synced/i.test(document.querySelector('#status-banner-text')?.textContent || ''));
+
+    // 6. Folder switcher "+ New / Manage Folders" -> Back to Folders MUST NOT stay stuck on __manage__!
+    await page.selectOption('#folder-switcher', '__manage__');
+    await page.waitForSelector('#auth-card:not(.hidden)');
+    await page.click('#auth-cancel-btn');
+    await page.waitForSelector('#dash:not(.hidden)');
+    assert.equal(await page.inputValue('#folder-switcher'), ws.workspace.id, 'Folder switcher must reset to active folder after Cancel');
+
+    // 7. Inline Share Folder works WITHOUT window.prompt() (which kills Chrome popups!)
+    await page.click('#mobile-bottom-nav button[data-mobile-tab="folders"]');
+    await page.click('#folders-subtab-bar button[data-folder-subtab="rules"]');
+    await page.click('[data-v3-share-folder]');
+    await page.waitForSelector('.inline-share-form', { state: 'visible' });
+    await page.fill('.inline-share-form input[name="member"]', 'teammate@example.com');
+    await page.click('.inline-share-form button[type="submit"]');
+    await page.waitForFunction(() => /shared folder with teammate/i.test(document.querySelector('#status-banner-text')?.textContent || ''));
+    promptCalled = await page.evaluate(() => Boolean(window.__PROMPT_CALLED__));
+    assert.equal(promptCalled, false, 'Share Folder must NEVER use window.prompt()');
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join(' | ')}`);
+  } finally {
+    await ctx.close();
+    await relay.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});

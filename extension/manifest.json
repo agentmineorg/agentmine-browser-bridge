@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AgentMine Browser Bridge",
   "short_name": "Browser Bridge",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "homepage_url": "https://bridge.agentmine.org",
   "description": "Default-deny AI browser bridge with Folders & Links, Low-RAM Mobile Mode, Side Panel Assistant, Direct RPC, OAuth 2.1 MCP, and zero-exposure Secret Vault.",
   "icons": {

@@ -76,9 +76,22 @@ function displayRole(role) {
 }
 
 async function copyText(text) {
+  const str = String(text || '');
   try {
-    await navigator.clipboard.writeText(String(text || ''));
-    return true;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(str);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = str;
+    ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return Boolean(ok);
   } catch {
     return false;
   }
@@ -166,6 +179,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   let activeSubtab = 'rules';
   let graphViewMode = VIEW_MODES.BY_FOLDER;
   let showAllTemplates = false;
+  let sharingFolderId = '';
   let manualAuthOpen = false;
   let pendingEmail = '';
   let lastSyncAt = 0;
@@ -370,16 +384,23 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   function closeMenuPopover() {
     $('ui-menu-popover')?.classList.add('hidden');
     $('ui-menu-btn')?.setAttribute('aria-expanded', 'false');
+    $('ui-menu-btn')?.blur?.();
   }
 
   // --- Auth & Top-Level Shared Folder Switcher ---
-  function openAuthCard({ manual = false } = {}) {
+  function openAuthCard({ manual = false, openAdvanced = false } = {}) {
     closeMenuPopover();
     manualAuthOpen = manual;
     $('auth-card')?.classList.remove('hidden');
     $('dash')?.classList.add('hidden');
     $('mobile-bottom-nav')?.classList.add('hidden');
+    $('v3-pause-all-btn')?.classList.add('hidden');
+    $('top-refresh-btn')?.classList.add('hidden');
     $('auth-cancel-btn')?.classList.toggle('hidden', !activeFolderRootId && !extState?.localOnlyMode);
+    if (openAdvanced && $('advanced-auth-details')) {
+      $('advanced-auth-details').open = true;
+      setTimeout(() => $('login-token')?.focus(), 50);
+    }
     renderAccountSection();
   }
 
@@ -388,6 +409,9 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     $('auth-card')?.classList.add('hidden');
     $('dash')?.classList.remove('hidden');
     $('mobile-bottom-nav')?.classList.remove('hidden');
+    $('v3-pause-all-btn')?.classList.remove('hidden');
+    $('top-refresh-btn')?.classList.remove('hidden');
+    renderFolderSwitcher();
   }
 
   function renderFolderSwitcher() {
@@ -406,9 +430,11 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     }
     if (list.length === 0) {
       sel.classList.add('hidden');
+      document.body.classList.remove('has-folder-switcher');
       return;
     }
     sel.classList.remove('hidden');
+    document.body.classList.add('has-folder-switcher');
     sel.innerHTML =
       list.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('') +
       `<option value="__manage__">+ New / Manage Folders</option>`;
@@ -516,6 +542,9 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         folders.filter((f) => f.id !== graph.rootFolderId).map((f) => `<option value="${esc(f.id)}">Link Folder: ${esc(f.name)}</option>`).join('');
       if (prev) siteSel.value = prev;
     }
+    const needSecond = folders.length < 2;
+    $('v3-link-hint')?.classList.toggle('hidden', !needSecond);
+    if ($('v3-link-submit-btn')) $('v3-link-submit-btn').disabled = needSecond;
   }
 
   function renderTemplatesBanner() {
@@ -609,6 +638,21 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
                     </div>`;
                   }).join('')
                 : `<div class="muted small">No rules in this folder yet.</div>`}
+              ${sharingFolderId === f.id ? `
+                <form class="inline-share-form" data-inline-share-form="${esc(f.id)}">
+                  <div class="v3-limits-grid" style="margin-top:0;">
+                    <input type="text" name="member" placeholder="Teammate name or email" required autocomplete="off" />
+                    <select name="role">
+                      <option value="operator">Operator (Run rules)</option>
+                      <option value="viewer">Viewer (Read only)</option>
+                      <option value="owner">Owner (Full control)</option>
+                    </select>
+                  </div>
+                  <div class="row" style="gap:6px;">
+                    <button type="submit" class="primary sm">Send Invite</button>
+                    <button type="button" class="sm" data-cancel-share="1">Cancel</button>
+                  </div>
+                </form>` : ''}
               <div class="item-actions">
                 <div class="item-actions-safe">
                   <button type="button" class="sm" data-v3-toggle-folder="${esc(f.id)}">${f.paused ? 'Resume' : 'Pause'}</button>
@@ -652,13 +696,20 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     if (isExt) {
       const cur = extState?.currentTab;
       const host = cur?.policy?.hostname || activeDomain || '';
-      if ($('cur-domain')) $('cur-domain').textContent = host || 'No web tab';
+      if ($('cur-domain')) $('cur-domain').textContent = host || 'No website tab';
       const allowed = Boolean(cur?.policy?.allowed);
       if ($('cur-tab-badge')) {
-        $('cur-tab-badge').textContent = allowed ? (cur.policy.level === 'autonomous' ? 'Auto' : 'Ask First') : 'Inactive';
+        $('cur-tab-badge').textContent = host ? (allowed ? (cur.policy.level === 'autonomous' ? 'Auto' : 'Ask First') : 'Inactive') : 'No Tab';
         $('cur-tab-badge').className = `badge ${allowed ? 'ok' : ''}`;
       }
-      if ($('cur-tab-status')) $('cur-tab-status').textContent = cur?.policy?.reason || (allowed ? 'Allowed' : 'Default-deny');
+      if ($('cur-tab-status')) {
+        $('cur-tab-status').textContent = host
+          ? (cur?.policy?.reason || (allowed ? 'Allowed' : 'Default-deny'))
+          : 'Switch to a website tab, or add a domain below.';
+      }
+      for (const id of ['cur-allow-confirm-btn', 'cur-allow-auto-btn', 'cur-block-btn']) {
+        if ($(id)) $(id).disabled = !host;
+      }
     }
 
     const source = isExt && !isCloudReady() ? (extState?.allowlist || {}) : (latestData?.policies || extState?.allowlist || {});
@@ -701,12 +752,15 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
 
   // --- Sub-View 3: Access Keys (Bounded 6/page) ---
   function renderAccessView() {
+    const cloud = isCloudReady();
+    $('access-local-cta')?.classList.toggle('hidden', cloud);
+    $('add-agent-form')?.classList.toggle('hidden', !cloud);
     const agents = (latestData?.agents || []).filter((a) => !a.revokedAt);
     if ($('access-count')) $('access-count').textContent = String(agents.length);
     const listEl = $('access-list');
     if (!listEl) return;
-    if (!isCloudReady()) {
-      listEl.innerHTML = `<div class="muted small">Sign in to Cloud Sync to issue remote MCP / Direct RPC keys.</div>`;
+    if (!cloud) {
+      listEl.innerHTML = '';
       renderPager($('access-pager'), 1, 0, () => {});
       return;
     }
@@ -740,12 +794,15 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
 
   // --- Sub-View 4: Connected Browsers (Bounded 6/page) ---
   function renderBrowsersView() {
+    const cloud = isCloudReady();
+    $('browsers-local-cta')?.classList.toggle('hidden', cloud);
+    $('add-browser-form')?.classList.toggle('hidden', !cloud);
     const browsers = (latestData?.browsers || []).filter((b) => !b.revoked_at);
     if ($('browsers-count')) $('browsers-count').textContent = String(browsers.length);
     const listEl = $('browsers-list');
     if (!listEl) return;
-    if (!isCloudReady()) {
-      listEl.innerHTML = `<div class="muted small">Local Mode active — this browser runs locally with zero cloud relay.</div>`;
+    if (!cloud) {
+      listEl.innerHTML = '';
       renderPager($('browsers-pager'), 1, 0, () => {});
       return;
     }
@@ -988,10 +1045,26 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     btn.addEventListener('click', () => { graphViewMode = btn.dataset.v3View || VIEW_MODES.BY_FOLDER; renderRulesAndFoldersView(); });
   });
 
-  $('top-refresh-btn')?.addEventListener('click', () => reloadAll());
+  $('top-refresh-btn')?.addEventListener('click', async () => {
+    const btn = $('top-refresh-btn');
+    btn?.classList.add('is-spinning');
+    if (btn) btn.disabled = true;
+    try {
+      await reloadAll();
+      if (activeTab === 'health') await healthApi?.render();
+      showBanner('ok', 'Synced.', 1800);
+    } finally {
+      btn?.classList.remove('is-spinning');
+      if (btn) btn.disabled = false;
+    }
+  });
   $('folder-switcher')?.addEventListener('change', async (e) => {
     const val = e.target.value;
-    if (val === '__manage__') { openAuthCard({ manual: true }); return; }
+    if (val === '__manage__') {
+      e.target.value = activeFolderRootId || '';
+      openAuthCard({ manual: true });
+      return;
+    }
     if (isExt) {
       await sendBg({ type: 'abb_account_switch_workspace', workspaceId: val });
     } else {
@@ -1002,9 +1075,14 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   });
 
   $('v3-pause-all-btn')?.addEventListener('click', async () => {
-    const nextPaused = !Boolean(graph.globalPaused);
-    await mutateGraph('/graph/pause-all', 'POST', { paused: nextPaused }, (g) => { g.globalPaused = nextPaused; });
+    const currentPaused = Boolean(graph.globalPaused || extState?.globalPaused);
+    const nextPaused = !currentPaused;
+    if (extState) extState.globalPaused = nextPaused;
+    graph.globalPaused = nextPaused;
+    renderPauseAllButton();
     if (isExt) await sendBg({ type: 'abb_set_global_paused', paused: nextPaused });
+    await mutateGraph('/graph/pause-all', 'POST', { paused: nextPaused }, (g) => { g.globalPaused = nextPaused; });
+    renderPauseAllButton();
     showBanner('ok', nextPaused ? 'All rules paused.' : 'Rules resumed.', 2500);
   });
 
@@ -1115,15 +1193,33 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   $('sites-search')?.addEventListener('input', (e) => { search.sites = e.target.value || ''; pages.sites = 1; renderSitesView(); });
   $('audit-search')?.addEventListener('input', (e) => { search.audit = e.target.value || ''; pages.audit = 1; loadAuditPage(); });
 
-  $('cur-allow-confirm-btn')?.addEventListener('click', async () => { if (!activeDomain) return; await sendBg({ type: 'abb_set_domain', domain: activeDomain, enabled: true, level: 'confirm' }); await reloadAll(); });
-  $('cur-allow-auto-btn')?.addEventListener('click', async () => { if (!activeDomain) return; await sendBg({ type: 'abb_set_domain', domain: activeDomain, enabled: true, level: 'autonomous' }); await reloadAll(); });
-  $('cur-block-btn')?.addEventListener('click', async () => { if (!activeDomain) return; await sendBg({ type: 'abb_set_domain', domain: activeDomain, enabled: false, level: 'blocked' }); await reloadAll(); });
+  $('cur-allow-confirm-btn')?.addEventListener('click', async () => {
+    if (!activeDomain) { showBanner('warn', 'Switch to a website tab first.', 2400); return; }
+    await sendBg({ type: 'abb_set_domain', domain: activeDomain, enabled: true, level: 'confirm' });
+    await reloadAll();
+    showBanner('ok', `${activeDomain} set to Ask First.`, 2400);
+  });
+  $('cur-allow-auto-btn')?.addEventListener('click', async () => {
+    if (!activeDomain) { showBanner('warn', 'Switch to a website tab first.', 2400); return; }
+    await sendBg({ type: 'abb_set_domain', domain: activeDomain, enabled: true, level: 'autonomous' });
+    await reloadAll();
+    showBanner('ok', `${activeDomain} set to Auto.`, 2400);
+  });
+  $('cur-block-btn')?.addEventListener('click', async () => {
+    if (!activeDomain) { showBanner('warn', 'Switch to a website tab first.', 2400); return; }
+    await sendBg({ type: 'abb_set_domain', domain: activeDomain, enabled: false, level: 'blocked' });
+    await reloadAll();
+    showBanner('ok', `${activeDomain} blocked.`, 2400);
+  });
 
-  $('copy-mcp-url-btn')?.addEventListener('click', async () => { await copyText(`${getApiOrigin()}/mcp`); showBanner('ok', 'MCP URL copied.', 2200); });
+  $('copy-mcp-url-btn')?.addEventListener('click', async () => {
+    const ok = await copyText(`${getApiOrigin()}/mcp`);
+    showBanner(ok ? 'ok' : 'warn', ok ? 'MCP URL copied.' : 'Could not copy automatically.', 2200);
+  });
   $('copy-rpc-url-btn')?.addEventListener('click', async () => {
     const u = activeFolderRootId ? `${getApiOrigin()}${folderPath('/rpc')}` : `${getApiOrigin()}/api/v1/workspaces/<folderId>/rpc`;
-    await copyText(u);
-    showBanner('ok', 'Direct RPC URL copied.', 2200);
+    const ok = await copyText(u);
+    showBanner(ok ? 'ok' : 'warn', ok ? 'Direct RPC URL copied.' : 'Could not copy automatically.', 2200);
   });
 
   $('add-agent-form')?.addEventListener('submit', async (e) => {
@@ -1267,44 +1363,68 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   $('pop-account-logout-btn')?.addEventListener('click', handleSignOut);
   $('pop-disconnect-btn')?.addEventListener('click', handleSignOut);
 
-  // Extension mode switches & popout / sidepanel
+  // Extension mode switches & popout / desktop-only sidepanel
   if (isExt) {
-    if (isFullTab) $('popout-btn')?.classList.add('hidden');
+    const isMobileBrowser = /Android|Mobile|iPhone|iPad|Quetta|Kiwi|Lemur|Mises/i.test(navigator.userAgent || '');
+    if (isFullTab || isMobileBrowser) $('popout-btn')?.classList.add('hidden');
     $('popout-btn')?.addEventListener('click', () => chrome.tabs?.create?.({ url: chrome.runtime.getURL('popup/popup.html?tab=1') }));
     $('cloud-console-btn')?.addEventListener('click', () => {
+      closeMenuPopover();
       const ui = `?ui=${encodeURIComponent(buildUiQueryParam())}`;
       chrome.tabs?.create?.({ url: `${getApiOrigin()}/console${ui}` });
     });
+    const canUseSidePanel = !isSidePanel && !isMobileBrowser && typeof chrome !== 'undefined' && typeof chrome.sidePanel?.open === 'function';
+    if (canUseSidePanel) $('sidepanel-btn')?.classList.remove('hidden');
     $('sidepanel-btn')?.addEventListener('click', async () => {
+      closeMenuPopover();
       try {
-        if (chrome.sidePanel?.open) {
-          const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-          if (tab?.windowId) { await chrome.sidePanel.open({ windowId: tab.windowId }); window.close(); return; }
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tab?.windowId && chrome.sidePanel?.open) {
+          await chrome.sidePanel.open({ windowId: tab.windowId });
+          if (!isFullTab) window.close();
+          else showBanner('ok', 'Side Panel opened.', 2200);
+          return;
         }
-        showBanner('warn', 'Side Panel requires Chrome 116+.', 3000);
+        showBanner('warn', 'Side Panel is only available on Desktop Chrome 116+.', 3000);
       } catch (err) { showBanner('err', err?.message || String(err), 3000); }
     });
     const setLocalMode = async (enabled) => {
       closeMenuPopover();
-      await sendBg({ type: 'abb_set_local_only_mode', enabled, reconnectCloud: !enabled });
+      const res = await sendBg({ type: 'abb_set_local_only_mode', enabled, reconnectCloud: !enabled });
       manualAuthOpen = false;
       await reloadAll();
+      if (!enabled && !res?.reconnected && !activeFolderRootId) {
+        showBanner('info', 'Sign in or join a Folder to connect Cloud Sync.', 3200);
+      } else {
+        showBanner('ok', enabled ? 'Switched to Local Mode (offline, low RAM).' : 'Connected to Cloud Sync.', 2400);
+      }
     };
     $('local-only-btn')?.addEventListener('click', () => setLocalMode(true));
-    $('local-mode-exit-btn')?.addEventListener('click', () => openAuthCard({ manual: true }));
+    $('local-mode-exit-btn')?.addEventListener('click', () => openAuthCard({ manual: true, openAdvanced: true }));
     $('local-mode-signin-btn')?.addEventListener('click', () => openAuthCard({ manual: true }));
     document.querySelectorAll('[data-set-mode]').forEach((b) => {
       b.addEventListener('click', () => setLocalMode(b.dataset.setMode === 'local'));
     });
 
-    // Pause refreshes while hidden (Android Quetta low-RAM guard!)
+    // Pause refreshes while hidden or actively typing in a form (prevents wiping user input!)
     let pendingBgRefresh = false;
     let bgTimer = null;
     chrome.runtime?.onMessage?.addListener((msg) => {
       if (msg?.type !== 'abb_state_changed') return;
-      if (document.hidden) { pendingBgRefresh = true; return; }
+      if (document.hidden || document.activeElement?.matches?.('input, textarea') || sharingFolderId) {
+        pendingBgRefresh = true;
+        return;
+      }
       if (bgTimer) return;
-      bgTimer = setTimeout(() => { bgTimer = null; pendingBgRefresh = false; reloadAll().catch(() => {}); }, 300);
+      bgTimer = setTimeout(() => {
+        bgTimer = null;
+        if (document.hidden || document.activeElement?.matches?.('input, textarea') || sharingFolderId) {
+          pendingBgRefresh = true;
+          return;
+        }
+        pendingBgRefresh = false;
+        reloadAll().catch(() => {});
+      }, 300);
     });
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && pendingBgRefresh) { pendingBgRefresh = false; reloadAll().catch(() => {}); }
@@ -1315,6 +1435,29 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       else { connectConsoleEvents(); if (Date.now() - lastSyncAt > 3000) reloadAll().catch(() => {}); }
     });
   }
+
+  // Delegated inline Share Folder submit (replaces window.prompt which kills Chrome popups!)
+  document.addEventListener('submit', async (e) => {
+    const shareForm = e.target?.closest?.('[data-inline-share-form]');
+    if (!shareForm) return;
+    e.preventDefault();
+    const fId = shareForm.dataset.inlineShareForm;
+    const fd = new FormData(shareForm);
+    const name = String(fd.get('member') || '').trim();
+    const role = String(fd.get('role') || 'operator').trim();
+    if (!name || !fId) return;
+    try {
+      await mutateGraph(`/graph/folders/${encodeURIComponent(fId)}/members`, 'POST', { name, email: name, role }, (g) => {
+        const x = getFolderById(g, fId);
+        if (x) { x.shared = true; x.members = [...(x.members || []), { id: `fm_${Date.now()}`, name, email: name, role }]; }
+      });
+      sharingFolderId = '';
+      renderRulesAndFoldersView();
+      showBanner('ok', `Shared folder with ${name} (${role}).`, 2800);
+    } catch (err) {
+      showBanner('err', err?.message || 'Could not share folder.', 3500);
+    }
+  });
 
   // Delegated click handlers for dynamic lists
   document.addEventListener('click', async (e) => {
@@ -1337,14 +1480,17 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
 
     const shareF = t.closest?.('[data-v3-share-folder]')?.dataset.v3ShareFolder;
     if (shareF) {
-      const name = window.prompt('Enter teammate name or email to share this folder with:');
-      if (!name) return;
-      const role = window.prompt('Role (owner / operator / viewer):', 'operator') || 'operator';
-      await mutateGraph(`/graph/folders/${encodeURIComponent(shareF)}/members`, 'POST', { name, email: name, role }, (g) => {
-        const x = getFolderById(g, shareF);
-        if (x) { x.shared = true; x.members = [...(x.members || []), { id: `fm_${Date.now()}`, name, email: name, role }]; }
-      });
-      showBanner('ok', `Shared folder with ${name}.`, 2600);
+      sharingFolderId = sharingFolderId === shareF ? '' : shareF;
+      renderRulesAndFoldersView();
+      return;
+    }
+    if (t.closest?.('[data-cancel-share]')) {
+      sharingFolderId = '';
+      renderRulesAndFoldersView();
+      return;
+    }
+    if (t.closest?.('[data-open-signin]')) {
+      openAuthCard({ manual: true });
       return;
     }
 

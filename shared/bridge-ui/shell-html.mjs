@@ -106,13 +106,12 @@ export function renderBridgeUiBody({ mode = 'web', version = '3.1.0', enableTele
   return `
   <header class="top ui-top-bar" id="top-bar">
     <div class="top-left">
-      <h1 class="brand-title">Browser Bridge</h1>
+      <h1 class="brand-title" id="brand-title">Browser Bridge</h1>
       <select id="folder-switcher" class="folder-switcher hidden" aria-label="Switch shared folder"></select>
     </div>
     <div class="top-right">
-      <button type="button" id="v3-pause-all-btn" class="sm" title="Pause or resume all rules">Pause All</button>
-      <button type="button" id="top-refresh-btn" class="icon-trigger" aria-label="Refresh" title="Refresh">${svgIcon('refresh', 16, 'ic')}</button>
-      ${isExt ? `<button type="button" id="sidepanel-btn" class="icon-trigger" aria-label="Open Side Panel" title="Open Side Panel">${svgIcon('code', 16, 'ic')}</button>` : ''}
+      <button type="button" id="v3-pause-all-btn" class="sm hidden" title="Pause or resume all rules">Pause All</button>
+      <button type="button" id="top-refresh-btn" class="icon-trigger hidden" aria-label="Refresh" title="Refresh">${svgIcon('refresh', 16, 'ic')}</button>
       ${isExt ? `<button type="button" id="popout-btn" class="icon-trigger" aria-label="Open in new tab" title="Open in new tab">${svgIcon('ext', 16, 'ic')}</button>` : ''}
       <button type="button" id="ui-menu-btn" class="icon-trigger" aria-expanded="false" aria-controls="ui-menu-popover" aria-label="Settings and appearance" title="Settings &amp; Appearance">${svgIcon('sliders', 17, 'ic')}</button>
     </div>
@@ -166,9 +165,12 @@ export function renderBridgeUiBody({ mode = 'web', version = '3.1.0', enableTele
     </div>
     <div class="pop-sec" style="padding-top:4px;">
       <div class="pop-divider" style="margin-bottom:8px;"></div>
-      <div class="row" style="justify-content:space-between;align-items:center;">
+      <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
         <span id="ext-version-badge" class="muted small">Bridge v${version}</span>
-        ${isExt ? `<button type="button" id="cloud-console-btn" class="sm">${svgIcon('ext', 12, 'ic')} Web Dashboard</button>` : `<span class="muted small">Folder Graph</span>`}
+        <div class="row" style="gap:6px;">
+          ${isExt ? `<button type="button" id="sidepanel-btn" class="sm hidden">Side Panel</button>` : ''}
+          ${isExt ? `<button type="button" id="cloud-console-btn" class="sm">${svgIcon('ext', 12, 'ic')} Web Dashboard</button>` : `<span class="muted small">Folder Graph</span>`}
+        </div>
       </div>
     </div>
   </div>
@@ -281,7 +283,7 @@ export function renderBridgeUiBody({ mode = 'web', version = '3.1.0', enableTele
             <div class="muted small">Folders &amp; Rules stay on this browser. Switch to Cloud anytime.</div>
           </div>
           <div class="row" style="gap:6px;">
-            <button type="button" id="local-mode-exit-btn" class="sm">Switch Mode</button>
+            <button type="button" id="local-mode-exit-btn" class="sm">Join Folder</button>
             <button type="button" id="local-mode-signin-btn" class="primary sm">Sign In</button>
           </div>
         </div>
@@ -431,11 +433,12 @@ export function renderBridgeUiBody({ mode = 'web', version = '3.1.0', enableTele
               <details class="v3-drawer">
                 <summary>+ Link Folder (Pass-by-Reference)</summary>
                 <form id="v3-link-form" class="v3-drawer-body">
+                  <div id="v3-link-hint" class="muted small hidden">Create a second folder first (e.g. Social Sites) to link folders.</div>
                   <div class="v3-limits-grid">
                     <label class="v3-field"><span class="muted small">Inside Folder</span><select id="v3-link-src-folder"></select></label>
                     <label class="v3-field"><span class="muted small">Link To Folder</span><select id="v3-link-dst-folder"></select></label>
                   </div>
-                  <button type="submit" class="primary sm">Create Link</button>
+                  <button type="submit" id="v3-link-submit-btn" class="primary sm">Create Link</button>
                 </form>
               </details>
             </div>
@@ -486,6 +489,10 @@ export function renderBridgeUiBody({ mode = 'web', version = '3.1.0', enableTele
           </section>
           <section class="card">
             <h2><span class="h2-title">Access Keys</span><span id="access-count" class="badge">0</span></h2>
+            <div id="access-local-cta" class="row hidden" style="justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+              <span class="muted small">Sign in to Cloud Sync to issue remote MCP / Direct RPC keys.</span>
+              <button type="button" class="primary sm" data-open-signin="1">Sign In</button>
+            </div>
             <form id="add-agent-form" class="v3-limits-grid" style="margin-bottom:10px;">
               <input id="agent-name-input" placeholder="Key name (e.g. Content Scheduler)" required autocomplete="off" />
               <select id="agent-role-select">
@@ -505,6 +512,10 @@ export function renderBridgeUiBody({ mode = 'web', version = '3.1.0', enableTele
         <div class="stack folder-subview" data-folder-subview="browsers">
           <section class="card">
             <h2><span class="h2-title">Connected Browsers</span><span id="browsers-count" class="badge">0</span></h2>
+            <div id="browsers-local-cta" class="row hidden" style="justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+              <span class="muted small">Local Mode active — sign in to sync &amp; pair multiple browsers.</span>
+              <button type="button" class="primary sm" data-open-signin="1">Sign In</button>
+            </div>
             <form id="add-browser-form" class="row" style="gap:6px;margin-bottom:10px;">
               <input id="browser-name-input" placeholder="Browser name (e.g. Android Quetta)" required style="flex:1;" autocomplete="off" />
               <button type="submit" class="primary sm">Pair Browser</button>
