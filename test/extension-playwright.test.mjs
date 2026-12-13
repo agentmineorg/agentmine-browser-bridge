@@ -170,6 +170,8 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     await popupPage.click('#advanced-auth-summary');
     await popupPage.waitForSelector('#local-only-btn', { state: 'visible' });
     await popupPage.click('#local-only-btn');
+    await popupPage.waitForSelector('#v3-sentence-form', { state: 'visible' });
+    await popupPage.click('#rules-subtab-bar button[data-rules-subtab="sites"]');
     await popupPage.waitForSelector('#policy-form', { state: 'visible' });
     assert.equal(await popupPage.isVisible('#local-mode-banner'), true, 'Local Desktop Mode must clearly show signed-out status banner + Sign In CTA');
 
@@ -343,9 +345,11 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     popoutPage.on('pageerror', (err) => pageErrors.push(`[fulltab] ${err.message}`));
     await popoutPage.goto(`chrome-extension://${extId}/popup/popup.html?tab=1`, { waitUntil: 'domcontentloaded' });
     await popoutPage.waitForSelector('body.popout-mode', { state: 'attached' });
-    await popoutPage.waitForSelector('#policy-form', { state: 'visible' });
+    await popoutPage.waitForSelector('#v3-sentence-form', { state: 'visible' });
     assert.equal(await popoutPage.isHidden('#popout-btn'), true, 'Open-in-new-tab button hides automatically when already in full tab');
-    await popoutPage.click('#mobile-bottom-nav button[data-mobile-tab="access"]');
+    await popoutPage.click('#rules-subtab-bar button[data-rules-subtab="sites"]');
+    await popoutPage.waitForSelector('#policy-form', { state: 'visible' });
+    await popoutPage.click('#rules-subtab-bar button[data-rules-subtab="access"]');
     await popoutPage.waitForSelector('#access-section', { state: 'visible' });
     await popoutPage.close();
 
@@ -370,6 +374,29 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     assert.equal(captureRes.result.approved, true);
     assert.equal(captureRes.result.secretName, 'WAVESPEED_API_KEY');
     assert.equal(captureRes.result.rawValue, 'ws_live_BROWSER_BRIDGE_SECRET_4321');
+
+    // 11b. Test v3 Draggable/Collapsible Live HUD Controls: expand -> Read-Only clamp -> switch layer to L2 -> collapse
+    await appPage.evaluate(() => {
+      const root = document.getElementById('agentmine-browser-bridge-overlay-host').shadowRoot;
+      root.getElementById('abb-expand-btn').click();
+      root.getElementById('abb-rw-btn').click();
+      root.getElementById('abb-layer-sel').value = 'L2';
+      root.getElementById('abb-apply-engine-btn').click();
+    });
+    await appPage.waitForFunction(() => {
+      const root = document.getElementById('agentmine-browser-bridge-overlay-host')?.shadowRoot;
+      return root?.getElementById('abb-pill-layer')?.textContent === 'L2 · RO';
+    });
+    const blockedByRo = await rpc('browser_act', { tabId, action: 'click', refId: 'gen-btn' });
+    assert.equal(blockedByRo.ok, false);
+    assert.equal(blockedByRo.code, 'READ_ONLY_CLAMP_ACTIVE');
+    // Restore Read + Write and verify collapse toggle works
+    await appPage.evaluate(() => {
+      const root = document.getElementById('agentmine-browser-bridge-overlay-host').shadowRoot;
+      root.getElementById('abb-rw-btn').click();
+      root.getElementById('abb-collapse-btn').click();
+      root.getElementById('abb-collapse-btn').click();
+    });
 
     // 12. Test Pause button in floating overlay on appPage
     await appPage.evaluate(() => {
@@ -654,7 +681,7 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
 
     // Reload popup and switch to Access tab -> MUST self-heal with zero 403 error!
     await popup.reload({ waitUntil: 'domcontentloaded' });
-    await popup.click('#mobile-bottom-nav button[data-mobile-tab="access"]');
+    await popup.click('#rules-subtab-bar button[data-rules-subtab="access"]');
     await popup.waitForTimeout(300);
 
     const statusMsg = await popup.textContent('#admin-status-msg');
@@ -696,13 +723,13 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
 
     // 3b2. Verify unified Access & Keys and Connected Browsers both render SQL search bars, "this browser" badge, and row-level Reconnect!
     assert.equal(await popup.locator('#access-dg-controls .dg-search').count(), 1, 'Access & Keys must render unified SQL search');
-    await popup.click('#mobile-bottom-nav button[data-mobile-tab="browsers"]');
+    await popup.click('#rules-subtab-bar button[data-rules-subtab="browsers"]');
     assert.equal(await popup.locator('#browsers-dg-controls .dg-search').count(), 1, 'Connected Browsers must render unified SQL search');
     assert.match(await popup.textContent('#browsers-tbody'), /this browser/i);
     assert.equal(await popup.locator('#browsers-tbody [data-reconnect-browser]').count(), 1, 'Reconnect lives directly on the this-browser row');
 
     // 3d. Verify generic extension has NO hardcoded Google AI Ultra button, per-site toggle exists, and 2-tap safe bulk delete works!
-    await popup.click('#mobile-bottom-nav button[data-mobile-tab="sites"]');
+    await popup.click('#rules-subtab-bar button[data-rules-subtab="sites"]');
     assert.equal(await popup.locator('#enable-ultra-bundle-btn').count(), 0, 'Hardcoded Google AI Ultra button must not be in generic extension');
 
     for (const dom of ['alpha.google.com', 'beta.google.com', 'gamma.google.com', 'keepme.example.org']) {
@@ -757,7 +784,7 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
     // Click saved workspace chip inside Join Workspace to re-enter wsB in 1 tap, then test Safe Disconnect Guard -> Forget -> returns cleanly to Sign-In screen!
     await popup.click('#saved-ws-list button');
     await popup.waitForSelector('#dash:not(.hidden)', { state: 'visible' });
-    await popup.click('#mobile-bottom-nav button[data-mobile-tab="access"]');
+    await popup.click('#rules-subtab-bar button[data-rules-subtab="access"]');
     await popup.click('#ui-menu-btn');
     await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
     await popup.click('#cloud-disconnect-btn');
@@ -786,7 +813,7 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
       });
     }, { origin: relay.origin, wsA, wsB });
     await popup.reload({ waitUntil: 'domcontentloaded' });
-    await popup.click('#mobile-bottom-nav button[data-mobile-tab="access"]');
+    await popup.click('#rules-subtab-bar button[data-rules-subtab="access"]');
     await popup.waitForTimeout(300);
     assert.equal((await popup.textContent('#admin-status-msg') || '').trim(), '', 'No cross-workspace error after app pairing switch');
     assert.equal(await popup.inputValue('#ws-switcher'), wsB.workspace.id);

@@ -19,6 +19,28 @@ import {
   sha256Hex,
 } from './relay-core.js';
 
+import {
+  BUILTIN_TEMPLATES,
+  ENGINE_LAYERS,
+  FOLDER_ROLES,
+  NODE_TYPES,
+  OVERSIGHT_MODES,
+  RULE_ACTIONS,
+  applyTemplate,
+  canFolderMemberPerform,
+  createFolder,
+  createItem,
+  createLink,
+  createRule,
+  ensureGraph,
+  getBacklinks,
+  getFolderById,
+  projectView,
+  resolveProviderChain,
+  resolveRuleSites,
+  syncLegacyPoliciesIntoGraph,
+} from '../../shared/bridge-graph.mjs';
+
 const RELAY_CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
@@ -121,6 +143,28 @@ export class WorkspaceRelayDO {
           status TEXT NOT NULL,
           detail TEXT DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS graph_state (
+          key TEXT PRIMARY KEY,
+          json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS provider_secrets (
+          key_id TEXT PRIMARY KEY,
+          folder_id TEXT NOT NULL,
+          secret_enc TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oauth_codes (
+          code TEXT PRIMARY KEY,
+          client_id TEXT NOT NULL,
+          redirect_uri TEXT NOT NULL,
+          code_challenge TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          role TEXT NOT NULL,
+          folder_id TEXT DEFAULT '',
+          agent_token TEXT NOT NULL,
+          expires_at INTEGER NOT NULL
+        );
       `);
       try {
         this.ctx.storage.sql.exec("ALTER TABLE browsers ADD COLUMN device_meta_json TEXT DEFAULT ''");
@@ -190,6 +234,121 @@ export class WorkspaceRelayDO {
       return obj && typeof obj === 'object' ? obj : null;
     } catch {
       return null;
+    }
+  }
+
+  _maskSecret(raw = '') {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (s.length <= 8) return `${s.slice(0, 2)}••••`;
+    return `${s.slice(0, 4)}••••${s.slice(-4)}`;
+  }
+
+  async _deriveVaultKey() {
+    const meta = this._getMeta();
+    const seed = String(this.env?.BRIDGE_VAULT_SECRET || `bridge-do-vault:${meta?.id || 'default'}`);
+    const raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(seed));
+    return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  }
+
+  async _encryptSecret(plaintext) {
+    const key = await this._deriveVaultKey();
+    const iv = new Uint8Array(12);
+    crypto.getRandomValues(iv);
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(String(plaintext)));
+    const combined = new Uint8Array(iv.length + ct.byteLength);
+    combined.set(iv, 0);
+    combined.set(new Uint8Array(ct), iv.length);
+    return btoa(String.fromCharCode(...combined));
+  }
+
+  async _decryptSecret(encoded) {
+    const raw = Uint8Array.from(atob(String(encoded || '')), (c) => c.charCodeAt(0));
+    if (raw.length < 13) return '';
+    const iv = raw.slice(0, 12);
+    const ct = raw.slice(12);
+    const key = await this._deriveVaultKey();
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    return new TextDecoder().decode(pt);
+  }
+
+  _loadGraph() {
+    const meta = this._getMeta();
+    const row = this._sqlOne("SELECT json FROM graph_state WHERE key = 'main'");
+    let parsed = null;
+    if (row?.json) {
+      try {
+        parsed = JSON.parse(row.json);
+      } catch {
+        parsed = null;
+      }
+    }
+    const graph = ensureGraph(parsed, meta?.name || 'Personal');
+    const policiesMap = this._getPoliciesMap();
+    const policiesArr = Object.entries(policiesMap).map(([domain, val]) => ({
+      domain,
+      level: val?.level || 'confirm',
+      enabled: val?.enabled !== false,
+    }));
+    syncLegacyPoliciesIntoGraph(graph, policiesArr);
+    return graph;
+  }
+
+  _saveGraph(graph) {
+    const now = new Date().toISOString();
+    this.ctx.storage.sql.exec(
+      `INSERT INTO graph_state (key, json, updated_at) VALUES ('main', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at`,
+      JSON.stringify(graph),
+      now
+    );
+    if (typeof this._broadcastConsoleEvent === 'function') {
+      this._broadcastConsoleEvent('graph_updated', { updatedAt: now });
+    }
+    return graph;
+  }
+
+  _syncGraphSitesToPolicies(graph, actorId = 'system') {
+    const now = new Date().toISOString();
+    const siteItems = graph.items.filter((it) => it.type === NODE_TYPES.SITE);
+    let changed = false;
+    for (const item of siteItems) {
+      const host = normalizeDomainKey(item.meta?.domain || item.name);
+      if (!host || isOriginBlocked(`https://${host}`)?.blocked) continue;
+      const existing = this._sqlOne('SELECT domain FROM policies WHERE domain = ?', host);
+      if (!existing) {
+        const level = item.meta?.level === 'autonomous' ? RISK_LEVELS.AUTONOMOUS : RISK_LEVELS.CONFIRM;
+        this.ctx.storage.sql.exec(
+          `INSERT INTO policies (domain, enabled, level, updated_by, updated_at) VALUES (?, 1, ?, ?, ?)`,
+          host,
+          level,
+          actorId,
+          now
+        );
+        changed = true;
+      }
+    }
+    for (const rule of graph.rules) {
+      const domains = resolveRuleSites(graph, rule);
+      for (const d of domains) {
+        const host = normalizeDomainKey(d);
+        if (!host || isOriginBlocked(`https://${host}`)?.blocked) continue;
+        const existing = this._sqlOne('SELECT domain FROM policies WHERE domain = ?', host);
+        if (!existing) {
+          const level = rule.oversight === OVERSIGHT_MODES.AUTO ? RISK_LEVELS.AUTONOMOUS : RISK_LEVELS.CONFIRM;
+          this.ctx.storage.sql.exec(
+            `INSERT INTO policies (domain, enabled, level, updated_by, updated_at) VALUES (?, 1, ?, ?, ?)`,
+            host,
+            level,
+            actorId,
+            now
+          );
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      this._broadcastPoliciesToBrowsers();
     }
   }
 
@@ -868,6 +1027,90 @@ export class WorkspaceRelayDO {
         return await this._handleCreateWorkspace(request, workspaceId);
       }
 
+      // Internal OAuth 2.1 PKCE code issuance & exchange (called by site/src/index.js OAuth endpoints)
+      if (pathname === '/_internal/oauth/issue' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const role = Object.values(AGENT_ROLES).includes(body.role) ? body.role : AGENT_ROLES.OPERATOR;
+        const allowedDomains = Array.isArray(body.allowedDomains) ? body.allowedDomains : null;
+        const clientName = String(body.clientName || body.clientId || 'OAuth MCP Client').slice(0, 80);
+        const now = new Date().toISOString();
+        const agentId = `agt_${randomHex(6)}`;
+        const rawToken = generateScopedToken(TOKEN_KINDS.AGENT, workspaceId);
+        const tokenHash = await sha256Hex(rawToken);
+        const parsed = parseScopedToken(rawToken);
+        this.ctx.storage.sql.exec(
+          `INSERT INTO agents (id, name, role, capabilities_json, allowed_domains_json, token_hash, token_prefix, created_by, created_at)
+           VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+          agentId,
+          `${clientName} (OAuth)`,
+          role,
+          allowedDomains ? JSON.stringify(allowedDomains) : null,
+          tokenHash,
+          parsed.prefix,
+          String(body.userId || 'oauth'),
+          now
+        );
+        const code = `abb_code_${workspaceId}_${randomHex(16)}`;
+        const expiresAt = Date.now() + 5 * 60_000;
+        this.ctx.storage.sql.exec(
+          `INSERT INTO oauth_codes (code, client_id, redirect_uri, code_challenge, scope, role, folder_id, agent_token, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          code,
+          String(body.clientId || 'mcp-client'),
+          String(body.redirectUri || ''),
+          String(body.codeChallenge || ''),
+          String(body.scope || 'mcp:tools'),
+          role,
+          String(body.folderId || ''),
+          rawToken,
+          expiresAt
+        );
+        this._recordAudit({
+          actor: { agentId: String(body.userId || 'oauth'), name: clientName, role },
+          source: 'oauth',
+          method: 'oauth_code_issued',
+          status: 'ok',
+          detail: `client=${body.clientId} role=${role}`,
+        });
+        return jsonRes({ ok: true, code, expiresIn: 300, agentId });
+      }
+
+      if (pathname === '/_internal/oauth/exchange' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const code = String(body.code || '').trim();
+        const codeVerifier = String(body.codeVerifier || '').trim();
+        const redirectUri = String(body.redirectUri || '').trim();
+        const row = this._sqlOne('SELECT * FROM oauth_codes WHERE code = ?', code);
+        if (!row) throw makeError('Invalid or already used authorization code.', 'INVALID_GRANT', 400);
+        this.ctx.storage.sql.exec('DELETE FROM oauth_codes WHERE code = ?', code);
+        if (Date.now() > Number(row.expires_at)) {
+          throw makeError('Authorization code expired.', 'INVALID_GRANT', 400);
+        }
+        if (row.redirect_uri && redirectUri && row.redirect_uri !== redirectUri) {
+          throw makeError('Redirect URI mismatch.', 'INVALID_GRANT', 400);
+        }
+        if (row.code_challenge) {
+          if (!codeVerifier) throw makeError('Missing PKCE code_verifier.', 'INVALID_GRANT', 400);
+          const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier));
+          const computed = btoa(String.fromCharCode(...new Uint8Array(digest)))
+            .replace(/\+/g, '-')
+            .replace(/\//g, '_')
+            .replace(/=+$/g, '');
+          if (computed !== row.code_challenge) {
+            throw makeError('PKCE code_verifier mismatch.', 'INVALID_GRANT', 400);
+          }
+        }
+        return jsonRes({
+          ok: true,
+          access_token: row.agent_token,
+          token_type: 'Bearer',
+          scope: row.scope,
+          workspace_id: workspaceId,
+          role: row.role,
+          folder_id: row.folder_id || undefined,
+        });
+      }
+
       // Extension WebSocket relay route
       if (pathname === '/ws/extension' && request.method === 'GET') {
         return await this._handleExtensionWebSocket(request, workspaceId);
@@ -953,6 +1196,7 @@ export class WorkspaceRelayDO {
         const canPairBrowser = [MEMBER_ROLES.OWNER, MEMBER_ROLES.ADMIN, MEMBER_ROLES.OPERATOR].includes(
           auth.principal.role
         );
+        const graph = this._loadGraph();
         return jsonRes({
           ok: true,
           workspace: meta,
@@ -963,6 +1207,8 @@ export class WorkspaceRelayDO {
           agents,
           browsers,
           policies: this._getPoliciesMap(),
+          graph,
+          templates: BUILTIN_TEMPLATES,
           audit,
           auditTotal,
         });
@@ -1547,6 +1793,382 @@ export class WorkspaceRelayDO {
         if (!method) throw makeError('Missing "method" field.', 'INVALID_INPUT', 400);
         const outcome = await this._dispatchAgentTool(method, params, auth);
         return jsonRes({ ok: true, result: outcome.data, summary: outcome.summary });
+      }
+
+      // --- Bridge v3 Filesystem-Graph Control Plane ---
+      if (/^\/api\/v1\/workspaces\/[^/]+\/graph$/.test(pathname) && request.method === 'GET') {
+        const graph = this._loadGraph();
+        const viewMode = String(url.searchParams.get('view') || 'by_folder');
+        return jsonRes({
+          ok: true,
+          graph,
+          view: projectView(graph, viewMode),
+          templates: BUILTIN_TEMPLATES,
+        });
+      }
+
+      // Global Pause All toggle
+      if (/^\/api\/v1\/workspaces\/[^/]+\/graph\/pause-all$/.test(pathname) && request.method === 'POST') {
+        this._requireAdmin(auth);
+        const body = await request.json().catch(() => ({}));
+        const graph = this._loadGraph();
+        graph.globalPaused = typeof body.paused === 'boolean' ? body.paused : !graph.globalPaused;
+        this._saveGraph(graph);
+        this._recordAudit({
+          actor: auth.principal,
+          source: 'control_plane',
+          method: 'graph_pause_all',
+          status: 'ok',
+          detail: graph.globalPaused ? 'paused' : 'resumed',
+        });
+        return jsonRes({ ok: true, globalPaused: graph.globalPaused, graph });
+      }
+
+      // Folders: create or update
+      if (/^\/api\/v1\/workspaces\/[^/]+\/graph\/folders$/.test(pathname) && request.method === 'POST') {
+        this._requireAdmin(auth);
+        const body = await request.json().catch(() => ({}));
+        const graph = this._loadGraph();
+        let folder;
+        if (body.id) {
+          folder = getFolderById(graph, body.id);
+          if (!folder) throw makeError('Folder not found.', 'NOT_FOUND', 404);
+          if (body.name !== undefined) folder.name = String(body.name || '').trim().slice(0, 80) || folder.name;
+          if (typeof body.paused === 'boolean') folder.paused = body.paused;
+          if (typeof body.shared === 'boolean') folder.shared = body.shared;
+          if (body.defaultBrowserId !== undefined) folder.defaultBrowserId = String(body.defaultBrowserId || '');
+          if (body.defaultTtlHours !== undefined) folder.defaultTtlHours = body.defaultTtlHours ? Number(body.defaultTtlHours) : null;
+          folder.updatedAt = new Date().toISOString();
+        } else {
+          folder = createFolder(graph, body);
+        }
+        this._saveGraph(graph);
+        return jsonRes({ ok: true, folder, graph }, body.id ? 200 : 201);
+      }
+
+      // Folder delete (with backlinks check)
+      const delFolderMatch = /^\/api\/v1\/workspaces\/[^/]+\/graph\/folders\/([^/]+)$/.exec(pathname);
+      if (delFolderMatch && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const folderId = decodeURIComponent(delFolderMatch[1]);
+        const graph = this._loadGraph();
+        if (folderId === graph.rootFolderId) {
+          throw makeError('Cannot delete the root folder.', 'FORBIDDEN', 400);
+        }
+        const bl = getBacklinks(graph, folderId);
+        if (bl.totalCount > 0 && url.searchParams.get('force') !== '1') {
+          throw makeError(
+            `This folder is referenced by ${bl.totalCount} active link(s)/rule(s). Pass force=1 to unlink and delete.`,
+            'BACKLINKS_EXIST',
+            409
+          );
+        }
+        graph.folders = graph.folders.filter((f) => f.id !== folderId && f.parentId !== folderId);
+        graph.items = graph.items.filter((it) => it.folderId !== folderId);
+        graph.links = graph.links.filter((l) => l.folderId !== folderId && l.targetId !== folderId);
+        graph.rules = graph.rules.filter((r) => r.folderId !== folderId);
+        this.ctx.storage.sql.exec('DELETE FROM provider_secrets WHERE folder_id = ?', folderId);
+        this._saveGraph(graph);
+        return jsonRes({ ok: true, deletedFolderId: folderId, graph });
+      }
+
+      // Shared Folder members (Owner / Operator / Viewer meta-permissions)
+      const folderMembersMatch = /^\/api\/v1\/workspaces\/[^/]+\/graph\/folders\/([^/]+)\/members$/.exec(pathname);
+      if (folderMembersMatch && request.method === 'POST') {
+        this._requireAdmin(auth);
+        const folderId = decodeURIComponent(folderMembersMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        const graph = this._loadGraph();
+        const folder = getFolderById(graph, folderId);
+        if (!folder) throw makeError('Folder not found.', 'NOT_FOUND', 404);
+        const role = Object.values(FOLDER_ROLES).includes(body.role) ? body.role : FOLDER_ROLES.OPERATOR;
+        const name = String(body.name || body.email || '').trim().slice(0, 80);
+        const email = String(body.email || '').trim().toLowerCase().slice(0, 120);
+        if (!name) throw makeError('Member name or email is required.', 'INVALID_INPUT', 400);
+        folder.shared = true;
+        folder.members = Array.isArray(folder.members) ? folder.members : [];
+        const existing = folder.members.find((m) => (email && m.email === email) || m.id === body.memberId);
+        if (existing) {
+          existing.role = role;
+          existing.name = name;
+        } else {
+          folder.members.push({
+            id: `fm_${randomHex(5)}`,
+            name,
+            email,
+            role,
+            addedAt: new Date().toISOString(),
+          });
+        }
+        folder.updatedAt = new Date().toISOString();
+        this._saveGraph(graph);
+        this._recordAudit({
+          actor: auth.principal,
+          source: 'control_plane',
+          method: 'shared_folder_member_updated',
+          status: 'ok',
+          detail: `${folder.name}:${name}:${role}`,
+        });
+        return jsonRes({ ok: true, folder, graph }, 201);
+      }
+
+      // Items (Sites, Media Folders, Scripts, or Folder-Scoped Provider Keys with encrypted secret)
+      if (/^\/api\/v1\/workspaces\/[^/]+\/graph\/items$/.test(pathname) && request.method === 'POST') {
+        this._requireAdmin(auth);
+        const body = await request.json().catch(() => ({}));
+        const graph = this._loadGraph();
+        const type = String(body.type || '').trim();
+        if (type === NODE_TYPES.SITE) {
+          const host = normalizeDomainKey(body.meta?.domain || body.name || '');
+          if (!host) throw makeError('Valid domain is required.', 'INVALID_DOMAIN', 400);
+          if (isOriginBlocked(`https://${host}`)?.blocked) {
+            throw makeError(`Could not save "${host}": permanently blocked for security.`, 'HARD_BLOCKED', 403);
+          }
+        }
+        const rawSecret = String(body.apiKey || body.meta?.apiKey || '').trim();
+        const safeMeta = { ...(body.meta || {}) };
+        delete safeMeta.apiKey;
+        if (type === NODE_TYPES.KEY) {
+          safeMeta.label = String(safeMeta.label || body.name || 'Provider Key').trim();
+          safeMeta.provider = String(safeMeta.provider || 'openai').trim();
+          safeMeta.apiUrl = String(safeMeta.apiUrl || '').trim();
+          safeMeta.modelId = String(safeMeta.modelId || '').trim();
+          safeMeta.layer = Object.values(ENGINE_LAYERS).includes(safeMeta.layer) ? safeMeta.layer : ENGINE_LAYERS.L3;
+          if (rawSecret) {
+            safeMeta.keyMasked = this._maskSecret(rawSecret);
+            safeMeta.hasSecret = true;
+          }
+        }
+
+        let item;
+        if (body.id) {
+          item = graph.items.find((it) => it.id === body.id);
+          if (!item) throw makeError('Item not found.', 'NOT_FOUND', 404);
+          if (body.name !== undefined) item.name = String(body.name || '').trim().slice(0, 120) || item.name;
+          if (body.sortOrder !== undefined) item.sortOrder = Number(body.sortOrder);
+          if (body.folderId && getFolderById(graph, body.folderId)) item.folderId = body.folderId;
+          item.meta = { ...item.meta, ...safeMeta };
+          item.updatedAt = new Date().toISOString();
+        } else {
+          item = createItem(graph, {
+            folderId: body.folderId,
+            type,
+            name: body.name || safeMeta.label || safeMeta.domain || type,
+            meta: safeMeta,
+            sortOrder: body.sortOrder,
+          });
+        }
+
+        if (type === NODE_TYPES.KEY && rawSecret) {
+          const enc = await this._encryptSecret(rawSecret);
+          this.ctx.storage.sql.exec(
+            `INSERT INTO provider_secrets (key_id, folder_id, secret_enc, updated_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT(key_id) DO UPDATE SET folder_id = excluded.folder_id, secret_enc = excluded.secret_enc, updated_at = excluded.updated_at`,
+            item.id,
+            item.folderId,
+            enc,
+            new Date().toISOString()
+          );
+        }
+
+        this._saveGraph(graph);
+        if (type === NODE_TYPES.SITE) {
+          this._syncGraphSitesToPolicies(graph, auth.principal.agentId);
+        }
+        return jsonRes({ ok: true, item, graph }, body.id ? 200 : 201);
+      }
+
+      const delItemMatch = /^\/api\/v1\/workspaces\/[^/]+\/graph\/items\/([^/]+)$/.exec(pathname);
+      if (delItemMatch && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const itemId = decodeURIComponent(delItemMatch[1]);
+        const graph = this._loadGraph();
+        graph.items = graph.items.filter((it) => it.id !== itemId);
+        graph.links = graph.links.filter((l) => l.targetId !== itemId);
+        this.ctx.storage.sql.exec('DELETE FROM provider_secrets WHERE key_id = ?', itemId);
+        this._saveGraph(graph);
+        return jsonRes({ ok: true, deletedItemId: itemId, graph });
+      }
+
+      // Links (Pass-by-Reference with DAG cycle & Shared Boundary checks)
+      if (/^\/api\/v1\/workspaces\/[^/]+\/graph\/links$/.test(pathname) && request.method === 'POST') {
+        this._requireAdmin(auth);
+        const body = await request.json().catch(() => ({}));
+        const graph = this._loadGraph();
+        const link = createLink(graph, body);
+        this._saveGraph(graph);
+        return jsonRes({ ok: true, link, graph }, 201);
+      }
+
+      const delLinkMatch = /^\/api\/v1\/workspaces\/[^/]+\/graph\/links\/([^/]+)$/.exec(pathname);
+      if (delLinkMatch && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const linkId = decodeURIComponent(delLinkMatch[1]);
+        const graph = this._loadGraph();
+        graph.links = graph.links.filter((l) => l.id !== linkId);
+        this._saveGraph(graph);
+        return jsonRes({ ok: true, deletedLinkId: linkId, graph });
+      }
+
+      // Rules (Permission Sentences)
+      if (/^\/api\/v1\/workspaces\/[^/]+\/graph\/rules$/.test(pathname) && request.method === 'POST') {
+        this._requireAdmin(auth);
+        const body = await request.json().catch(() => ({}));
+        const graph = this._loadGraph();
+        let rule;
+        if (body.id) {
+          rule = graph.rules.find((r) => r.id === body.id);
+          if (!rule) throw makeError('Rule not found.', 'NOT_FOUND', 404);
+          if (body.folderId && getFolderById(graph, body.folderId)) rule.folderId = body.folderId;
+          if (body.actorRef) rule.actorRef = body.actorRef;
+          if (Object.values(RULE_ACTIONS).includes(body.action)) rule.action = body.action;
+          if (Object.values(OVERSIGHT_MODES).includes(body.oversight)) rule.oversight = body.oversight;
+          if (Array.isArray(body.siteRefs)) rule.siteRefs = body.siteRefs;
+          if (body.mediaRef !== undefined) rule.mediaRef = body.mediaRef;
+          if (body.browserRef !== undefined) rule.browserRef = body.browserRef;
+          if (body.scriptId !== undefined) rule.scriptId = body.scriptId;
+          if (body.preferredLayer !== undefined) rule.preferredLayer = body.preferredLayer || null;
+          if (body.preferredKeyId !== undefined) rule.preferredKeyId = body.preferredKeyId || null;
+          if (body.expiresAt !== undefined) rule.expiresAt = body.expiresAt || null;
+          if (typeof body.paused === 'boolean') rule.paused = body.paused;
+          rule.updatedAt = new Date().toISOString();
+        } else {
+          rule = createRule(graph, body);
+        }
+        // Reject hard-blocked domains in rules
+        for (const d of resolveRuleSites(graph, rule)) {
+          if (isOriginBlocked(`https://${d}`)?.blocked) {
+            throw makeError(`Could not save rule for "${d}": permanently blocked for security.`, 'HARD_BLOCKED', 403);
+          }
+        }
+        this._saveGraph(graph);
+        this._syncGraphSitesToPolicies(graph, auth.principal.agentId);
+        return jsonRes({ ok: true, rule, graph }, body.id ? 200 : 201);
+      }
+
+      const delRuleMatch = /^\/api\/v1\/workspaces\/[^/]+\/graph\/rules\/([^/]+)$/.exec(pathname);
+      if (delRuleMatch && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const ruleId = decodeURIComponent(delRuleMatch[1]);
+        const graph = this._loadGraph();
+        graph.rules = graph.rules.filter((r) => r.id !== ruleId);
+        this._saveGraph(graph);
+        return jsonRes({ ok: true, deletedRuleId: ruleId, graph });
+      }
+
+      // Apply Starter Template (Pass-by-Value clone)
+      if (/^\/api\/v1\/workspaces\/[^/]+\/graph\/templates\/apply$/.test(pathname) && request.method === 'POST') {
+        this._requireAdmin(auth);
+        const body = await request.json().catch(() => ({}));
+        const graph = this._loadGraph();
+        const applied = applyTemplate(graph, String(body.templateId || ''), {
+          activeDomain: body.activeDomain || '',
+          parentFolderId: body.parentFolderId || null,
+          mediaLabel: body.mediaLabel || '',
+        });
+        this._saveGraph(graph);
+        this._syncGraphSitesToPolicies(graph, auth.principal.agentId);
+        this._recordAudit({
+          actor: auth.principal,
+          source: 'control_plane',
+          method: 'template_applied',
+          status: 'ok',
+          detail: applied.template.id,
+        });
+        return jsonRes({ ok: true, applied, graph }, 201);
+      }
+
+      // Resolve Folder Provider Chain (inheritance + priority order, NEVER leaks raw API keys)
+      if (/^\/api\/v1\/workspaces\/[^/]+\/graph\/resolve-providers$/.test(pathname) && request.method === 'GET') {
+        const graph = this._loadGraph();
+        const folderId = url.searchParams.get('folderId') || graph.rootFolderId;
+        const preferredKeyId = url.searchParams.get('preferredKeyId') || null;
+        const resolved = resolveProviderChain(graph, folderId, preferredKeyId);
+        return jsonRes({ ok: true, resolved });
+      }
+
+      // Zero-Exposure Server-Side Provider Proxy (lets Shared Folder Operators invoke inherited keys without seeing raw secret!)
+      if (/^\/api\/v1\/workspaces\/[^/]+\/assistant\/complete$/.test(pathname) && request.method === 'POST') {
+        if (auth.kind === TOKEN_KINDS.EXTENSION) {
+          throw makeError('Extension tokens cannot invoke assistant proxy.', 'FORBIDDEN', 403);
+        }
+        const body = await request.json().catch(() => ({}));
+        const graph = this._loadGraph();
+        const folderId = String(body.folderId || graph.rootFolderId);
+        const preferredKeyId = body.preferredKeyId ? String(body.preferredKeyId) : null;
+        const preferredLayer = body.preferredLayer ? String(body.preferredLayer) : null;
+        const resolved = resolveProviderChain(graph, folderId, preferredKeyId);
+        let chain = resolved.providers;
+        if (preferredLayer) {
+          const matching = chain.filter((p) => p.layer === preferredLayer);
+          const rest = chain.filter((p) => p.layer !== preferredLayer);
+          chain = [...matching, ...rest];
+        }
+        if (chain.length === 0) {
+          throw makeError(
+            'No Provider Keys configured in this folder or its parent folders. Add a Provider Key item first.',
+            'NO_PROVIDER_KEY',
+            400
+          );
+        }
+        // Check Shared Folder Operator permission cleanly
+        const role = auth.principal.role;
+        if (!canFolderMemberPerform(role, 'use_inherited_key')) {
+          throw makeError('Your role does not permit invoking folder provider keys.', 'FORBIDDEN', 403);
+        }
+        const errors = [];
+        for (const prov of chain) {
+          try {
+            const secRow = this._sqlOne('SELECT secret_enc FROM provider_secrets WHERE key_id = ?', prov.id);
+            const rawKey = secRow?.secret_enc ? await this._decryptSecret(secRow.secret_enc) : '';
+            if (prov.requiresKey && !rawKey) {
+              errors.push(`${prov.label}: missing secret`);
+              continue;
+            }
+            const t0 = Date.now();
+            const targetUrl = String(prov.apiUrl || '').replace(/\/$/, '');
+            if (!targetUrl) {
+              errors.push(`${prov.label}: missing apiUrl`);
+              continue;
+            }
+            let res;
+            if (prov.provider === 'gemini') {
+              res = await fetch(`${targetUrl}/models/${encodeURIComponent(prov.modelId)}:generateContent?key=${encodeURIComponent(rawKey)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body.payload || {}),
+              });
+            } else if (prov.provider === 'anthropic') {
+              res = await fetch(`${targetUrl}/messages`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-api-key': rawKey, 'anthropic-version': '2023-06-01' },
+                body: JSON.stringify({ model: prov.modelId, ...(body.payload || {}) }),
+              });
+            } else {
+              const headers = { 'Content-Type': 'application/json' };
+              if (rawKey) headers.Authorization = `Bearer ${rawKey}`;
+              res = await fetch(`${targetUrl}/chat/completions`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ model: prov.modelId, ...(body.payload || {}) }),
+              });
+            }
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              errors.push(`${prov.label}: HTTP ${res.status}`);
+              continue;
+            }
+            return jsonRes({
+              ok: true,
+              usedProvider: { id: prov.id, label: prov.label, modelId: prov.modelId, layer: prov.layer },
+              latencyMs: Date.now() - t0,
+              data,
+            });
+          } catch (err) {
+            errors.push(`${prov.label}: ${err?.message || String(err)}`);
+          }
+        }
+        throw makeError(`All folder providers failed: ${errors.join(' | ')}`, 'PROVIDER_CHAIN_FAILED', 502);
       }
 
       return jsonRes({ ok: false, error: 'Route not found in workspace relay.' }, 404);

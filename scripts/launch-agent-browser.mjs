@@ -192,6 +192,9 @@ export async function launchManagedBridgeBrowser({
     await popupPage.click('#advanced-auth-summary').catch(() => {});
     await popupPage.click('#local-only-btn').catch(() => {});
   }
+  if (allowDomains.length > 0) {
+    await popupPage.click('#rules-subtab-bar button[data-rules-subtab="sites"]').catch(() => {});
+  }
   for (const entry of allowDomains) {
     const domain = typeof entry === 'string' ? entry : entry.domain;
     const level = typeof entry === 'string' ? 'autonomous' : (entry.level || 'autonomous');

@@ -981,49 +981,79 @@
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
       <style>
-        .abb-wrap { display: flex; flex-direction: column; gap: 10px; align-items: flex-end; max-width: 100%; }
+        .abb-wrap { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; max-width: 100%; }
         .abb-pill {
           pointer-events: auto;
-          display: inline-flex; align-items: center; gap: 8px;
+          display: inline-flex; align-items: center; gap: 6px;
           max-width: 100%; box-sizing: border-box;
-          background: rgba(11, 17, 32, 0.94); color: #F8FAFC;
+          background: rgba(11, 17, 32, 0.62); color: #F8FAFC;
+          backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
           border: 1px solid rgba(56, 189, 248, 0.45);
-          border-radius: 999px; padding: 7px 12px;
-          box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+          border-radius: 999px; padding: 6px 10px;
+          box-shadow: 0 10px 30px rgba(0,0,0,0.35);
           font-size: 12px; line-height: 1.2;
+          user-select: none; touch-action: none;
         }
-        .abb-pill.paused { border-color: rgba(148, 163, 184, 0.5); }
+        .abb-pill.paused { border-color: rgba(148, 163, 184, 0.55); }
+        .abb-pill.collapsed { padding: 6px 10px; cursor: pointer; }
+        .abb-pill.collapsed .abb-title,
+        .abb-pill.collapsed .abb-ver,
+        .abb-pill.collapsed .abb-sub,
+        .abb-pill.collapsed #abb-pause-btn,
+        .abb-pill.collapsed #abb-stop-btn,
+        .abb-pill.collapsed #abb-expand-btn { display: none; }
+        .abb-drag {
+          cursor: grab; color: #94A3B8; font-weight: 700; padding: 0 3px;
+          display: inline-flex; align-items: center; flex-shrink: 0; touch-action: none;
+        }
+        .abb-drag:active { cursor: grabbing; }
         .abb-dot {
           width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: #22C55E;
           box-shadow: 0 0 8px #22C55E;
         }
         .abb-pill.paused .abb-dot { background: #94A3B8; box-shadow: none; }
         .abb-title { font-weight: 600; letter-spacing: 0.01em; white-space: nowrap; flex-shrink: 0; }
-        .abb-ver {
+        .abb-ver, .abb-layer-badge {
           font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
           font-size: 10px; font-weight: 700; color: #38BDF8; flex-shrink: 0;
-          background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35);
+          background: rgba(56, 189, 248, 0.18); border: 1px solid rgba(56, 189, 248, 0.35);
           border-radius: 999px; padding: 2px 6px;
         }
-        .abb-sub { color: #94A3B8; flex: 1 1 auto; min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .abb-sub { color: #CBD5E1; flex: 1 1 auto; min-width: 0; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .abb-btn {
-          border: 1px solid rgba(148,163,184,0.3); background: #1E293B; color: #F8FAFC; flex-shrink: 0;
-          border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+          border: 1px solid rgba(148,163,184,0.35); background: rgba(30, 41, 59, 0.85); color: #F8FAFC; flex-shrink: 0;
+          border-radius: 999px; padding: 4px 9px; font-size: 11px; font-weight: 600; cursor: pointer;
         }
-        .abb-btn:hover { background: #334155; }
-        .abb-btn.stop { border-color: rgba(239,68,68,0.5); color: #FCA5A5; }
+        .abb-btn:hover { background: rgba(51, 65, 85, 0.95); }
+        .abb-btn.stop { border-color: rgba(239,68,68,0.55); color: #FCA5A5; }
+        .abb-btn.warn { border-color: rgba(245,158,11,0.65); color: #FDE68A; background: rgba(120, 53, 15, 0.65); }
         .abb-btn.approve { background: #16A34A; border-color: #22C55E; color: #FFFFFF; }
         .abb-btn.approve:hover { background: #15803D; }
         .abb-card {
           pointer-events: auto;
-          width: min(320px, 100%); box-sizing: border-box;
-          background: rgba(11, 17, 32, 0.97); color: #F8FAFC;
-          border: 1px solid rgba(245, 158, 11, 0.6); border-radius: 14px; padding: 14px;
-          box-shadow: 0 14px 36px rgba(0,0,0,0.55); font-size: 12px;
+          width: min(330px, 100%); box-sizing: border-box;
+          background: rgba(11, 17, 32, 0.65); color: #F8FAFC;
+          backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+          border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 14px; padding: 12px;
+          box-shadow: 0 14px 36px rgba(0,0,0,0.45); font-size: 12px;
         }
+        .abb-card.warn-border { border-color: rgba(245, 158, 11, 0.65); }
+        .abb-hud-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+        .abb-hud-sel {
+          flex: 1; min-width: 130px; background: rgba(15, 23, 42, 0.85); color: #F8FAFC;
+          border: 1px solid rgba(148,163,184,0.35); border-radius: 8px; padding: 5px 7px; font-size: 11.5px;
+        }
+        .abb-hud-kv {
+          display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;
+          padding: 7px 9px; border-radius: 8px; background: rgba(15, 23, 42, 0.55);
+          border: 1px solid rgba(148,163,184,0.2);
+        }
+        .abb-hud-k { font-size: 10px; text-transform: uppercase; color: #94A3B8; font-weight: 700; display: block; }
+        .abb-hud-v { font-size: 11.5px; font-weight: 600; color: #F8FAFC; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .abb-hud-chk { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #CBD5E1; cursor: pointer; }
         @media (max-width: 520px) {
           .abb-title, .abb-ver { display: none; }
-          .abb-pill { width: 100%; justify-content: space-between; gap: 6px; padding: 7px 10px; }
+          .abb-pill:not(.collapsed) { width: 100%; justify-content: space-between; gap: 5px; padding: 6px 8px; }
           .abb-sub { max-width: none; }
         }
         .abb-card-h { font-weight: 700; font-size: 13px; margin-bottom: 6px; color: #FDE68A; }
@@ -1032,7 +1062,7 @@
         .hidden { display: none !important; }
       </style>
       <div class="abb-wrap hidden" id="abb-wrap">
-        <div class="abb-card hidden" id="abb-approval-card">
+        <div class="abb-card warn-border hidden" id="abb-approval-card">
           <div class="abb-card-h" id="abb-approval-title"></div>
           <p class="abb-card-p" id="abb-approval-summary"></p>
           <div class="abb-card-actions">
@@ -1040,7 +1070,7 @@
             <button class="abb-btn approve" id="abb-approve-btn">Approve (1-Click)</button>
           </div>
         </div>
-        <div class="abb-card hidden" id="abb-human-card">
+        <div class="abb-card warn-border hidden" id="abb-human-card">
           <div class="abb-card-h" id="abb-human-title">Human step required</div>
           <p class="abb-card-p" id="abb-human-instructions"></p>
           <div class="abb-card-actions">
@@ -1048,16 +1078,117 @@
             <button class="abb-btn approve" id="abb-human-resume">Resume agent</button>
           </div>
         </div>
+        <div class="abb-card hidden" id="abb-hud-drawer">
+          <div class="abb-hud-row">
+            <strong style="font-size:12.5px;">Live Execution Controls</strong>
+            <button class="abb-btn" id="abb-rw-btn" title="Toggle Read-Only clamp mid-run">Mode: Read + Write</button>
+          </div>
+          <div class="abb-hud-kv">
+            <div><span class="abb-hud-k">Engine / Model</span><span class="abb-hud-v" id="abb-hud-engine">Auto</span></div>
+            <div><span class="abb-hud-k">Step Latency</span><span class="abb-hud-v" id="abb-hud-latency">—</span></div>
+          </div>
+          <div class="abb-hud-row">
+            <select class="abb-hud-sel" id="abb-layer-sel" aria-label="Switch execution layer">
+              <option value="">Folder Default</option>
+              <option value="L1">L1 Script ($0 · instant)</option>
+              <option value="L2">L2 Decision (non-autoregressive)</option>
+              <option value="L3">L3 LLM (autoregressive)</option>
+            </select>
+            <button class="abb-btn approve" id="abb-apply-engine-btn">Switch</button>
+          </div>
+          <div class="abb-hud-row" style="margin-bottom:0;">
+            <label class="abb-hud-chk"><input type="checkbox" id="abb-save-future-chk" /> Save for future runs</label>
+            <button class="abb-btn" id="abb-hud-close-btn">Close</button>
+          </div>
+        </div>
         <div class="abb-pill" id="abb-pill">
+          <span class="abb-drag" id="abb-drag-handle" title="Drag to move">::</span>
           <span class="abb-dot"></span>
+          <span class="abb-layer-badge" id="abb-pill-layer">L2</span>
           <span class="abb-title" id="abb-pill-title">Agent active</span>
           <span class="abb-ver" id="abb-pill-ver">v${EXT_VERSION}</span>
           <span class="abb-sub" id="abb-pill-sub"></span>
+          <button class="abb-btn" id="abb-expand-btn" title="Live controls &amp; model switch">Controls</button>
           <button class="abb-btn" id="abb-pause-btn">Pause</button>
           <button class="abb-btn stop" id="abb-stop-btn">Stop</button>
+          <button class="abb-btn" id="abb-collapse-btn" title="Collapse or expand pill">-</button>
         </div>
       </div>
     `;
+
+    // Draggable HUD (Touch + Mouse pointer events with viewport clamping)
+    let dragStart = null;
+    let offset = { x: 0, y: 0 };
+    const dragHandle = shadow.getElementById('abb-drag-handle');
+    const pillEl = shadow.getElementById('abb-pill');
+    const onPointerDown = (ev) => {
+      if (ev.target.closest('button, select, input')) return;
+      dragStart = { x: ev.clientX - offset.x, y: ev.clientY - offset.y };
+      pillEl.setPointerCapture?.(ev.pointerId);
+    };
+    const onPointerMove = (ev) => {
+      if (!dragStart) return;
+      const nx = Math.max(-window.innerWidth + 120, Math.min(window.innerWidth - 120, ev.clientX - dragStart.x));
+      const ny = Math.max(-window.innerHeight + 80, Math.min(40, ev.clientY - dragStart.y));
+      offset = { x: nx, y: ny };
+      host.style.transform = `translate3d(${nx}px, ${ny}px, 0)`;
+    };
+    const onPointerUp = () => {
+      dragStart = null;
+    };
+    dragHandle.addEventListener('pointerdown', onPointerDown);
+    pillEl.addEventListener('pointermove', onPointerMove);
+    pillEl.addEventListener('pointerup', onPointerUp);
+    pillEl.addEventListener('pointercancel', onPointerUp);
+
+    // Collapse / Expand pill & Live Controls drawer
+    const drawerEl = shadow.getElementById('abb-hud-drawer');
+    const collapseBtn = shadow.getElementById('abb-collapse-btn');
+    collapseBtn.addEventListener('click', () => {
+      const next = !pillEl.classList.contains('collapsed');
+      pillEl.classList.toggle('collapsed', next);
+      collapseBtn.textContent = next ? '+' : '-';
+      if (next) drawerEl.classList.add('hidden');
+    });
+    shadow.getElementById('abb-expand-btn').addEventListener('click', () => {
+      pillEl.classList.remove('collapsed');
+      collapseBtn.textContent = '-';
+      drawerEl.classList.toggle('hidden');
+    });
+    shadow.getElementById('abb-hud-close-btn').addEventListener('click', () => {
+      drawerEl.classList.add('hidden');
+    });
+
+    // Live Read-Only / Read+Write clamp toggle
+    shadow.getElementById('abb-rw-btn').addEventListener('click', () => {
+      const nextReadOnly = !Boolean(overlayState.readOnly);
+      overlayState.readOnly = nextReadOnly;
+      renderOverlay({ readOnly: nextReadOnly });
+      chrome.runtime
+        .sendMessage({
+          type: 'abb_set_execution_override',
+          readOnly: nextReadOnly,
+          preferredLayer: overlayState.preferredLayer || null,
+          saveForFuture: false,
+        })
+        .catch(() => {});
+    });
+
+    // Live Layer/Model Hot-Swap + "Save for future runs"
+    shadow.getElementById('abb-apply-engine-btn').addEventListener('click', () => {
+      const chosenLayer = shadow.getElementById('abb-layer-sel').value || '';
+      const saveForFuture = Boolean(shadow.getElementById('abb-save-future-chk').checked);
+      overlayState.preferredLayer = chosenLayer || null;
+      renderOverlay({ preferredLayer: chosenLayer || null, activeLayer: chosenLayer || overlayState.activeLayer });
+      chrome.runtime
+        .sendMessage({
+          type: 'abb_set_execution_override',
+          readOnly: Boolean(overlayState.readOnly),
+          preferredLayer: chosenLayer || null,
+          saveForFuture,
+        })
+        .catch(() => {});
+    });
 
     shadow.getElementById('abb-pause-btn').addEventListener('click', () => {
       chrome.runtime.sendMessage({ type: 'abb_tab_pause' }).catch(() => {});
@@ -1136,6 +1267,29 @@
     pillTitle.textContent = overlayState.paused ? 'Agent paused' : 'Agent active';
     pillSub.textContent = overlayState.actionLabel || '';
     pauseBtn.textContent = overlayState.paused ? 'Resume' : 'Pause';
+
+    const layerBadge = root.getElementById('abb-pill-layer');
+    if (layerBadge) {
+      const layer = overlayState.preferredLayer || overlayState.activeLayer || 'L1';
+      layerBadge.textContent = overlayState.readOnly ? `${layer} · RO` : layer;
+    }
+    const rwBtn = root.getElementById('abb-rw-btn');
+    if (rwBtn) {
+      rwBtn.textContent = overlayState.readOnly ? 'Mode: Read Only' : 'Mode: Read + Write';
+      rwBtn.classList.toggle('warn', Boolean(overlayState.readOnly));
+    }
+    const engineEl = root.getElementById('abb-hud-engine');
+    if (engineEl) {
+      engineEl.textContent = overlayState.engineLabel || overlayState.preferredLayer || overlayState.activeLayer || 'L1 Script';
+    }
+    const latEl = root.getElementById('abb-hud-latency');
+    if (latEl) {
+      latEl.textContent = overlayState.stepMs ? `${overlayState.stepMs} ms` : '—';
+    }
+    const layerSel = root.getElementById('abb-layer-sel');
+    if (layerSel && overlayState.preferredLayer !== undefined) {
+      layerSel.value = overlayState.preferredLayer || '';
+    }
 
     if (overlayState.approval) {
       approvalCard.classList.remove('hidden');
@@ -1290,6 +1444,35 @@
             maxBytes: Number(msg.maxBytes || 64 * 1024 * 1024),
           });
           sendResponse(cap);
+          return;
+        }
+        case 'abb_attach_file': {
+          const selector = String(msg.selector || 'input[type="file"]');
+          const input = document.querySelector(selector) || document.querySelector('input[type="file"]');
+          if (!input || input.tagName !== 'INPUT' || input.type !== 'file') {
+            sendResponse({ ok: false, code: 'FILE_INPUT_NOT_FOUND', error: `No file input found matching "${selector}".` });
+            return;
+          }
+          const rawB64 = String(msg.base64 || '');
+          const bin = atob(rawB64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+          const file = new File([bytes], String(msg.fileName || 'upload.mp4'), {
+            type: String(msg.mimeType || 'video/mp4'),
+            lastModified: Date.now(),
+          });
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          input.files = dt.files;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          sendResponse({
+            ok: true,
+            attached: true,
+            fileName: file.name,
+            bytes: file.size,
+            mimeType: file.type,
+          });
           return;
         }
         case 'abb_overlay_update': {

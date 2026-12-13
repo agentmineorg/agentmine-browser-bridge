@@ -1,4 +1,5 @@
 import { buildUiQueryParam, wireUiShell } from '../../../agentmine-kit/packages/ui-shell/src/runtime.mjs';
+import { initBridgeV3Ui } from './v3-graph-ui.mjs';
 
 const STORAGE_KEY = 'abb_console_token_v1';
 const SAVED_WS_KEY = 'abb_saved_workspaces_v1';
@@ -124,8 +125,11 @@ async function copyRaw(text) {
 export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   const isExt = mode === 'extension';
   document.body.classList.add(isExt ? 'mode-extension' : 'mode-web');
-  if (isExt && new URLSearchParams(window.location.search).get('tab') === '1') {
+  const urlParams = new URLSearchParams(window.location.search);
+  const isSidePanel = isExt && urlParams.get('sidepanel') === '1';
+  if (isExt && (urlParams.get('tab') === '1' || isSidePanel)) {
     document.body.classList.add('popout-mode', 'tab-mode');
+    if (isSidePanel) document.body.classList.add('sidepanel-mode');
   }
 
   // Wire @agentmine/ui-shell (Dark/Light, 6 Skins, Left/Right Hand Arc, Bottom-Bar Swipe, Scroll-Chrome)
@@ -133,6 +137,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     menuBtn: $('ui-menu-btn'),
     popover: $('ui-menu-popover'),
     bottomNav: $('mobile-bottom-nav'),
+    subtabBar: $('rules-subtab-bar'),
     toastEl: $('ui-hand-toast'),
     enableScrollChrome: !isExt || document.body.classList.contains('tab-mode'),
   });
@@ -886,7 +891,23 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     try { return sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; }
   }
 
+  let activeRulesSubtab = 'folders';
+
+  function setRulesSubtab(sub) {
+    activeRulesSubtab = sub || 'folders';
+    document.querySelectorAll('.rules-subview').forEach((el) => {
+      el.classList.toggle('active', el.dataset.rulesSubview === activeRulesSubtab);
+    });
+    document.querySelectorAll('#rules-subtab-bar button').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.rulesSubtab === activeRulesSubtab);
+    });
+  }
+
   function setMobileSection(sec, { refresh = true } = {}) {
+    if (sec === 'sites' || sec === 'access' || sec === 'browsers' || sec === 'folders') {
+      setRulesSubtab(sec);
+      sec = 'rules';
+    }
     activeTab = sec;
     document.body.classList.add('mobile-tabbed');
     document.querySelectorAll('.console-section').forEach((el) => {
@@ -895,6 +916,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     document.querySelectorAll('#mobile-bottom-nav button').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mobileTab === sec);
     });
+    $('rules-subtab-bar')?.classList.toggle('hidden', sec !== 'rules');
     if (refresh) refreshIfStale(2000);
   }
 
@@ -2324,7 +2346,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       $('pop-logout-btn')?.classList.remove('hidden');
       $('cloud-disconnect-btn')?.classList.add('hidden');
       if (window.innerWidth <= 780 && !document.body.classList.contains('mobile-tabbed')) {
-        setMobileSection('sites');
+        setMobileSection('rules');
       }
       if (typeof connectConsoleEvents === 'function') connectConsoleEvents();
     }
@@ -2342,6 +2364,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     renderAccessTable(data);
     renderBrowsersTable(data);
     renderPoliciesTable();
+    if (data.graph && v3Ui) v3Ui.setGraph(data.graph);
     await loadAuditPage(false);
   }
 
@@ -2470,9 +2493,32 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   }
 
   /* ==================== EVENT WIRING ==================== */
+  const v3Ui = initBridgeV3Ui({
+    isExt,
+    api,
+    getWorkspaceId: () => workspaceId,
+    isLocalOnly: () => Boolean(extState?.cloud?.localOnly),
+    showBanner,
+    switchTab: (tab) => setMobileSection(tab, { refresh: false }),
+    onGraphSynced: () => {
+      reloadAll().catch(() => {});
+    },
+  });
+
   document.querySelectorAll('#mobile-bottom-nav button').forEach((btn) => {
     btn.addEventListener('click', () => setMobileSection(btn.dataset.mobileTab));
   });
+  document.querySelectorAll('#rules-subtab-bar button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setRulesSubtab(btn.dataset.rulesSubtab);
+      setMobileSection('rules', { refresh: false });
+    });
+  });
+  if (isSidePanel) {
+    setMobileSection('assistant', { refresh: false });
+  } else {
+    setRulesSubtab('folders');
+  }
 
   document.querySelectorAll('th.sortable[data-sort-table]').forEach((th) => {
     th.addEventListener('click', () => {
@@ -2497,6 +2543,12 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   $('top-refresh-btn')?.addEventListener('click', () => reloadAll().catch((e) => showBanner('err', e.message)));
 
   $('copy-mcp-url-btn')?.addEventListener('click', (ev) => copyWithButtonFeedback(getApiOrigin() + '/mcp', ev.currentTarget, 'MCP URL'));
+  $('copy-rpc-url-btn')?.addEventListener('click', (ev) => {
+    const rpcUrl = workspaceId
+      ? `${getApiOrigin()}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/rpc`
+      : `${getApiOrigin()}/api/v1/workspaces/<workspaceId>/rpc`;
+    copyWithButtonFeedback(rpcUrl, ev.currentTarget, 'Direct RPC URL');
+  });
 
   $('logout-btn')?.addEventListener('click', () => {
     if (isExt) {
@@ -3012,7 +3064,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       }
     });
 
-    setMobileSection('sites', { refresh: false });
+    setMobileSection(isSidePanel ? 'assistant' : 'rules', { refresh: false });
     reloadAll().catch(() => {});
   }
 

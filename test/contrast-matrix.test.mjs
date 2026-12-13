@@ -206,7 +206,13 @@ test('24-combination WCAG contrast matrix: 6 skins x 2 themes on BOTH Bridge Das
     await dashPage.waitForSelector('#dash:not(.hidden)');
 
     const allDashFailures = [];
-    for (const tab of ['sites', 'access', 'browsers', 'activity']) {
+    for (const sub of ['folders', 'sites', 'access', 'browsers']) {
+      await dashPage.click('#mobile-bottom-nav button[data-mobile-tab="rules"]');
+      await dashPage.click(`#rules-subtab-bar button[data-rules-subtab="${sub}"]`);
+      const fails = await auditAllSkinsAndThemesInPage(dashPage, 'Bridge Dashboard', `rules/${sub}`, 4.3);
+      allDashFailures.push(...fails);
+    }
+    for (const tab of ['assistant', 'activity']) {
       await dashPage.click(`#mobile-bottom-nav button[data-mobile-tab="${tab}"]`);
       const fails = await auditAllSkinsAndThemesInPage(dashPage, 'Bridge Dashboard', tab, 4.3);
       allDashFailures.push(...fails);
@@ -260,7 +266,13 @@ test('24-combination WCAG contrast matrix: 6 skins x 2 themes on BOTH Bridge Das
     await extPage.waitForSelector('#mobile-bottom-nav');
 
     const allExtFailures = [];
-    for (const tab of ['sites', 'access', 'browsers', 'activity']) {
+    for (const sub of ['folders', 'sites', 'access', 'browsers']) {
+      await extPage.click('#mobile-bottom-nav button[data-mobile-tab="rules"]');
+      await extPage.click(`#rules-subtab-bar button[data-rules-subtab="${sub}"]`);
+      const fails = await auditAllSkinsAndThemesInPage(extPage, 'Extension Panel', `rules/${sub}`, 4.3);
+      allExtFailures.push(...fails);
+    }
+    for (const tab of ['assistant', 'activity']) {
       await extPage.click(`#mobile-bottom-nav button[data-mobile-tab="${tab}"]`);
       const fails = await auditAllSkinsAndThemesInPage(extPage, 'Extension Panel', tab, 4.3);
       allExtFailures.push(...fails);

@@ -1,0 +1,89 @@
+{
+  "id": "meta-business-suite.schedule-video",
+  "version": "1.0.0",
+  "name": "Meta Business Suite — Schedule Facebook Video / Reel",
+  "description": "Reads past weekly schedule on Meta Business Suite, drafts a new video/Reel post using an authorized local video folder or human file picker, fills caption/date/time, and requires 1-click confirmation before clicking Schedule.",
+  "origin": "https://business.facebook.com",
+  "risk": "confirm",
+  "defaults": {
+    "plannerUrl": "https://business.facebook.com/latest/content_calendar",
+    "scheduleDate": "",
+    "scheduleTime": "18:00",
+    "publishButtonHint": "Schedule"
+  },
+  "inputs": [
+    "videoFileName",
+    "caption",
+    "scheduleDate",
+    "scheduleTime"
+  ],
+  "steps": [
+    {
+      "action": "ensure_tab",
+      "url": "{{plannerUrl}}"
+    },
+    {
+      "action": "snapshot"
+    },
+    {
+      "action": "click_role",
+      "role": "button",
+      "nameHint": "Create post",
+      "requiresConfirm": false
+    },
+    {
+      "action": "click_role",
+      "role": "button",
+      "nameHint": "Add video",
+      "optional": true,
+      "requiresConfirm": false
+    },
+    {
+      "action": "request_human_step",
+      "reason": "attach_local_video_file",
+      "instructions": "Confirm or pick {{videoFileName}} if not auto-attached via Browser Bridge Choose Folder, then click 'Resume agent'.",
+      "timeoutSec": 300
+    },
+    {
+      "action": "fill_role",
+      "role": "textbox",
+      "nameHint": "Text",
+      "value": "{{caption}}",
+      "optional": true
+    },
+    {
+      "action": "click_role",
+      "role": "switch",
+      "nameHint": "Set date and time",
+      "optional": true,
+      "requiresConfirm": false
+    },
+    {
+      "action": "fill_role",
+      "role": "textbox",
+      "nameHint": "Date",
+      "value": "{{scheduleDate}}",
+      "optional": true
+    },
+    {
+      "action": "fill_role",
+      "role": "textbox",
+      "nameHint": "Time",
+      "value": "{{scheduleTime}}",
+      "optional": true
+    },
+    {
+      "action": "confirm_step",
+      "message": "Confirm scheduling \"{{videoFileName}}\" on Meta Business Suite for {{scheduleDate}} {{scheduleTime}}."
+    },
+    {
+      "action": "click_role",
+      "role": "button",
+      "nameHint": "{{publishButtonHint}}",
+      "requiresConfirm": true
+    }
+  ],
+  "outputs": [
+    "status"
+  ]
+}

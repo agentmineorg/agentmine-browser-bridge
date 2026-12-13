@@ -135,6 +135,8 @@ export function requiredCapabilityForRpc(method, params = {}, targetLabel = '') 
     case 'browser_download_to':
     case 'browser_upload_tab_media':
       return CAPABILITIES.DOWNLOAD;
+    case 'browser_attach_file':
+      return CAPABILITIES.FILL_DRAFT;
     case 'browser_capture_secret_to_vault':
       return CAPABILITIES.CAPTURE_SECRET;
     case 'browser_request_human_step':

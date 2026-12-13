@@ -127,7 +127,14 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.click('#ws-rename-save-btn');
     await page.waitForFunction(() => document.querySelector('#ws-title')?.textContent.includes('E2E Team Renamed'));
 
-    // 2. Add new scoped Access Key (operator), edit its role/domains/custom capabilities, revoke, reactivate, and delete
+    // 1c. Test v3 Unified Filesystem-Graph UI: apply Facebook Video Scheduler template + create Permission Sentence Rule
+    await page.waitForSelector('#v3-sentence-form', { state: 'visible' });
+    await page.click('[data-v3-apply-tpl="facebook-video-scheduler"]');
+    await page.waitForFunction(() => (document.querySelector('#v3-graph-list')?.textContent || '').includes('Facebook Scheduling'));
+
+    // 2. Switch to Access sub-tab: add new scoped Access Key (operator), edit its role/domains/custom capabilities, revoke, reactivate, and delete
+    await page.click('#rules-subtab-bar button[data-rules-subtab="access"]');
+    await page.waitForSelector('#access-name', { state: 'visible' });
     await page.fill('#access-name', 'Flow Studio Key');
     await page.selectOption('#access-role', 'operator');
     await page.fill('#access-domains', 'x.com');
@@ -169,7 +176,9 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.click(`[data-save-access="${coOwnerEditKey}"]`);
     await page.waitForFunction(() => document.querySelector('#access-tbody')?.textContent.includes('Operator Dos'));
 
-    // 4. Pair new browser and rename it
+    // 4. Switch to Browsers sub-tab: pair new browser and rename it
+    await page.click('#rules-subtab-bar button[data-rules-subtab="browsers"]');
+    await page.waitForSelector('#browser-name', { state: 'visible' });
     await page.fill('#browser-name', 'Chrome Oficina');
     await page.click('#pair-browser-btn');
     await page.waitForFunction(() => document.querySelector('#browsers-tbody')?.textContent.includes('Chrome Oficina'));
@@ -181,7 +190,9 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.click(`[data-save-browser="${browserId}"]`);
     await page.waitForFunction(() => document.querySelector('#browsers-tbody')?.textContent.includes('Brave Oficina'));
 
-    // 5. Add valid policy, change its level inline, and delete it!
+    // 5. Switch to Sites sub-tab: add valid policy, change its level inline, and delete it!
+    await page.click('#rules-subtab-bar button[data-rules-subtab="sites"]');
+    await page.waitForSelector('#policy-domain', { state: 'visible' });
     await page.fill('#policy-domain', 'x.com');
     await page.selectOption('#policy-level', 'confirm');
     await page.click('#policy-submit-btn');
@@ -203,6 +214,8 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     assert.match(await page.textContent('#status-banner-text'), /Could not save/i);
 
     // 7. Revoke, reactivate, and permanently delete both access keys and browser
+    await page.click('#rules-subtab-bar button[data-rules-subtab="access"]');
+    await page.waitForSelector(`[data-revoke-access="${newAgentEditKey}"]`, { state: 'visible' });
     await page.click(`[data-revoke-access="${newAgentEditKey}"]`);
     await page.waitForFunction(() => document.querySelector('#access-tbody')?.textContent.includes('revoked'));
     await page.click(`[data-reactivate-access="${newAgentEditKey}"]`);
@@ -217,6 +230,8 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     await page.click(`[data-delete-access="${coOwnerEditKey}"]`);
     await page.waitForFunction(() => !document.querySelector('#access-tbody')?.textContent.includes('Operator Dos'));
 
+    await page.click('#rules-subtab-bar button[data-rules-subtab="browsers"]');
+    await page.waitForSelector(`[data-revoke-browser="${browserId}"]`, { state: 'visible' });
     await page.click(`[data-revoke-browser="${browserId}"]`);
     await page.waitForSelector(`[data-delete-browser="${browserId}"]`);
     await page.click(`[data-delete-browser="${browserId}"]`);
@@ -248,7 +263,13 @@ test('Admin Console (/console) E2E in Chromium: all buttons work, show feedback,
     }));
     assert.deepEqual(uiAttrs, { theme: 'light', skin: 'google', hand: 'left' });
     await page.click('#ui-menu-btn');
-    for (const tab of ['access', 'browsers', 'sites', 'activity']) {
+    for (const sub of ['folders', 'sites', 'access', 'browsers']) {
+      await page.click('#mobile-bottom-nav button[data-mobile-tab="rules"]');
+      await page.click(`#rules-subtab-bar button[data-rules-subtab="${sub}"]`);
+      const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(sw <= 390, `Mobile horizontal overflow on "rules/${sub}": scrollWidth=${sw} > 390`);
+    }
+    for (const tab of ['assistant', 'activity']) {
       await page.click(`#mobile-bottom-nav button[data-mobile-tab="${tab}"]`);
       const sw = await page.evaluate(() => document.documentElement.scrollWidth);
       assert.ok(sw <= 390, `Mobile horizontal overflow on "${tab}" tab: scrollWidth=${sw} > 390`);

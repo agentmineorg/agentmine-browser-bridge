@@ -2,12 +2,14 @@ import releaseMeta from '../public/downloads/manifest-meta.json' with { type: 'j
 import flowRecipe from '../../recipes/google-flow.generate-short.json' with { type: 'json' };
 import keyRecipe from '../../recipes/provider-api-key.provision.json' with { type: 'json' };
 import ytRecipe from '../../recipes/youtube-studio.upload-short.json' with { type: 'json' };
+import metaRecipe from '../../recipes/meta-business-suite.schedule-video.json' with { type: 'json' };
 import nuanceRecipe from '../../recipes/social-post.extract-nuance.json' with { type: 'json' };
 import { WorkspaceRelayDO } from './relay-do.js';
 import {
   extractBearerToken,
   generateWorkspaceId,
   parseScopedToken,
+  randomHex,
 } from './relay-core.js';
 import { renderConsoleHtml } from './console-html.js';
 import {
@@ -26,7 +28,7 @@ import {
 
 export { WorkspaceRelayDO };
 
-const RECIPES = [flowRecipe, keyRecipe, ytRecipe, nuanceRecipe].map((r) => ({
+const RECIPES = [flowRecipe, keyRecipe, ytRecipe, metaRecipe, nuanceRecipe].map((r) => ({
   id: r.id,
   name: r.name,
   version: r.version,
@@ -716,11 +718,200 @@ export default {
       return forwardToWorkspaceDo(request, env, targetWsId, null, verifiedUser);
     }
 
+    // OAuth 2.1 Discovery (RFC 9728 Protected Resource + RFC 8414 Authorization Server) for Claude.ai / ChatGPT MCP Connectors
+    if (pathname === '/.well-known/oauth-protected-resource' && (request.method === 'GET' || request.method === 'HEAD')) {
+      return json(
+        {
+          resource: `${baseUrl}/mcp`,
+          authorization_servers: [baseUrl],
+          scopes_supported: ['mcp:tools', 'mcp:read', 'mcp:write'],
+          bearer_methods_supported: ['header'],
+        },
+        200,
+        300,
+        request
+      );
+    }
+
+    if (pathname === '/.well-known/oauth-authorization-server' && (request.method === 'GET' || request.method === 'HEAD')) {
+      return json(
+        {
+          issuer: baseUrl,
+          authorization_endpoint: `${baseUrl}/oauth/authorize`,
+          token_endpoint: `${baseUrl}/oauth/token`,
+          registration_endpoint: `${baseUrl}/oauth/register`,
+          response_types_supported: ['code'],
+          grant_types_supported: ['authorization_code'],
+          code_challenge_methods_supported: ['S256'],
+          token_endpoint_auth_methods_supported: ['none'],
+          scopes_supported: ['mcp:tools', 'mcp:read', 'mcp:write'],
+        },
+        200,
+        300,
+        request
+      );
+    }
+
+    // OAuth 2.1 Dynamic Client Registration (RFC 7591)
+    if (pathname === '/oauth/register' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const redirectUris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(String) : [];
+      const clientName = String(body.client_name || 'External MCP Client').slice(0, 80);
+      const clientId = `abb_cid_${randomHex(8)}`;
+      return json(
+        {
+          client_id: clientId,
+          client_name: clientName,
+          redirect_uris: redirectUris,
+          grant_types: ['authorization_code'],
+          response_types: ['code'],
+          token_endpoint_auth_method: 'none',
+        },
+        201,
+        0,
+        request
+      );
+    }
+
+    // OAuth 2.1 1-Click Consent Screen (GET) & Code Issuance (POST)
+    if (pathname === '/oauth/authorize' && request.method === 'GET') {
+      const clientId = String(url.searchParams.get('client_id') || 'mcp-client').slice(0, 80);
+      const redirectUri = String(url.searchParams.get('redirect_uri') || '');
+      const stateParam = String(url.searchParams.get('state') || '');
+      const codeChallenge = String(url.searchParams.get('code_challenge') || '');
+      const scope = String(url.searchParams.get('scope') || 'mcp:tools');
+      const userAuth = await resolveAuthenticatedUser(env, request);
+      const workspaces = userAuth ? await listUserWorkspaces(env, userAuth.user.id) : [];
+      const escHtml = (s) =>
+        String(s || '')
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;');
+      const wsOptions = workspaces
+        .map((w) => `<option value="${escHtml(w.workspaceId)}">${escHtml(w.workspaceName || w.workspaceId)} (${escHtml(w.role)})</option>`)
+        .join('');
+      const loginUrl = `${AUTH_ORIGIN}/login?redirect=${encodeURIComponent(request.url)}`;
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize MCP Access — AgentMine Browser Bridge</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}.card{background:#111827;border:1px solid #1f2937;border-radius:14px;padding:20px;width:min(420px,100%);box-sizing:border-box}h1{font-size:18px;margin:0 0 8px}p{font-size:13px;color:#94a3b8;line-height:1.45}label{display:block;font-size:12px;color:#cbd5e1;margin:10px 0 4px}input,select{width:100%;box-sizing:border-box;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:8px;padding:9px 10px;font-size:13px}button,a.btn{display:inline-flex;align-items:center;justify-content:center;width:100%;margin-top:14px;padding:10px 14px;border-radius:999px;border:none;background:#38bdf8;color:#082f49;font-weight:700;font-size:13.5px;cursor:pointer;text-decoration:none}</style></head><body><div class="card"><h1>Connect ${escHtml(clientId)} to Browser Bridge</h1><p>Grant scoped access without copying raw keys. Payments, banking, and passwords remain permanently blocked.</p>${
+        userAuth
+          ? `<form method="POST" action="/oauth/authorize"><input type="hidden" name="client_id" value="${escHtml(clientId)}"><input type="hidden" name="redirect_uri" value="${escHtml(redirectUri)}"><input type="hidden" name="state" value="${escHtml(stateParam)}"><input type="hidden" name="code_challenge" value="${escHtml(codeChallenge)}"><input type="hidden" name="scope" value="${escHtml(scope)}"><label>Workspace / Folder Root</label><select name="workspace_id" required>${wsOptions || '<option value="">No workspace yet — create one in /console</option>'}</select><label>Permission Role</label><select name="role"><option value="viewer">Viewer (Read only)</option><option value="operator" selected>Operator (Draft &amp; Automate · Ask before publish)</option></select><label>Allowed Sites (optional, comma-separated)</label><input name="allowed_domains" placeholder="e.g. business.facebook.com, studio.youtube.com"><button type="submit">Allow Access</button></form>`
+          : `<a class="btn" href="${escHtml(loginUrl)}">Sign In with AgentMine to Continue</a>`
+      }</div></body></html>`;
+      return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
+
+    if (pathname === '/oauth/authorize' && request.method === 'POST') {
+      const ct = request.headers.get('content-type') || '';
+      let params = {};
+      if (ct.includes('application/json')) {
+        params = await request.json().catch(() => ({}));
+      } else {
+        const fd = await request.formData().catch(() => null);
+        if (fd) for (const [k, v] of fd.entries()) params[k] = String(v);
+      }
+      const clientId = String(params.client_id || 'mcp-client');
+      const redirectUri = String(params.redirect_uri || '').trim();
+      const stateParam = String(params.state || '');
+      const codeChallenge = String(params.code_challenge || '');
+      const scope = String(params.scope || 'mcp:tools');
+      const role = String(params.role || 'operator');
+      const allowedDomains = String(params.allowed_domains || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      let targetWsId = String(params.workspace_id || '').trim().toLowerCase();
+      let userId = 'oauth';
+
+      const ownerKey = parseScopedToken(params.owner_token || extractBearerToken(request));
+      if (ownerKey && ownerKey.kind === 'usr') {
+        targetWsId = ownerKey.workspaceId;
+        userId = ownerKey.prefix;
+      } else {
+        const userAuth = await resolveAuthenticatedUser(env, request);
+        if (!userAuth) {
+          return json({ ok: false, error: 'Sign in with AgentMine first.' }, 401, 0, request);
+        }
+        userId = userAuth.user.id;
+        const membership = await getUserWorkspaceMembership(env, targetWsId, userId);
+        if (!membership || !['owner', 'admin'].includes(membership.role)) {
+          return json({ ok: false, error: 'Admin or Owner membership is required to authorize an OAuth client.' }, 403, 0, request);
+        }
+      }
+
+      if (!/^ws_[a-f0-9]{8,32}$/i.test(targetWsId)) {
+        return json({ ok: false, error: 'Valid workspace_id is required.' }, 400, 0, request);
+      }
+
+      const issueReq = new Request(`${baseUrl}/_internal/oauth/issue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId,
+          clientName: params.client_name || clientId,
+          redirectUri,
+          codeChallenge,
+          scope,
+          role,
+          folderId: params.folder_id || '',
+          allowedDomains: allowedDomains.length > 0 ? allowedDomains : null,
+          userId,
+        }),
+      });
+      const issueRes = await forwardToWorkspaceDo(issueReq, env, targetWsId, '/_internal/oauth/issue');
+      const issued = await issueRes.json().catch(() => ({}));
+      if (!issueRes.ok || !issued?.code) {
+        return json({ ok: false, error: issued?.error || 'Could not issue OAuth authorization code.' }, 400, 0, request);
+      }
+      if (redirectUri && /^https?:\/\//i.test(redirectUri) && !ct.includes('application/json')) {
+        const redir = new URL(redirectUri);
+        redir.searchParams.set('code', issued.code);
+        if (stateParam) redir.searchParams.set('state', stateParam);
+        return Response.redirect(redir.toString(), 302);
+      }
+      return json({ ok: true, code: issued.code, state: stateParam, expires_in: issued.expiresIn }, 200, 0, request);
+    }
+
+    // OAuth 2.1 Token Exchange (PKCE S256)
+    if (pathname === '/oauth/token' && request.method === 'POST') {
+      const ct = request.headers.get('content-type') || '';
+      let params = {};
+      if (ct.includes('application/json')) {
+        params = await request.json().catch(() => ({}));
+      } else {
+        const text = await request.text();
+        const usp = new URLSearchParams(text);
+        for (const [k, v] of usp.entries()) params[k] = v;
+      }
+      const code = String(params.code || '').trim();
+      const match = /^abb_code_(ws_[a-f0-9]{8,32})_[a-f0-9]+$/i.exec(code);
+      if (!match) {
+        return json({ error: 'invalid_grant', error_description: 'Invalid authorization code format.' }, 400, 0, request);
+      }
+      const targetWsId = match[1].toLowerCase();
+      const exReq = new Request(`${baseUrl}/_internal/oauth/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          codeVerifier: params.code_verifier || '',
+          redirectUri: params.redirect_uri || '',
+        }),
+      });
+      return forwardToWorkspaceDo(exReq, env, targetWsId, '/_internal/oauth/exchange');
+    }
+
     // Cloud Relay: Remote MCP Streamable HTTP endpoint (single URL, token routes to workspace DO)
     if (pathname === '/mcp') {
       const parsed = parseScopedToken(extractBearerToken(request));
       if (!parsed) {
-        return json({ ok: false, code: 'UNAUTHORIZED', error: 'Invalid or missing Bearer token (abb_agt_... or abb_usr_...).' }, 401, 0, request);
+        return json(
+          { ok: false, code: 'UNAUTHORIZED', error: 'Invalid or missing Bearer token (abb_agt_... or abb_usr_...).' },
+          401,
+          0,
+          request,
+          { 'WWW-Authenticate': `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"` }
+        );
       }
       return forwardToWorkspaceDo(request, env, parsed.workspaceId);
     }

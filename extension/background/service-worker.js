@@ -336,11 +336,28 @@ async function sendToTabContent(tabId, message) {
   }
 }
 
+const executionOverrides = {
+  global: { readOnly: false, preferredLayer: null, preferredKeyId: null, engineLabel: '', stepMs: 0 },
+  byTab: new Map(),
+};
+
+function getTabExecutionOverride(tabId) {
+  const tabOv = tabId ? executionOverrides.byTab.get(tabId) : null;
+  return {
+    readOnly: Boolean(tabOv?.readOnly ?? executionOverrides.global.readOnly),
+    preferredLayer: tabOv?.preferredLayer ?? executionOverrides.global.preferredLayer ?? null,
+    preferredKeyId: tabOv?.preferredKeyId ?? executionOverrides.global.preferredKeyId ?? null,
+    engineLabel: tabOv?.engineLabel || executionOverrides.global.engineLabel || '',
+    stepMs: tabOv?.stepMs || executionOverrides.global.stepMs || 0,
+  };
+}
+
 async function syncTabOverlay(tabId) {
   const tabState = state.activeTabs[tabId];
   const approval = [...pendingApprovals.values()].find((a) => a.item.tabId === tabId)?.item || null;
   const humanStep = [...pendingHumanSteps.values()].find((h) => h.item.tabId === tabId)?.item || null;
   const visible = Boolean(tabState || approval || humanStep);
+  const ov = getTabExecutionOverride(tabId);
   const message = {
     type: 'abb_overlay_update',
     payload: {
@@ -350,6 +367,11 @@ async function syncTabOverlay(tabId) {
       actionLabel: tabState?.actionLabel || '',
       agentName: tabState?.agentName || '',
       agentRole: tabState?.agentRole || '',
+      readOnly: ov.readOnly,
+      preferredLayer: ov.preferredLayer,
+      activeLayer: ov.preferredLayer || 'L1',
+      engineLabel: ov.engineLabel || (ov.preferredLayer === 'L2' ? 'L2 Decision' : ov.preferredLayer === 'L3' ? 'L3 LLM' : 'L1 Script'),
+      stepMs: ov.stepMs,
       approval,
       humanStep,
     },
@@ -507,6 +529,18 @@ function resolveHumanStep(stepId, resumed, reason = null) {
 async function handleRpc(method, params = {}) {
   await loadState();
   const principal = normalizePrincipal(params?._principal || null);
+  const targetTabId = params?.tabId ? Number(params.tabId) : null;
+  const liveOv = getTabExecutionOverride(targetTabId);
+
+  // Enforce Live HUD Read-Only clamp immediately on mutating actions
+  const isMutatingCall =
+    method === 'browser_attach_file' ||
+    (method === 'browser_act' && !['scroll', 'wait_for'].includes(String(params?.action || '').toLowerCase()));
+  if (liveOv.readOnly && isMutatingCall) {
+    const err = new Error('Live HUD Read-Only clamp is active. Switch back to Read + Write in the tab overlay to resume writes.');
+    err.code = 'READ_ONLY_CLAMP_ACTIVE';
+    throw err;
+  }
 
   // Pre-check base RBAC capability before touching tabs
   const baseAuth = authorizePrincipalAction({
@@ -528,6 +562,56 @@ async function handleRpc(method, params = {}) {
   }
 
   switch (method) {
+    case 'browser_attach_file': {
+      const tabId = Number(params.tabId);
+      if (!Number.isInteger(tabId)) throw new Error('browser_attach_file requires a valid integer tabId.');
+      const tab = await chrome.tabs.get(tabId);
+      const policy = evaluateDomainPolicy(tab.url || '', state.allowlist);
+      if (!policy.allowed) {
+        const err = new Error(`Domain "${policy.hostname || tab.url}" is not enabled in Browser Bridge.`);
+        err.code = 'DOMAIN_NOT_ALLOWLISTED';
+        throw err;
+      }
+      let base64 = String(params.base64 || '');
+      let fileName = String(params.fileName || 'media.mp4');
+      let mimeType = String(params.mimeType || 'video/mp4');
+      if (!base64 && params.signedUrl) {
+        const sUrl = String(params.signedUrl);
+        if (!/^https:\/\//i.test(sUrl) && !/^http:\/\/127\.0\.0\.1(?::\d+)?\//i.test(sUrl)) {
+          throw new Error('signedUrl must be an HTTPS URL or local 127.0.0.1 URL.');
+        }
+        const resp = await fetch(sUrl);
+        if (!resp.ok) throw new Error(`Could not fetch signed media URL (HTTP ${resp.status}).`);
+        const buf = new Uint8Array(await resp.arrayBuffer());
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < buf.length; i += chunk) {
+          binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+        }
+        base64 = btoa(binary);
+        mimeType = resp.headers.get('content-type') || mimeType;
+      }
+      if (!base64) throw new Error('Provide either base64 file bytes or a signedUrl.');
+      setTabActive(tabId, `Attaching ${fileName}`, principal);
+      const t0 = Date.now();
+      const res = await sendToTabContent(tabId, {
+        type: 'abb_attach_file',
+        fileName,
+        mimeType,
+        base64,
+        selector: params.selector || 'input[type="file"]',
+      });
+      if (targetTabId) {
+        const curOv = getTabExecutionOverride(targetTabId);
+        executionOverrides.byTab.set(targetTabId, { ...curOv, stepMs: Date.now() - t0 });
+      }
+      syncTabOverlay(tabId);
+      return {
+        ...res,
+        executionDirective: liveOv.preferredLayer || liveOv.readOnly ? liveOv : undefined,
+      };
+    }
+
     case 'browser_list_tabs': {
       pruneExpiredLocks();
       const allTabs = await chrome.tabs.query({});
@@ -1761,6 +1845,48 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         updateBadge();
         broadcastPopupUpdate();
         sendResponse({ ok: true });
+        return;
+      }
+
+      case 'abb_set_execution_override': {
+        const tabId = msg.tabId ?? sender?.tab?.id ?? null;
+        const patch = {
+          readOnly: typeof msg.readOnly === 'boolean' ? msg.readOnly : executionOverrides.global.readOnly,
+          preferredLayer: msg.preferredLayer !== undefined ? msg.preferredLayer || null : executionOverrides.global.preferredLayer,
+          preferredKeyId: msg.preferredKeyId !== undefined ? msg.preferredKeyId || null : executionOverrides.global.preferredKeyId,
+          engineLabel: msg.engineLabel || (msg.preferredLayer === 'L2' ? 'L2 Decision' : msg.preferredLayer === 'L1' ? 'L1 Script' : msg.preferredLayer === 'L3' ? 'L3 LLM' : ''),
+          stepMs: Number(msg.stepMs || 0),
+        };
+        if (tabId) {
+          executionOverrides.byTab.set(tabId, patch);
+          syncTabOverlay(tabId);
+        } else {
+          executionOverrides.global = patch;
+          for (const tid of Object.keys(state.activeTabs)) {
+            executionOverrides.byTab.set(Number(tid), patch);
+            syncTabOverlay(Number(tid));
+          }
+        }
+        // Notify open popup / Side Panel UI so controls stay 100% in sync
+        chrome.runtime
+          .sendMessage({
+            type: 'abb_execution_override_changed',
+            tabId,
+            ...patch,
+            saveForFuture: Boolean(msg.saveForFuture),
+          })
+          .catch(() => {});
+        sendResponse({ ok: true, override: patch });
+        return;
+      }
+
+      case 'abb_rpc_local': {
+        try {
+          const result = await handleRpc(String(msg.method || ''), msg.params || {});
+          sendResponse({ ok: true, ...result });
+        } catch (err) {
+          sendResponse({ ok: false, code: err?.code || 'ERROR', error: err?.message || String(err) });
+        }
         return;
       }
 
