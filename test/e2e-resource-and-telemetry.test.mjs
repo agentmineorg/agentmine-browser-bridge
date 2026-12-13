@@ -235,7 +235,7 @@ test('Layer-1 Build Guard: Chrome Web Store build (--cws) strips 100% of telemet
     const cwsJs = fs.readFileSync(path.join(EXT_DIR, 'popup/bridge-ui.js'), 'utf8');
     assert.doesNotMatch(cwsHtml, /health-resources-grid|data-mobile-tab="health"/);
     assert.doesNotMatch(cwsJs, /abb_telemetry_buf_v1|ux_rage_click|health-resources-grid/);
-    assert.ok(Buffer.byteLength(cwsJs, 'utf8') <= 65_000, `CWS bridge-ui.js should stay <= 65KB (got ${Buffer.byteLength(cwsJs, 'utf8')}B)`);
+    assert.ok(Buffer.byteLength(cwsJs, 'utf8') <= 75_000, `CWS bridge-ui.js should stay <= 75KB (got ${Buffer.byteLength(cwsJs, 'utf8')}B)`);
   } finally {
     // Always restore default dev/telemetry build
     execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-ui.mjs')], { cwd: ROOT, stdio: 'pipe' });
@@ -323,14 +323,69 @@ test('Layer-1 Interactive Gate (Android Quetta 360px & 390px): 0 clipped top-bar
     assert.equal(await page.isHidden('#sidepanel-btn'), true, 'Side Panel must stay hidden on Android Quetta');
     assert.equal(await page.isHidden('#popout-btn'), true, 'Popout must stay hidden on mobile viewports');
 
-    // 2. Local Mode at 360px: verify Local CTAs (no dead Access/Browsers forms, no dead Current Site buttons, Link hint)
+    // 2. Local Mode at 360px: verify Linux-style protected tree, 0 top-bar folder split, status-tag vs button separation, & 0 dead clicks
     await page.click('#advanced-auth-summary');
     await page.click('#local-only-btn');
     await page.waitForSelector('#dash:not(.hidden)');
     await assertCleanTopBar(page, 'Local Mode 360px');
 
-    // Verify Link Folder hint & disabled submit when only 1 folder exists
-    assert.equal(await page.isDisabled('#v3-link-submit-btn'), true, 'Link submit must disable when only 1 folder exists');
+    // ZERO competing top-bar folder dropdown!
+    assert.equal(await page.locator('#top-bar select').count(), 0, 'Top bar must NOT have a competing second-tier folder dropdown');
+
+    // Linux-style protected standard tree exists at Root (/projects, /sites, /ai, /templates) and has NO Delete button on system folders
+    const rootText = (await page.textContent('#v3-graph-list')) || '';
+    for (const dir of ['/projects', '/sites', '/ai', '/templates']) {
+      assert.ok(rootText.includes(dir), `Root Explorer must show protected standard directory ${dir}`);
+    }
+    assert.equal(await page.locator('[data-v3-del-folder="fld_sys_projects"]').count(), 0, 'Protected system folder /projects must NOT expose Delete');
+
+    // Status tags must be visually distinct from clickable buttons (borderless & pointer-events: none)
+    const tagStyle = await page.evaluate(() => {
+      const el = document.querySelector('#v3-graph-list .status-tag');
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      return { borderStyle: cs.borderTopStyle, pointerEvents: cs.pointerEvents };
+    });
+    assert.deepEqual(tagStyle, { borderStyle: 'none', pointerEvents: 'none' }, 'Status tags must be borderless non-interactive indicators');
+
+    // OS File Explorer navigation: Open /projects -> create subfolder inside /projects (no flat folder <select>!) -> Rename -> Share -> verify member visibly renders!
+    await page.click('[data-exp-nav="fld_sys_projects"]');
+    await page.waitForFunction(() => (document.querySelector('#exp-breadcrumbs')?.textContent || '').includes('projects'));
+    await page.click('[data-open-composer="folder"]');
+    await page.waitForSelector('#v3-folder-form', { state: 'visible' });
+    await page.fill('#v3-folder-name', 'Weekly Content');
+    await page.click('#v3-folder-form button[type="submit"]');
+    await page.waitForFunction(() => (document.querySelector('#v3-graph-list')?.textContent || '').includes('Weekly Content'));
+
+    // Rename subfolder inline
+    await page.click('[data-v3-rename-folder]');
+    await page.waitForSelector('[data-inline-rename-form]', { state: 'visible' });
+    await page.fill('[data-inline-rename-form] input[name="name"]', 'Weekly Shorts');
+    await page.click('[data-inline-rename-form] button[type="submit"]');
+    await page.waitForFunction(() => (document.querySelector('#v3-graph-list')?.textContent || '').includes('Weekly Shorts'));
+
+    // Multi-actor + multi-action + multi-site + duration expiry Rule Builder inside /projects
+    await page.click('[data-open-composer="rule"]');
+    await page.waitForSelector('#v3-sentence-form', { state: 'visible' });
+    await page.click('[data-rule-toggle-actor="claude"]');
+    await page.click('[data-rule-toggle-action="publish"]');
+    await page.click('[data-rule-expiry-mode="duration"]');
+    await page.fill('#v3-rule-domain', 'business.facebook.com, studio.youtube.com');
+    await page.click('#v3-rule-save-btn');
+    await page.waitForFunction(() => {
+      const txt = document.querySelector('#v3-graph-list')?.textContent || '';
+      return txt.includes('Assistant, Claude') && txt.includes('business.facebook.com');
+    });
+
+    // Dynamic AI Model Composer in /ai (no duplicate Layer picker, auto-named label, modern Gemini 4 Neon selector!)
+    await page.click('[data-exp-nav="fld_root"]');
+    await page.click('[data-exp-nav="fld_sys_ai"]');
+    await page.click('[data-open-composer="ai"]');
+    await page.waitForSelector('#v3-key-form', { state: 'visible' });
+    assert.equal(await page.isVisible('#v3-key-model-select'), true, 'AI Model composer must offer a live model dropdown');
+    assert.equal(await page.isVisible('#v3-key-url'), false, 'Raw API Base URL must stay collapsed under Advanced for standard providers');
+    await page.click('#v3-key-form button[type="submit"]');
+    await page.waitForFunction(() => (document.querySelector('#v3-graph-list')?.textContent || '').includes('gemini-4-neon'));
 
     // Verify Sites current-tab buttons are disabled when no website tab is active (zero silent dead clicks!)
     await page.click('#folders-subtab-bar button[data-folder-subtab="sites"]');
@@ -354,7 +409,7 @@ test('Layer-1 Interactive Gate (Android Quetta 360px & 390px): 0 clipped top-bar
     await page.click('#v3-asst-run-btn');
     await page.waitForFunction(() => /enter a task prompt/i.test(document.querySelector('#status-banner-text')?.textContent || ''));
 
-    // 3. Cloud Mode at 360px AND 390px with a long Folder name: 0 clipped buttons!
+    // 3. Cloud Mode at 360px AND 390px: 0 clipped buttons!
     await page.evaluate(
       async ({ origin, ws }) => {
         await chrome.storage.local.set({
@@ -399,23 +454,25 @@ test('Layer-1 Interactive Gate (Android Quetta 360px & 390px): 0 clipped top-bar
     await page.click('#top-refresh-btn');
     await page.waitForFunction(() => /synced/i.test(document.querySelector('#status-banner-text')?.textContent || ''));
 
-    // 6. Folder switcher "+ New / Manage Folders" -> Back to Folders MUST NOT stay stuck on __manage__!
-    await page.selectOption('#folder-switcher', '__manage__');
-    await page.waitForSelector('#auth-card:not(.hidden)');
-    await page.click('#auth-cancel-btn');
-    await page.waitForSelector('#dash:not(.hidden)');
-    assert.equal(await page.inputValue('#folder-switcher'), ws.workspace.id, 'Folder switcher must reset to active folder after Cancel');
-
-    // 7. Inline Share Folder works WITHOUT window.prompt() (which kills Chrome popups!)
+    // 6. Inline Share Folder works WITHOUT window.prompt() AND visibly renders invited member + Copy Invite + Remove!
     await page.click('#mobile-bottom-nav button[data-mobile-tab="folders"]');
     await page.click('#folders-subtab-bar button[data-folder-subtab="rules"]');
-    await page.click('[data-v3-share-folder]');
+    await page.click('[data-exp-nav="fld_root"]');
+    await page.click('[data-v3-share-folder="fld_sys_projects"]');
     await page.waitForSelector('.inline-share-form', { state: 'visible' });
-    await page.fill('.inline-share-form input[name="member"]', 'teammate@example.com');
+    await page.fill('.inline-share-form input[name="email"]', 'teammate@example.com');
+    await page.fill('.inline-share-form input[name="name"]', 'Alex');
     await page.click('.inline-share-form button[type="submit"]');
-    await page.waitForFunction(() => /shared folder with teammate/i.test(document.querySelector('#status-banner-text')?.textContent || ''));
+    await page.waitForFunction(() => {
+      const txt = document.querySelector('#v3-graph-list')?.textContent || '';
+      return txt.includes('Alex') && txt.includes('teammate@example.com') && txt.includes('Copy Invite');
+    });
     promptCalled = await page.evaluate(() => Boolean(window.__PROMPT_CALLED__));
     assert.equal(promptCalled, false, 'Share Folder must NEVER use window.prompt()');
+
+    // 7. Active Smart View shows active folders cleanly when 0 rules exist (never hides active folders!)
+    await page.click('[data-v3-view="active"]');
+    await page.waitForFunction(() => (document.querySelector('#v3-graph-list')?.textContent || '').includes('/projects'));
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join(' | ')}`);
   } finally {

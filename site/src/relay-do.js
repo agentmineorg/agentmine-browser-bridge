@@ -27,14 +27,17 @@ import {
   OVERSIGHT_MODES,
   RULE_ACTIONS,
   applyTemplate,
+  autoOrganizeGraph,
   canFolderMemberPerform,
   createFolder,
   createItem,
   createLink,
   createRule,
   ensureGraph,
+  ensureStandardTree,
   getBacklinks,
   getFolderById,
+  isSystemFolder,
   projectView,
   resolveProviderChain,
   resolveRuleSites,
@@ -297,7 +300,8 @@ export class WorkspaceRelayDO {
         parsed = null;
       }
     }
-    const graph = ensureGraph(parsed, meta?.name || 'Personal');
+    const graph = ensureGraph(parsed, meta?.name || 'Root', { standardTree: true });
+    ensureStandardTree(graph);
     const policiesMap = this._getPoliciesMap();
     const policiesArr = Object.entries(policiesMap).map(([domain, val]) => ({
       domain,
@@ -1848,6 +1852,9 @@ export class WorkspaceRelayDO {
           folder = getFolderById(graph, body.id);
           if (!folder) throw makeError('Folder not found.', 'NOT_FOUND', 404);
           if (body.name !== undefined) folder.name = String(body.name || '').trim().slice(0, 80) || folder.name;
+          if (body.parentId !== undefined && !isSystemFolder(folder) && getFolderById(graph, body.parentId)) {
+            folder.parentId = body.parentId;
+          }
           if (typeof body.paused === 'boolean') folder.paused = body.paused;
           if (typeof body.shared === 'boolean') folder.shared = body.shared;
           if (body.defaultBrowserId !== undefined) folder.defaultBrowserId = String(body.defaultBrowserId || '');
@@ -1866,8 +1873,9 @@ export class WorkspaceRelayDO {
         this._requireAdmin(auth);
         const folderId = decodeURIComponent(delFolderMatch[1]);
         const graph = this._loadGraph();
-        if (folderId === graph.rootFolderId) {
-          throw makeError('Cannot delete the root folder.', 'FORBIDDEN', 400);
+        const targetFolder = getFolderById(graph, folderId);
+        if (folderId === graph.rootFolderId || isSystemFolder(targetFolder)) {
+          throw makeError('Cannot delete a protected system folder.', 'SYSTEM_FOLDER_PROTECTED', 400);
         }
         const bl = getBacklinks(graph, folderId);
         if (bl.totalCount > 0 && url.searchParams.get('force') !== '1') {
@@ -1924,6 +1932,30 @@ export class WorkspaceRelayDO {
           detail: `${folder.name}:${name}:${role}`,
         });
         return jsonRes({ ok: true, folder, graph }, 201);
+      }
+
+      const delMemberMatch = /^\/api\/v1\/workspaces\/[^/]+\/graph\/folders\/([^/]+)\/members\/([^/]+)$/.exec(pathname);
+      if (delMemberMatch && request.method === 'DELETE') {
+        this._requireAdmin(auth);
+        const folderId = decodeURIComponent(delMemberMatch[1]);
+        const memberId = decodeURIComponent(delMemberMatch[2]);
+        const graph = this._loadGraph();
+        const folder = getFolderById(graph, folderId);
+        if (!folder) throw makeError('Folder not found.', 'NOT_FOUND', 404);
+        folder.members = (folder.members || []).filter((m) => m.id !== memberId);
+        if (folder.members.length === 0) folder.shared = false;
+        folder.updatedAt = new Date().toISOString();
+        this._saveGraph(graph);
+        return jsonRes({ ok: true, folder, graph });
+      }
+
+      if (/^\/api\/v1\/workspaces\/[^/]+\/graph\/organize$/.test(pathname) && request.method === 'POST') {
+        this._requireAdmin(auth);
+        const body = await request.json().catch(() => ({}));
+        const graph = this._loadGraph();
+        const report = autoOrganizeGraph(graph, { pruneEmpty: Boolean(body.pruneEmpty) });
+        this._saveGraph(graph);
+        return jsonRes({ ok: true, report, graph });
       }
 
       // Items (Sites, Media Folders, Scripts, or Folder-Scoped Provider Keys with encrypted secret)
@@ -2035,8 +2067,14 @@ export class WorkspaceRelayDO {
           if (!rule) throw makeError('Rule not found.', 'NOT_FOUND', 404);
           if (body.folderId && getFolderById(graph, body.folderId)) rule.folderId = body.folderId;
           if (body.actorRef) rule.actorRef = body.actorRef;
+          if (Array.isArray(body.actors) && body.actors.length) {
+            rule.actors = body.actors;
+            rule.actorRef = body.actors[0];
+          }
           if (Object.values(RULE_ACTIONS).includes(body.action)) rule.action = body.action;
+          if (Array.isArray(body.actions) && body.actions.length) rule.actions = body.actions;
           if (Object.values(OVERSIGHT_MODES).includes(body.oversight)) rule.oversight = body.oversight;
+          if (body.executionStats && typeof body.executionStats === 'object') rule.executionStats = body.executionStats;
           if (Array.isArray(body.siteRefs)) rule.siteRefs = body.siteRefs;
           if (body.mediaRef !== undefined) rule.mediaRef = body.mediaRef;
           if (body.browserRef !== undefined) rule.browserRef = body.browserRef;

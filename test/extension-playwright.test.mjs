@@ -170,7 +170,7 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     await popupPage.click('#advanced-auth-summary');
     await popupPage.waitForSelector('#local-only-btn', { state: 'visible' });
     await popupPage.click('#local-only-btn');
-    await popupPage.waitForSelector('#v3-sentence-form', { state: 'visible' });
+    await popupPage.waitForSelector('#exp-breadcrumbs', { state: 'visible' });
     await popupPage.click('#folders-subtab-bar button[data-folder-subtab="sites"]');
     await popupPage.waitForSelector('#add-site-form', { state: 'visible' });
     assert.equal(await popupPage.isVisible('#local-mode-banner'), true, 'Local Mode must clearly show signed-out status banner + Sign In CTA');
@@ -345,7 +345,7 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     popoutPage.on('pageerror', (err) => pageErrors.push(`[fulltab] ${err.message}`));
     await popoutPage.goto(`chrome-extension://${extId}/popup/popup.html?tab=1`, { waitUntil: 'domcontentloaded' });
     await popoutPage.waitForSelector('body.popout-mode', { state: 'attached' });
-    await popoutPage.waitForSelector('#v3-sentence-form', { state: 'visible' });
+    await popoutPage.waitForSelector('#exp-breadcrumbs', { state: 'visible' });
     assert.equal(await popoutPage.isHidden('#popout-btn'), true, 'Open-in-new-tab button hides automatically when already in full tab');
     await popoutPage.click('#folders-subtab-bar button[data-folder-subtab="sites"]');
     await popoutPage.waitForSelector('#add-site-form', { state: 'visible' });

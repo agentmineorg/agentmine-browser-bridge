@@ -69,10 +69,10 @@ export function mountAssistantModule(ctx) {
     if (chainEl) {
       chainEl.innerHTML =
         resolved.providers.length === 0
-          ? `<div class="muted small">No Provider Key in this Folder yet. Add one under Folders -> Add Provider Key.</div>`
+          ? `<div class="muted small">No AI Model configured yet. Open Explorer → /ai and tap + AI Model.</div>`
           : `<div class="ag-kv-grid">
-               <div class="ag-kv-item"><span class="ag-kv-label">Provider Chain</span><span class="ag-kv-val">${esc(resolved.providers.map((p) => `#${p.priority} ${p.label} [${p.layer}]`).join(' -> '))}</span></div>
-               <div class="ag-kv-item"><span class="ag-kv-label">Source</span><span class="ag-kv-val">${resolved.inherited ? `Inherited from ${esc(resolved.sourceFolderName)}` : esc(resolved.sourceFolderName || 'Folder')}</span></div>
+               <div class="ag-kv-item"><span class="ag-kv-label">AI Models</span><span class="ag-kv-val">${esc(resolved.providers.map((p) => `#${p.priority} ${p.label} [${p.layer}]`).join(' → '))}</span></div>
+               <div class="ag-kv-item"><span class="ag-kv-label">Source</span><span class="ag-kv-val">${resolved.inherited ? `Inherited from /${esc(resolved.sourceFolderName)}` : `/${esc(resolved.sourceFolderName || 'Folder')}`}</span></div>
              </div>`;
     }
 
@@ -199,7 +199,7 @@ export function mountAssistantModule(ctx) {
     const graph = ctx.getGraph();
     const resolved = resolveProviderChain(graph, state.selectedFolderId, state.livePreferredKeyId || null);
     if (resolved.providers.length === 0) {
-      ctx.showBanner('warn', 'Add a Provider Key inside this Folder (or root Folder) first.', 4000);
+      ctx.showBanner('warn', 'Add an AI Model inside /ai (or this folder) first.', 4000);
       return;
     }
 

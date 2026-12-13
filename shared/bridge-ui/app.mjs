@@ -1,11 +1,12 @@
 /**
- * AgentMine Browser Bridge v3.1 — Unified Folder-First UI Controller
+ * AgentMine Browser Bridge v3.2 — Unified OS File Explorer Controller
  *
- * Replaces 4,330 lines of legacy v2.5+v3 UI with one clean, ultra-low-RAM module:
- *  - 100% Folder-only vocabulary (zero Workspace UI; maps to /api/v1/workspaces/:id/* under the hood)
- *  - Active-view-only rendering + 6/page pagination (minimal DOM & heap on Android Quetta)
- *  - Lazy-loaded Assistant chunk (ai-client.mjs never loads until Assistant is opened)
- *  - Build-strippable Health & Telemetry module (`__ENABLE_TELEMETRY__` -> 0 bytes in CWS builds)
+ *  - Single unified OS File Explorer with Linux-style protected dirs (/projects, /sites, /ai, /templates)
+ *  - Zero competing top-bar Workspace/Folder split
+ *  - Context-aware + Add composers scoped directly to the active Explorer folder
+ *  - Dynamic AI Model selector (models.agentmine.org catalog + live provider /models fetch)
+ *  - Session draft persistence (survives Android Quetta popup dismissals without losing form work)
+ *  - Lazy-loaded Assistant chunk & build-strippable Health/Telemetry module (`__ENABLE_TELEMETRY__`)
  */
 import { buildUiQueryParam, wireUiShell } from '../../../agentmine-kit/packages/ui-shell/src/runtime.mjs';
 import {
@@ -14,47 +15,38 @@ import {
   RULE_ACTIONS,
   VIEW_MODES,
   applyTemplate,
+  auditGraphOrganization,
   createEmptyGraph,
   createFolder,
   createItem,
   createLink,
   createRule,
   ensureGraph,
-  formatRuleSentence,
-  getBacklinks,
+  ensureStandardTree,
   getFolderById,
-  getTemplatesForDomain,
-  projectView,
+  getStandardFolder,
+  isSystemFolder,
+  normalizeSiteDomain,
 } from '../bridge-graph.mjs';
+import {
+  esc,
+  renderBreadcrumbsHtml,
+  renderExplorerBodyHtml,
+} from './explorer-view.mjs';
 import { initHealthPanel } from './health-panel.mjs';
+
+const DEFAULT_ACTOR = { id: 'assistant', kind: 'assistant', label: 'Assistant' };
 
 const STORAGE_KEY = 'abb_console_token_v1';
 const LAST_FOLDER_KEY = 'abb_last_ws_v1';
 const LOCAL_GRAPH_KEY = 'abb_v3_local_graph_v1';
 const LOCAL_SECRETS_KEY = 'abb_v3_local_provider_secrets_v1';
+const DRAFT_STATE_KEY = 'abb_explorer_draft_v32';
 const AUTH_ORIGIN = 'https://auth.agentmine.org';
 const DEFAULT_RELAY_ORIGIN = 'https://bridge.agentmine.org';
 const PAGE_SIZE = 6;
 
-const PROVIDER_DEFAULTS = {
-  gemini_decisions: { label: 'Gemini Decisions (L2)', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'decisions-v1', layer: 'L2' },
-  gemini: { label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', layer: 'L3' },
-  openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', layer: 'L3' },
-  anthropic: { label: 'Anthropic Claude', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-3-5-haiku-latest', layer: 'L3' },
-  ollama: { label: 'Local Ollama ($0)', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.2', layer: 'L3' },
-  custom: { label: 'Custom Endpoint', baseUrl: '', model: '', layer: 'L3' },
-};
-
 const $ = (id) => document.getElementById(id);
-
-function esc(v) {
-  return String(v ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
 
 function maskKey(raw = '') {
   const s = String(raw || '').trim();
@@ -71,8 +63,7 @@ function parseTokenInfo(raw) {
 
 function displayRole(role) {
   const r = String(role || '').toLowerCase();
-  if (r === 'analyst') return 'viewer';
-  return r || 'viewer';
+  return r === 'analyst' ? 'viewer' : r || 'viewer';
 }
 
 async function copyText(text) {
@@ -101,14 +92,14 @@ async function loadLocalGraph() {
   try {
     if (typeof chrome !== 'undefined' && chrome.storage?.local) {
       const res = await chrome.storage.local.get([LOCAL_GRAPH_KEY]);
-      if (res?.[LOCAL_GRAPH_KEY]) return ensureGraph(res[LOCAL_GRAPH_KEY]);
+      if (res?.[LOCAL_GRAPH_KEY]) return ensureGraph(res[LOCAL_GRAPH_KEY], 'Root', { standardTree: true });
     }
   } catch {}
   try {
     const raw = localStorage.getItem(LOCAL_GRAPH_KEY);
-    if (raw) return ensureGraph(JSON.parse(raw));
+    if (raw) return ensureGraph(JSON.parse(raw), 'Root', { standardTree: true });
   } catch {}
-  return createEmptyGraph('Personal');
+  return createEmptyGraph('Root', { standardTree: true });
 }
 
 async function saveLocalGraph(graph) {
@@ -143,6 +134,32 @@ async function saveLocalSecret(keyId, rawKey) {
   } catch {}
 }
 
+function defaultRuleDraft() {
+  return {
+    actors: [{ ...DEFAULT_ACTOR }],
+    actions: [RULE_ACTIONS.DRAFT],
+    oversight: OVERSIGHT_MODES.ASK,
+    sites: [],
+    siteFolderId: '',
+    preferredLayer: '',
+    expiryMode: 'none',
+    expiryAmount: 24,
+    expiryUnit: 'hours',
+    expiryDatetime: '',
+  };
+}
+
+function defaultAiDraft() {
+  return {
+    provider: 'gemini',
+    modelId: 'gemini-4-neon',
+    customModelId: '',
+    label: '',
+    apiUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    layer: 'L3',
+  };
+}
+
 export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   const isExt = mode === 'extension';
   document.body.classList.add(isExt ? 'mode-extension' : 'mode-web');
@@ -163,23 +180,33 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     enableScrollChrome: !isExt || isFullTab,
   });
 
-  // Runtime state (single source of truth, zero duplicate v2.5/v3 copies)
+  // Restore non-secret draft navigation/form state (protects Android Quetta popup sessions!)
+  let savedDraft = {};
+  try { savedDraft = JSON.parse(sessionStorage.getItem(DRAFT_STATE_KEY) || '{}') || {}; } catch {}
+
   let relayOrigin = baseUrl || (isExt ? DEFAULT_RELAY_ORIGIN : window.location.origin);
-  let activeFolderRootId = ''; // Maps to isolated Durable Object ID (ws_*) under the hood
-  let sessionToken = ''; // abb_usr_* or abb_agt_*
-  let accountSessionToken = ''; // am_ses_*
+  let activeFolderRootId = '';
+  let sessionToken = '';
+  let accountSessionToken = '';
   let accountUser = null;
-  let accountFolders = []; // Top-level Personal / Shared folders
+  let accountFolders = [];
   let extState = null;
   let latestData = null;
-  let graph = createEmptyGraph('Personal');
+  let graph = createEmptyGraph('Root', { standardTree: true });
+  let currentFolderId = savedDraft.currentFolderId || 'fld_root';
+  let openComposer = savedDraft.openComposer || '';
+  let tidyOpen = false;
+  let ruleDraft = { ...defaultRuleDraft(), ...(savedDraft.ruleDraft || {}) };
+  let aiDraft = { ...defaultAiDraft(), ...(savedDraft.aiDraft || {}) };
+  let dynamicModelsByProvider = {};
+  let catalogRows = [];
   let activeDomain = '';
   let activeTabId = null;
   let activeTab = isSidePanel ? 'assistant' : 'folders';
   let activeSubtab = 'rules';
   let graphViewMode = VIEW_MODES.BY_FOLDER;
-  let showAllTemplates = false;
   let sharingFolderId = '';
+  let renamingFolderId = '';
   let manualAuthOpen = false;
   let pendingEmail = '';
   let lastSyncAt = 0;
@@ -191,10 +218,31 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   let auditTotal = 0;
   let assistantApi = null;
   let assistantLoading = false;
+  let composersMod = null;
+  let composersLoading = false;
   let bannerTimer = null;
-
-  // Modular Health & Telemetry Panel (100% dead-code-eliminated when __ENABLE_TELEMETRY__ is false!)
   let healthApi = null;
+
+  async function ensureComposersLoaded() {
+    if (composersMod) return composersMod;
+    if (composersLoading) return null;
+    composersLoading = true;
+    try {
+      composersMod = await import('./explorer-composers.mjs');
+      return composersMod;
+    } finally {
+      composersLoading = false;
+    }
+  }
+
+  function persistDraft() {
+    try {
+      sessionStorage.setItem(
+        DRAFT_STATE_KEY,
+        JSON.stringify({ currentFolderId, openComposer, ruleDraft, aiDraft })
+      );
+    } catch {}
+  }
 
   function getApiOrigin() {
     return String(relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
@@ -253,7 +301,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   if (__ENABLE_TELEMETRY__) {
     healthApi = initHealthPanel({
       isExt,
-      version: $('ext-version-badge')?.textContent?.replace(/^Bridge v/i, '') || '3.1.0',
+      version: $('ext-version-badge')?.textContent?.replace(/^Bridge v/i, '') || '3.2.0',
       sendBg,
       getApiOrigin,
       folderPath,
@@ -264,7 +312,6 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     });
   }
 
-  // Lazy-load Assistant ONLY on first open (keeps ai-client.mjs out of Quetta RAM!)
   async function ensureAssistantLoaded() {
     if (assistantApi) {
       assistantApi.render();
@@ -324,7 +371,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   }
   $('close-token-banner-btn')?.addEventListener('click', () => $('new-token-banner')?.classList.add('hidden'));
 
-  // --- Navigation (Active-View-Only Rendering!) ---
+  // --- Navigation ---
   function setSubtab(sub) {
     activeSubtab = sub || 'rules';
     document.querySelectorAll('.folder-subview').forEach((el) => {
@@ -368,7 +415,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   function renderActiveView() {
     renderPauseAllButton();
     if (activeTab === 'folders') {
-      if (activeSubtab === 'rules') renderRulesAndFoldersView();
+      if (activeSubtab === 'rules') renderExplorerView();
       else if (activeSubtab === 'sites') renderSitesView();
       else if (activeSubtab === 'access') renderAccessView();
       else if (activeSubtab === 'browsers') renderBrowsersView();
@@ -387,7 +434,6 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     $('ui-menu-btn')?.blur?.();
   }
 
-  // --- Auth & Top-Level Shared Folder Switcher ---
   function openAuthCard({ manual = false, openAdvanced = false } = {}) {
     closeMenuPopover();
     manualAuthOpen = manual;
@@ -411,12 +457,14 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     $('mobile-bottom-nav')?.classList.remove('hidden');
     $('v3-pause-all-btn')?.classList.remove('hidden');
     $('top-refresh-btn')?.classList.remove('hidden');
-    renderFolderSwitcher();
+    renderVaultSwitcher();
   }
 
-  function renderFolderSwitcher() {
+  // Cloud Vault switcher lives cleanly inside Settings -> Account (NEVER a competing second folder bar at top!)
+  function renderVaultSwitcher() {
     const sel = $('folder-switcher');
-    if (!sel) return;
+    const wrap = $('pop-sync-space-wrap');
+    if (!sel || !wrap) return;
     const list = [];
     const seen = new Set();
     for (const f of accountFolders) {
@@ -429,15 +477,13 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       list.unshift({ id: activeFolderRootId, name: latestData?.workspace?.name || extState?.cloudRelay?.workspaceName || 'Personal' });
     }
     if (list.length === 0) {
-      sel.classList.add('hidden');
-      document.body.classList.remove('has-folder-switcher');
+      wrap.classList.add('hidden');
       return;
     }
-    sel.classList.remove('hidden');
-    document.body.classList.add('has-folder-switcher');
+    wrap.classList.remove('hidden');
     sel.innerHTML =
       list.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('') +
-      `<option value="__manage__">+ New / Manage Folders</option>`;
+      `<option value="__manage__">+ New / Manage Vaults</option>`;
     if (activeFolderRootId) sel.value = activeFolderRootId;
   }
 
@@ -453,11 +499,9 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     if ($('pop-account-email')) $('pop-account-email').textContent = accountUser?.email || '';
     if ($('account-signedin-name')) $('account-signedin-name').textContent = displayName;
     if ($('account-signedin-email')) $('account-signedin-email').textContent = accountUser?.email || '';
-    if ($('auth-card-title-text')) $('auth-card-title-text').textContent = signedIn ? 'Your Folders' : 'Sign In to Browser Bridge';
-    if ($('advanced-auth-summary')) $('advanced-auth-summary').textContent = signedIn ? 'Advanced: Join Folder via Key or Local Mode' : 'Advanced: Join Folder or Local Mode';
+    if ($('auth-card-title-text')) $('auth-card-title-text').textContent = signedIn ? 'Cloud Sync Vaults' : 'Sign In to Browser Bridge';
     $('pop-disconnect-btn')?.classList.toggle('hidden', !activeFolderRootId);
 
-    // Extension connection mode segmented pills
     if (isExt) {
       const isLocal = Boolean(extState?.localOnlyMode);
       if ($('pop-mode-badge')) $('pop-mode-badge').textContent = isLocal ? 'Local' : 'Cloud';
@@ -467,11 +511,9 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       $('local-mode-banner')?.classList.toggle('hidden', !isLocal);
     }
 
-    // Honest Guest Folder banner when joined by Access Key without account sign-in
     const isGuest = Boolean(!signedIn && activeFolderRootId && !extState?.localOnlyMode);
     $('guest-folder-banner')?.classList.toggle('hidden', !isGuest);
 
-    // Saved local folders inside Join Folder drawer
     const saved = extState?.savedWorkspaces || [];
     $('saved-folders-section')?.classList.toggle('hidden', saved.length === 0);
     if ($('saved-folders-list') && saved.length > 0) {
@@ -481,11 +523,10 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         .join('');
     }
 
-    // Top-level Folders list when signed in
     if (signedIn && $('root-folders-list')) {
       if ($('root-folders-count')) $('root-folders-count').textContent = String(accountFolders.length);
       if (accountFolders.length === 0) {
-        $('root-folders-list').innerHTML = `<div class="muted small">No folders yet. Create your first folder above.</div>`;
+        $('root-folders-list').innerHTML = `<div class="muted small">No cloud vaults yet. Create one above.</div>`;
         if ($('root-folders-pager')) $('root-folders-pager').innerHTML = '';
       } else {
         const start = (pages.folders - 1) * PAGE_SIZE;
@@ -496,7 +537,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
             <div class="item-card">
               <div class="item-head">
                 <strong>${esc(f.workspaceName || f.workspaceId)}</strong>
-                <span class="badge ${f.workspaceId === activeFolderRootId ? 'ok' : ''}">${f.workspaceId === activeFolderRootId ? 'Active' : esc(displayRole(f.role))}</span>
+                <span class="status-tag ${f.workspaceId === activeFolderRootId ? 'ok' : ''}">${f.workspaceId === activeFolderRootId ? 'Active' : esc(displayRole(f.role))}</span>
               </div>
               <div class="item-actions">
                 <div class="item-actions-safe">
@@ -513,9 +554,10 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         });
       }
     }
+    renderVaultSwitcher();
   }
 
-  // --- Sub-View 1: Folders & Permission Sentences ---
+  // --- Unified OS File Explorer View ---
   function renderPauseAllButton() {
     const btn = $('v3-pause-all-btn');
     if (!btn) return;
@@ -525,173 +567,79 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     btn.setAttribute('aria-pressed', paused ? 'true' : 'false');
   }
 
-  function populateFolderSelects() {
-    const folders = graph.folders || [];
-    for (const id of ['v3-rule-folder', 'v3-key-folder', 'v3-link-src-folder', 'v3-link-dst-folder']) {
-      const sel = $(id);
-      if (!sel) continue;
-      const prev = sel.value;
-      sel.innerHTML = folders.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}${f.shared ? ' (Shared)' : ''}</option>`).join('');
-      if (prev && folders.some((f) => f.id === prev)) sel.value = prev;
-    }
-    const siteSel = $('v3-rule-site-folder');
-    if (siteSel) {
-      const prev = siteSel.value;
-      siteSel.innerHTML =
-        `<option value="">Direct site domain</option>` +
-        folders.filter((f) => f.id !== graph.rootFolderId).map((f) => `<option value="${esc(f.id)}">Link Folder: ${esc(f.name)}</option>`).join('');
-      if (prev) siteSel.value = prev;
-    }
-    const needSecond = folders.length < 2;
-    $('v3-link-hint')?.classList.toggle('hidden', !needSecond);
-    if ($('v3-link-submit-btn')) $('v3-link-submit-btn').disabled = needSecond;
-  }
+  function renderExplorerView({ preserveScroll = false } = {}) {
+    const prevY = preserveScroll ? window.scrollY : null;
+    ensureStandardTree(graph);
+    if (!getFolderById(graph, currentFolderId)) currentFolderId = graph.rootFolderId;
 
-  function renderTemplatesBanner() {
-    const slot = $('v3-template-suggest');
-    if (!slot) return;
-    const templates = getTemplatesForDomain(activeDomain);
-    const top = templates[0];
-    if (!top) { slot.classList.add('hidden'); return; }
-    slot.classList.remove('hidden');
-    const heading = top.recommended && activeDomain ? `Suggested for ${activeDomain}` : 'Quick Start Template';
-    slot.innerHTML = `
-      <div class="v3-tpl-banner">
-        <div style="min-width:0;flex:1;">
-          <div class="row" style="gap:6px;flex-wrap:wrap;"><span class="badge info">${esc(heading)}</span><strong>${esc(top.name)}</strong></div>
-          <div class="muted small" style="margin-top:3px;">${esc(top.tagline)}</div>
-        </div>
-        <div class="row" style="gap:6px;">
-          <button type="button" class="primary sm" data-v3-apply-tpl="${esc(top.id)}">Use Template</button>
-          <button type="button" class="sm" id="v3-toggle-templates-btn">${showAllTemplates ? 'Hide' : 'Templates'}</button>
-        </div>
-      </div>
-      ${showAllTemplates ? `<div class="v3-template-grid">
-        ${templates
-          .map(
-            (t) => `<div class="item-card"><div class="item-head"><strong>${esc(t.name)}</strong>${t.shared ? '<span class="badge warn">Shared</span>' : ''}</div><div class="muted small">${esc(t.tagline)}</div><div class="item-actions"><button type="button" class="primary sm" data-v3-apply-tpl="${esc(t.id)}">Use Template</button></div></div>`
-          )
-          .join('')}
-      </div>` : ''}`;
-  }
+    const crumbsEl = $('exp-breadcrumbs');
+    if (crumbsEl) crumbsEl.innerHTML = renderBreadcrumbsHtml(graph, currentFolderId);
 
-  function renderRulesAndFoldersView() {
-    populateFolderSelects();
-    renderTemplatesBanner();
-    if ($('v3-folders-count')) $('v3-folders-count').textContent = String((graph.folders || []).length);
+    const audit = auditGraphOrganization(graph);
+    const tidyBtn = $('exp-tidy-btn');
+    if (tidyBtn) {
+      tidyBtn.textContent = audit.clean ? 'Tidy ✓' : `Tidy (${audit.issues.length})`;
+      tidyBtn.classList.toggle('warn-btn', !audit.clean);
+    }
+
+    const tidyPanel = $('exp-tidy-panel');
+    if (tidyPanel) {
+      tidyPanel.classList.toggle('hidden', !tidyOpen);
+      if (tidyOpen) {
+        if (composersMod) tidyPanel.innerHTML = composersMod.renderTidyPanelHtml(graph);
+        else {
+          tidyPanel.innerHTML = `<div class="muted small">Checking directory tree...</div>`;
+          ensureComposersLoaded().then((m) => { if (m && tidyOpen) renderExplorerView({ preserveScroll: true }); });
+        }
+      }
+    }
+
     document.querySelectorAll('[data-v3-view]').forEach((b) => b.classList.toggle('active', b.dataset.v3View === graphViewMode));
+    document.querySelectorAll('[data-open-composer]').forEach((b) => {
+      b.classList.toggle('primary', b.dataset.openComposer === openComposer || (!openComposer && b.dataset.openComposer === 'rule'));
+    });
 
-    const container = $('v3-graph-list');
-    if (!container) return;
-    const buckets = projectView(graph, graphViewMode);
-    if (buckets.length === 0) {
-      container.innerHTML = `<div class="muted small">No rules yet. Apply a Template or click Allow above.</div>`;
-      return;
+    const composerEl = $('exp-composer-slot');
+    if (composerEl) {
+      composerEl.classList.toggle('hidden', !openComposer);
+      if (openComposer) {
+        if (composersMod) {
+          composerEl.innerHTML = composersMod.renderComposerHtml({
+            kind: openComposer,
+            graph,
+            currentFolderId,
+            activeDomain,
+            ruleDraft,
+            aiDraft,
+            dynamicModelsByProvider,
+            catalogRows,
+          });
+        } else {
+          composerEl.innerHTML = `<div class="muted small">Loading...</div>`;
+          ensureComposersLoaded().then((m) => { if (m && openComposer) renderExplorerView({ preserveScroll: true }); });
+        }
+      } else {
+        composerEl.innerHTML = '';
+      }
     }
 
-    if (graphViewMode === VIEW_MODES.BY_FOLDER) {
-      container.innerHTML = buckets
-        .map((b) => {
-          const f = b.folder;
-          const bl = getBacklinks(graph, f.id);
-          const prov = b.providers;
-          const provSummary = prov.providers.length
-            ? prov.providers.map((p) => `#${p.priority} ${p.label} [${p.layer}]`).join(' -> ')
-            : 'None';
-          const sites = b.items.filter((it) => it.type === NODE_TYPES.SITE);
-          const keys = b.items.filter((it) => it.type === NODE_TYPES.KEY).sort((a, c) => Number(a.sortOrder ?? 0) - Number(c.sortOrder ?? 0));
-
-          return `
-            <article class="item-card ${b.paused ? 'is-paused' : ''}">
-              <div class="item-head">
-                <div style="min-width:0;flex:1;">
-                  <div class="row" style="gap:6px;flex-wrap:wrap;">
-                    <strong>${esc(f.name)}</strong>
-                    ${f.shared ? '<span class="badge warn">Shared</span>' : ''}
-                    <span class="badge ${b.paused ? 'err' : 'ok'}">${b.paused ? 'Paused' : 'Active'}</span>
-                    ${bl.totalCount > 0 ? `<span class="badge info">Used by ${bl.totalCount}</span>` : ''}
-                  </div>
-                  <div class="muted small">${esc(b.subtitle)}</div>
-                </div>
-              </div>
-              <div class="ag-kv-grid">
-                <div class="ag-kv-item"><span class="ag-kv-label">Provider Chain</span><span class="ag-kv-val">${esc(provSummary)}${prov.inherited ? ` (inherited)` : ''}</span></div>
-                <div class="ag-kv-item"><span class="ag-kv-label">Sites</span><span class="ag-kv-val">${sites.length ? esc(sites.map((s) => s.meta?.domain || s.name).join(', ')) : 'None'}</span></div>
-              </div>
-              ${keys.map((k, i) => `<div class="v3-kv-row"><span><strong>#${i + 1} ${esc(k.meta?.label || k.name)}</strong> <span class="badge">${esc(k.meta?.layer || 'L3')}</span></span><span class="row">${i > 0 ? `<button type="button" class="sm" data-v3-key-up="${esc(k.id)}">Up</button>` : ''}<button type="button" class="sm danger" data-v3-del-item="${esc(k.id)}">Remove</button></span></div>`).join('')}
-              ${b.links.map((l) => {
-                const tName = l.targetType === 'folder' ? getFolderById(graph, l.targetId)?.name || l.targetId : l.targetId;
-                return `<div class="v3-kv-row"><span>Link -> <strong>${esc(tName)}</strong></span><button type="button" class="sm" data-v3-del-link="${esc(l.id)}">Unlink</button></div>`;
-              }).join('')}
-              ${b.rules.length
-                ? b.rules.map((r) => {
-                    const fmt = formatRuleSentence(graph, r);
-                    return `<div class="v3-rule-row">
-                      <div class="v3-rule-sentence">${esc(fmt.text)}</div>
-                      <div class="item-actions">
-                        <div class="item-actions-safe">
-                          <button type="button" class="sm" data-v3-toggle-rule="${esc(r.id)}">${r.paused ? 'Resume' : 'Pause'}</button>
-                          <button type="button" class="sm ok-btn" data-v3-run-rule="${esc(r.id)}" data-v3-run-folder="${esc(f.id)}">Run</button>
-                        </div>
-                        <button type="button" class="sm danger" data-v3-del-rule="${esc(r.id)}">Delete</button>
-                      </div>
-                    </div>`;
-                  }).join('')
-                : `<div class="muted small">No rules in this folder yet.</div>`}
-              ${sharingFolderId === f.id ? `
-                <form class="inline-share-form" data-inline-share-form="${esc(f.id)}">
-                  <div class="v3-limits-grid" style="margin-top:0;">
-                    <input type="text" name="member" placeholder="Teammate name or email" required autocomplete="off" />
-                    <select name="role">
-                      <option value="operator">Operator (Run rules)</option>
-                      <option value="viewer">Viewer (Read only)</option>
-                      <option value="owner">Owner (Full control)</option>
-                    </select>
-                  </div>
-                  <div class="row" style="gap:6px;">
-                    <button type="submit" class="primary sm">Send Invite</button>
-                    <button type="button" class="sm" data-cancel-share="1">Cancel</button>
-                  </div>
-                </form>` : ''}
-              <div class="item-actions">
-                <div class="item-actions-safe">
-                  <button type="button" class="sm" data-v3-toggle-folder="${esc(f.id)}">${f.paused ? 'Resume' : 'Pause'}</button>
-                  <button type="button" class="sm" data-v3-share-folder="${esc(f.id)}">Share</button>
-                </div>
-                ${f.id !== graph.rootFolderId ? `<button type="button" class="sm danger" data-v3-del-folder="${esc(f.id)}">Delete</button>` : '<span></span>'}
-              </div>
-            </article>`;
-        })
-        .join('');
-      return;
+    const bodyEl = $('v3-graph-list');
+    if (bodyEl) {
+      bodyEl.innerHTML = renderExplorerBodyHtml({
+        graph,
+        currentFolderId,
+        graphViewMode,
+        sharingFolderId,
+        renamingFolderId,
+      });
     }
 
-    // Smart Views (By Site / By App / By Browser / Active)
-    container.innerHTML = buckets
-      .map(
-        (b) => `
-        <article class="item-card">
-          <div class="item-head"><strong>${esc(b.title)}</strong><span class="badge">${b.rules.length} rule${b.rules.length === 1 ? '' : 's'}</span></div>
-          ${b.rules
-            .map((r) => {
-              const fmt = formatRuleSentence(graph, r);
-              return `<div class="v3-rule-row">
-                <div class="v3-rule-sentence">${esc(fmt.text)}</div>
-                <div class="item-actions">
-                  <div class="item-actions-safe">
-                    <button type="button" class="sm" data-v3-toggle-rule="${esc(r.id)}">${r.paused ? 'Resume' : 'Pause'}</button>
-                    <button type="button" class="sm ok-btn" data-v3-run-rule="${esc(r.id)}" data-v3-run-folder="${esc(r.folderId)}">Run</button>
-                  </div>
-                </div>
-              </div>`;
-            })
-            .join('')}
-        </article>`
-      )
-      .join('');
+    if (prevY !== null) {
+      requestAnimationFrame(() => window.scrollTo({ top: prevY, behavior: 'instant' }));
+    }
   }
 
-  // --- Sub-View 2: Sites (Bounded 6/page) ---
+  // --- Sub-View 2: Sites ---
   function renderSitesView() {
     if (isExt) {
       const cur = extState?.currentTab;
@@ -700,7 +648,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       const allowed = Boolean(cur?.policy?.allowed);
       if ($('cur-tab-badge')) {
         $('cur-tab-badge').textContent = host ? (allowed ? (cur.policy.level === 'autonomous' ? 'Auto' : 'Ask First') : 'Inactive') : 'No Tab';
-        $('cur-tab-badge').className = `badge ${allowed ? 'ok' : ''}`;
+        $('cur-tab-badge').className = `status-tag ${allowed ? 'ok' : ''}`;
       }
       if ($('cur-tab-status')) {
         $('cur-tab-status').textContent = host
@@ -736,7 +684,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         <div class="item-card">
           <div class="item-head">
             <strong>${esc(r.domain)}</strong>
-            <span class="badge ${r.level === 'autonomous' ? 'ok' : r.level === 'blocked' ? 'err' : 'warn'}">${r.level === 'autonomous' ? 'Auto' : r.level === 'blocked' ? 'Blocked' : 'Ask First'}</span>
+            <span class="status-tag ${r.level === 'autonomous' ? 'ok' : r.level === 'blocked' ? 'err' : 'warn'}">${r.level === 'autonomous' ? 'Auto' : r.level === 'blocked' ? 'Blocked' : 'Ask First'}</span>
           </div>
           <div class="item-actions">
             <div class="item-actions-safe">
@@ -750,7 +698,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     renderPager($('sites-pager'), pages.sites, rows.length, (p) => { pages.sites = p; renderSitesView(); });
   }
 
-  // --- Sub-View 3: Access Keys (Bounded 6/page) ---
+  // --- Sub-View 3: Access Keys ---
   function renderAccessView() {
     const cloud = isCloudReady();
     $('access-local-cta')?.classList.toggle('hidden', cloud);
@@ -776,7 +724,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         <div class="item-card">
           <div class="item-head">
             <strong>${esc(a.name)}</strong>
-            <span class="badge info">${esc(displayRole(a.role))}</span>
+            <span class="status-tag info">${esc(displayRole(a.role))}</span>
           </div>
           <div class="ag-kv-grid">
             <div class="ag-kv-item"><span class="ag-kv-label">Key Prefix</span><span class="ag-kv-val">${esc(a.tokenPrefix || a.id)}</span></div>
@@ -792,7 +740,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     renderPager($('access-pager'), pages.access, agents.length, (p) => { pages.access = p; renderAccessView(); });
   }
 
-  // --- Sub-View 4: Connected Browsers (Bounded 6/page) ---
+  // --- Sub-View 4: Connected Browsers ---
   function renderBrowsersView() {
     const cloud = isCloudReady();
     $('browsers-local-cta')?.classList.toggle('hidden', cloud);
@@ -818,7 +766,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         <div class="item-card">
           <div class="item-head">
             <strong>${esc(b.name)}</strong>
-            <span class="badge ${b.online ? 'ok' : ''}">${b.online ? 'Online' : 'Idle'}</span>
+            <span class="status-tag ${b.online ? 'ok' : ''}">${b.online ? 'Online' : 'Idle'}</span>
           </div>
           <div class="ag-kv-grid">
             <div class="ag-kv-item"><span class="ag-kv-label">Device</span><span class="ag-kv-val">${esc(b.device?.summary || b.token_prefix || 'Browser')}</span></div>
@@ -834,7 +782,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     renderPager($('browsers-pager'), pages.browsers, browsers.length, (p) => { pages.browsers = p; renderBrowsersView(); });
   }
 
-  // --- Tab 3: Activity (Bounded 6/page, loaded only when Activity tab is active) ---
+  // --- Tab 3: Activity ---
   async function loadAuditPage() {
     if (isCloudReady()) {
       try {
@@ -870,7 +818,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         <div class="item-card">
           <div class="item-head">
             <strong>${esc(ev.method || 'event')}</strong>
-            <span class="badge ${ev.status === 'ok' ? 'ok' : ev.status === 'blocked' ? 'err' : 'warn'}">${esc(ev.status || 'ok')}</span>
+            <span class="status-tag ${ev.status === 'ok' ? 'ok' : ev.status === 'blocked' ? 'err' : 'warn'}">${esc(ev.status || 'ok')}</span>
           </div>
           <div class="ag-kv-grid">
             <div class="ag-kv-item"><span class="ag-kv-label">Actor</span><span class="ag-kv-val">${esc(ev.agent_name || ev.agentName || 'System')}</span></div>
@@ -910,12 +858,12 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   async function mutateGraph(cloudPath, method, payload, localUpdater) {
     if (isCloudReady()) {
       const res = await api(folderPath(cloudPath), { method, body: payload ? JSON.stringify(payload) : undefined });
-      if (res?.graph) graph = ensureGraph(res.graph);
+      if (res?.graph) graph = ensureGraph(res.graph, 'Root', { standardTree: true });
       healthApi?.markFlowCompleted();
       renderActiveView();
       return res;
     }
-    const draft = ensureGraph(graph);
+    const draft = ensureGraph(graph, 'Root', { standardTree: true });
     const out = (await localUpdater(draft)) || {};
     graph = draft;
     await saveLocalGraph(draft);
@@ -924,7 +872,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     return { ok: true, graph: draft, ...out };
   }
 
-  // --- Account & Overview Sync (Zero Redundant Fetches!) ---
+  // --- Sync ---
   async function fetchAccountMe() {
     try {
       const headers = {};
@@ -953,7 +901,6 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         relayOrigin = extState.cloudRelay?.relayOrigin || DEFAULT_RELAY_ORIGIN;
         activeDomain = extState.currentTab?.policy?.hostname || '';
         activeTabId = extState.currentTab?.tabId || null;
-        if (activeDomain && $('v3-rule-domain') && !$('v3-rule-domain').value) $('v3-rule-domain').placeholder = activeDomain;
 
         accountSessionToken = extState.account?.sessionToken || '';
         accountUser = extState.account?.authenticated ? (extState.account.user || null) : null;
@@ -984,7 +931,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       if (isCloudReady()) {
         const data = await api(folderPath('/overview'));
         latestData = data;
-        graph = data.graph ? ensureGraph(data.graph) : await loadLocalGraph();
+        graph = data.graph ? ensureGraph(data.graph, 'Root', { standardTree: true }) : await loadLocalGraph();
         if (!isExt && !manualAuthOpen) closeAuthCard();
         if (!isExt) connectConsoleEvents();
       } else {
@@ -992,7 +939,6 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         graph = await loadLocalGraph();
       }
 
-      renderFolderSwitcher();
       renderAccountSection();
       renderActiveView();
       if (activeTab === 'activity') await loadAuditPage();
@@ -1004,7 +950,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     }
   }
 
-  // --- Web Console Hibernatable WebSocket (Zero Polling!) ---
+  // --- Web Console Hibernatable WebSocket ---
   let consoleWs = null;
   let consoleWsTimer = null;
   function disconnectConsoleEvents() {
@@ -1034,7 +980,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     } catch {}
   }
 
-  // --- Event Wiring ---
+  // --- Navigation & Top-Bar Event Wiring ---
   document.querySelectorAll('#mobile-bottom-nav button').forEach((btn) => {
     btn.addEventListener('click', () => setPrimaryTab(btn.dataset.mobileTab));
   });
@@ -1042,7 +988,15 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     btn.addEventListener('click', () => setSubtab(btn.dataset.folderSubtab));
   });
   document.querySelectorAll('[data-v3-view]').forEach((btn) => {
-    btn.addEventListener('click', () => { graphViewMode = btn.dataset.v3View || VIEW_MODES.BY_FOLDER; renderRulesAndFoldersView(); });
+    btn.addEventListener('click', () => {
+      graphViewMode = btn.dataset.v3View || VIEW_MODES.BY_FOLDER;
+      renderExplorerView({ preserveScroll: true });
+    });
+  });
+
+  $('exp-tidy-btn')?.addEventListener('click', () => {
+    tidyOpen = !tidyOpen;
+    renderExplorerView({ preserveScroll: true });
   });
 
   $('top-refresh-btn')?.addEventListener('click', async () => {
@@ -1058,8 +1012,10 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       if (btn) btn.disabled = false;
     }
   });
+
   $('folder-switcher')?.addEventListener('change', async (e) => {
     const val = e.target.value;
+    closeMenuPopover();
     if (val === '__manage__') {
       e.target.value = activeFolderRootId || '';
       openAuthCard({ manual: true });
@@ -1071,6 +1027,8 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       activeFolderRootId = val;
       try { localStorage.setItem(LAST_FOLDER_KEY, val); } catch {}
     }
+    currentFolderId = 'fld_root';
+    persistDraft();
     await reloadAll();
   });
 
@@ -1086,90 +1044,252 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     showBanner('ok', nextPaused ? 'All rules paused.' : 'Rules resumed.', 2500);
   });
 
-  $('v3-sentence-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const actor = $('v3-rule-actor')?.value || 'assistant';
-    const actorLabel = $('v3-rule-actor')?.selectedOptions?.[0]?.textContent || 'Assistant';
-    const [actionPart, oversightPart] = String($('v3-rule-action')?.value || 'draft:ask').split(':');
-    const linkedFolderId = $('v3-rule-site-folder')?.value || '';
-    const rawDomain = ($('v3-rule-domain')?.value || activeDomain || '').trim();
-    const folderId = $('v3-rule-folder')?.value || graph.rootFolderId;
-    const siteRefs = linkedFolderId
-      ? [{ kind: 'folder_link', id: linkedFolderId, label: getFolderById(graph, linkedFolderId)?.name || linkedFolderId }]
-      : rawDomain.split(',').map((s) => s.trim()).filter(Boolean);
-    if (!siteRefs.length) { showBanner('warn', 'Enter a site domain or link a Sites Folder.', 3200); return; }
-    const ttlHours = Number($('v3-rule-ttl')?.value || 0);
-    const payload = {
-      folderId,
-      actorRef: { kind: actor === 'assistant' ? 'assistant' : 'app', id: actor, label: actorLabel },
-      action: actionPart || RULE_ACTIONS.DRAFT,
-      oversight: oversightPart === OVERSIGHT_MODES.AUTO ? OVERSIGHT_MODES.AUTO : OVERSIGHT_MODES.ASK,
-      siteRefs,
-      preferredLayer: $('v3-rule-layer')?.value || null,
-      expiresAt: ttlHours > 0 ? new Date(Date.now() + ttlHours * 3600_000).toISOString() : null,
-    };
-    await mutateGraph('/graph/rules', 'POST', payload, (g) => ({ rule: createRule(g, payload) }));
-    if ($('v3-rule-domain')) $('v3-rule-domain').value = '';
-    showBanner('ok', 'Permission rule saved.', 2600);
+  // Dynamic Composer input change wiring (delegated!)
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.id === 'v3-key-provider') {
+      const provId = t.value;
+      const provs = composersMod?.AI_PROVIDERS || {};
+      const cfg = provs[provId] || { baseUrl: '', layer: 'L3' };
+      const models = composersMod ? composersMod.getModelsForProvider(provId, dynamicModelsByProvider, catalogRows) : [];
+      aiDraft = {
+        ...aiDraft,
+        provider: provId,
+        apiUrl: cfg.baseUrl,
+        layer: cfg.layer,
+        modelId: models[0]?.id || (provId === 'custom' ? '__custom__' : ''),
+      };
+      persistDraft();
+      renderExplorerView({ preserveScroll: true });
+      return;
+    }
+    if (t.id === 'v3-key-model-select') {
+      aiDraft.modelId = t.value;
+      persistDraft();
+      renderExplorerView({ preserveScroll: true });
+      return;
+    }
+    if (t.id === 'v3-rule-site-folder') { ruleDraft.siteFolderId = t.value; persistDraft(); return; }
+    if (t.id === 'v3-rule-layer') { ruleDraft.preferredLayer = t.value; persistDraft(); return; }
+    if (t.id === 'rule-expiry-amount') { ruleDraft.expiryAmount = Number(t.value || 24); persistDraft(); return; }
+    if (t.id === 'rule-expiry-unit') { ruleDraft.expiryUnit = t.value; persistDraft(); return; }
+    if (t.id === 'rule-expiry-datetime') { ruleDraft.expiryDatetime = t.value; persistDraft(); return; }
+    if (t.id === 'v3-key-url') { aiDraft.apiUrl = t.value; persistDraft(); return; }
+    if (t.id === 'v3-key-layer') { aiDraft.layer = t.value; persistDraft(); return; }
   });
 
-  $('v3-folder-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const name = ($('v3-folder-name')?.value || '').trim();
-    const shared = Boolean($('v3-folder-shared')?.checked);
-    if (!name) return;
-    await mutateGraph('/graph/folders', 'POST', { name, shared }, (g) => ({ folder: createFolder(g, { name, shared }) }));
-    if ($('v3-folder-name')) $('v3-folder-name').value = '';
-    showBanner('ok', `Folder "${name}" created.`, 2500);
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.id === 'v3-key-label') { aiDraft.label = t.value; persistDraft(); }
+    else if (t.id === 'v3-key-model-custom') { aiDraft.customModelId = t.value; persistDraft(); }
   });
 
-  $('v3-key-provider')?.addEventListener('change', () => {
-    const d = PROVIDER_DEFAULTS[$('v3-key-provider').value];
-    if (!d) return;
-    if ($('v3-key-url')) $('v3-key-url').value = d.baseUrl;
-    if ($('v3-key-model')) $('v3-key-model').value = d.model;
-    if ($('v3-key-layer')) $('v3-key-layer').value = d.layer;
-  });
+  // Delegated Form Submissions (Composers + Inline Share + Inline Rename)
+  document.addEventListener('submit', async (e) => {
+    const form = e.target;
+    if (!form) return;
 
-  $('v3-key-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const folderId = $('v3-key-folder')?.value || graph.rootFolderId;
-    const provider = $('v3-key-provider')?.value || 'gemini_decisions';
-    const label = ($('v3-key-label')?.value || '').trim() || PROVIDER_DEFAULTS[provider]?.label || provider;
-    const apiKey = ($('v3-key-secret')?.value || '').trim();
-    const payload = {
-      folderId,
-      type: NODE_TYPES.KEY,
-      name: label,
-      apiKey,
-      meta: {
-        label,
-        provider,
-        apiUrl: ($('v3-key-url')?.value || '').trim(),
-        modelId: ($('v3-key-model')?.value || '').trim(),
-        layer: $('v3-key-layer')?.value || 'L3',
-        requiresKey: provider !== 'ollama',
-        keyMasked: maskKey(apiKey),
-        hasSecret: Boolean(apiKey),
-      },
-    };
-    const res = await mutateGraph('/graph/items', 'POST', payload, (g) => ({ item: createItem(g, payload) }));
-    if (res?.item?.id && apiKey) await saveLocalSecret(res.item.id, apiKey);
-    if ($('v3-key-secret')) $('v3-key-secret').value = '';
-    if ($('v3-key-label')) $('v3-key-label').value = '';
-    showBanner('ok', `Provider Key "${label}" saved to Folder.`, 2800);
-  });
+    // 1. New Folder inside currentFolderId
+    if (form.id === 'v3-folder-form') {
+      e.preventDefault();
+      const name = ($('v3-folder-name')?.value || '').trim();
+      if (!name) return;
+      const parentId = currentFolderId || graph.rootFolderId;
+      await mutateGraph('/graph/folders', 'POST', { parentId, name, shared: false }, (g) => ({ folder: createFolder(g, { parentId, name, shared: false }) }));
+      openComposer = '';
+      persistDraft();
+      renderExplorerView({ preserveScroll: true });
+      showBanner('ok', `Folder "${name}" created.`, 2500);
+      return;
+    }
 
-  $('v3-link-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const folderId = $('v3-link-src-folder')?.value || graph.rootFolderId;
-    const targetId = $('v3-link-dst-folder')?.value || '';
-    if (!targetId) return;
-    try {
-      await mutateGraph('/graph/links', 'POST', { folderId, targetType: 'folder', targetId }, (g) => ({ link: createLink(g, { folderId, targetType: 'folder', targetId }) }));
-      showBanner('ok', 'Folder link created.', 2500);
-    } catch (err) {
-      showBanner('err', err?.message || String(err), 4000);
+    // 2. Add Website inside currentFolderId (or /sites when at Root)
+    if (form.id === 'exp-site-form') {
+      e.preventDefault();
+      const domain = normalizeSiteDomain($('exp-site-domain')?.value || '');
+      const level = $('exp-site-level')?.value || 'confirm';
+      if (!domain) { showBanner('warn', 'Enter a valid website domain.', 2600); return; }
+      const targetFolderId = currentFolderId === graph.rootFolderId
+        ? (getStandardFolder(graph, 'sites')?.id || graph.rootFolderId)
+        : currentFolderId;
+      try {
+        await mutateGraph('/graph/items', 'POST', { folderId: targetFolderId, type: NODE_TYPES.SITE, name: domain, meta: { domain, level, enabled: true } }, (g) => ({
+          item: createItem(g, { folderId: targetFolderId, type: NODE_TYPES.SITE, name: domain, meta: { domain, level, enabled: true } }),
+        }));
+        if (isExt) await sendBg({ type: 'abb_set_domain', domain, enabled: true, level });
+        openComposer = '';
+        persistDraft();
+        renderExplorerView({ preserveScroll: true });
+        showBanner('ok', `Website "${domain}" added.`, 2500);
+      } catch (err) { showBanner('err', err?.message || String(err), 4000); }
+      return;
+    }
+
+    // 3. New Permission Rule (Multi-Actor + Multi-Action + Multi-Site + Duration/DateTime Expiry)
+    if (form.id === 'v3-sentence-form') {
+      e.preventDefault();
+      const typedRaw = ($('v3-rule-domain')?.value || '').trim();
+      const typedDomains = typedRaw ? typedRaw.split(',').map((s) => normalizeSiteDomain(s)).filter(Boolean) : [];
+      const mergedSites = [...new Set([...ruleDraft.sites, ...typedDomains])];
+      const siteRefs = [];
+      for (const d of mergedSites) siteRefs.push({ kind: 'site', id: `dom:${d}`, domain: d, label: d });
+      if (ruleDraft.siteFolderId) {
+        siteRefs.push({ kind: 'folder_link', id: ruleDraft.siteFolderId, label: getFolderById(graph, ruleDraft.siteFolderId)?.name || ruleDraft.siteFolderId });
+      }
+      if (siteRefs.length === 0 && activeDomain) {
+        siteRefs.push({ kind: 'site', id: `dom:${activeDomain}`, domain: activeDomain, label: activeDomain });
+      }
+      if (siteRefs.length === 0) {
+        showBanner('warn', 'Add at least one website or include a Site Folder.', 3200);
+        return;
+      }
+      const actors = ruleDraft.actors.length ? ruleDraft.actors : [{ ...DEFAULT_ACTOR }];
+      const actions = ruleDraft.actions.length ? ruleDraft.actions : [RULE_ACTIONS.DRAFT];
+      let expiresAt = null;
+      if (ruleDraft.expiryMode === 'duration') {
+        const amt = Math.max(1, Number($('rule-expiry-amount')?.value || ruleDraft.expiryAmount || 24));
+        const unit = $('rule-expiry-unit')?.value || ruleDraft.expiryUnit || 'hours';
+        const mult = unit === 'weeks' ? 168 : unit === 'days' ? 24 : 1;
+        expiresAt = new Date(Date.now() + amt * mult * 3600_000).toISOString();
+      } else if (ruleDraft.expiryMode === 'datetime') {
+        const dt = $('rule-expiry-datetime')?.value || ruleDraft.expiryDatetime || '';
+        const parsed = dt ? Date.parse(dt) : NaN;
+        if (Number.isFinite(parsed)) expiresAt = new Date(parsed).toISOString();
+      }
+      const targetFolderId = currentFolderId === graph.rootFolderId
+        ? (getStandardFolder(graph, 'projects')?.id || graph.rootFolderId)
+        : currentFolderId;
+
+      const payload = {
+        folderId: targetFolderId,
+        actorRef: actors[0],
+        actors,
+        action: actions[actions.length - 1],
+        actions,
+        oversight: ruleDraft.oversight === OVERSIGHT_MODES.AUTO ? OVERSIGHT_MODES.AUTO : OVERSIGHT_MODES.ASK,
+        siteRefs,
+        preferredLayer: $('v3-rule-layer')?.value || ruleDraft.preferredLayer || null,
+        expiresAt,
+      };
+      try {
+        await mutateGraph('/graph/rules', 'POST', payload, (g) => ({ rule: createRule(g, payload) }));
+        ruleDraft = defaultRuleDraft();
+        openComposer = '';
+        persistDraft();
+        renderExplorerView({ preserveScroll: true });
+        showBanner('ok', 'Permission rule saved.', 2600);
+      } catch (err) { showBanner('err', err?.message || String(err), 4000); }
+      return;
+    }
+
+    // 4. Add AI Model Connection (Auto-named label, Dynamic Model ID, Hidden raw URL in Advanced)
+    if (form.id === 'v3-key-form') {
+      e.preventDefault();
+      const mod = await ensureComposersLoaded();
+      const provider = $('v3-key-provider')?.value || aiDraft.provider || 'gemini';
+      const provCfg = mod?.AI_PROVIDERS?.[provider] || { label: provider, baseUrl: '', layer: 'L3', requiresKey: true };
+      const selModel = $('v3-key-model-select')?.value || aiDraft.modelId || '';
+      const modelId = (selModel === '__custom__' || provider === 'custom')
+        ? ($('v3-key-model-custom')?.value || aiDraft.customModelId || '').trim()
+        : selModel;
+      if (!modelId) { showBanner('warn', 'Choose or enter a Model ID first.', 2800); return; }
+      const customLabel = ($('v3-key-label')?.value || '').trim();
+      const label = customLabel || `${provCfg.label} · ${modelId}`;
+      const apiKey = ($('v3-key-secret')?.value || '').trim();
+      const apiUrl = ($('v3-key-url')?.value || provCfg.baseUrl || '').trim();
+      const layer = provider === 'custom' ? ($('v3-key-layer')?.value || 'L3') : provCfg.layer;
+      const targetFolderId = currentFolderId === graph.rootFolderId
+        ? (getStandardFolder(graph, 'ai')?.id || graph.rootFolderId)
+        : currentFolderId;
+
+      const payload = {
+        folderId: targetFolderId,
+        type: NODE_TYPES.KEY,
+        name: label,
+        apiKey,
+        meta: {
+          label,
+          provider,
+          apiUrl,
+          modelId,
+          layer,
+          requiresKey: provCfg.requiresKey !== false,
+          keyMasked: maskKey(apiKey),
+          hasSecret: Boolean(apiKey),
+        },
+      };
+      const res = await mutateGraph('/graph/items', 'POST', payload, (g) => ({ item: createItem(g, payload) }));
+      if (res?.item?.id && apiKey) await saveLocalSecret(res.item.id, apiKey);
+      aiDraft = defaultAiDraft();
+      openComposer = '';
+      persistDraft();
+      renderExplorerView({ preserveScroll: true });
+      showBanner('ok', `AI Model "${label}" saved.`, 2800);
+      return;
+    }
+
+    // 5. Add Folder Shortcut
+    if (form.id === 'v3-link-form') {
+      e.preventDefault();
+      const targetId = $('v3-link-dst-folder')?.value || '';
+      if (!targetId) return;
+      try {
+        await mutateGraph('/graph/links', 'POST', { folderId: currentFolderId, targetType: 'folder', targetId }, (g) => ({
+          link: createLink(g, { folderId: currentFolderId, targetType: 'folder', targetId }),
+        }));
+        openComposer = '';
+        persistDraft();
+        renderExplorerView({ preserveScroll: true });
+        showBanner('ok', 'Folder shortcut added.', 2500);
+      } catch (err) { showBanner('err', err?.message || String(err), 4000); }
+      return;
+    }
+
+    // 6. Inline Share Folder (renders member visibly immediately!)
+    const shareForm = form.closest?.('[data-inline-share-form]');
+    if (shareForm) {
+      e.preventDefault();
+      const fId = shareForm.dataset.inlineShareForm;
+      const fd = new FormData(shareForm);
+      const email = String(fd.get('email') || '').trim().toLowerCase();
+      const name = String(fd.get('name') || '').trim() || email;
+      const role = String(fd.get('role') || 'operator').trim();
+      if (!email || !fId) return;
+      try {
+        await mutateGraph(`/graph/folders/${encodeURIComponent(fId)}/members`, 'POST', { name, email, role }, (g) => {
+          const x = getFolderById(g, fId);
+          if (x) {
+            x.shared = true;
+            x.members = Array.isArray(x.members) ? x.members : [];
+            const ex = x.members.find((m) => m.email === email);
+            if (ex) { ex.role = role; ex.name = name; }
+            else x.members.push({ id: `fm_${Date.now()}`, name, email, role, addedAt: new Date().toISOString() });
+          }
+        });
+        sharingFolderId = '';
+        renderExplorerView({ preserveScroll: true });
+        showBanner('ok', `Shared folder with ${name} (${role}).`, 2800);
+      } catch (err) { showBanner('err', err?.message || 'Could not share folder.', 3500); }
+      return;
+    }
+
+    // 7. Inline Rename Folder
+    const renameForm = form.closest?.('[data-inline-rename-form]');
+    if (renameForm) {
+      e.preventDefault();
+      const fId = renameForm.dataset.inlineRenameForm;
+      const fd = new FormData(renameForm);
+      const name = String(fd.get('name') || '').trim();
+      if (!name || !fId) return;
+      try {
+        await mutateGraph('/graph/folders', 'POST', { id: fId, name }, (g) => {
+          const x = getFolderById(g, fId);
+          if (x && !isSystemFolder(x)) x.name = name.slice(0, 80);
+        });
+        renamingFolderId = '';
+        renderExplorerView({ preserveScroll: true });
+        showBanner('ok', `Renamed to "${name}".`, 2400);
+      } catch (err) { showBanner('err', err?.message || 'Could not rename folder.', 3500); }
     }
   });
 
@@ -1217,7 +1337,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     showBanner(ok ? 'ok' : 'warn', ok ? 'MCP URL copied.' : 'Could not copy automatically.', 2200);
   });
   $('copy-rpc-url-btn')?.addEventListener('click', async () => {
-    const u = activeFolderRootId ? `${getApiOrigin()}${folderPath('/rpc')}` : `${getApiOrigin()}/api/v1/workspaces/<folderId>/rpc`;
+    const u = activeFolderRootId ? `${getApiOrigin()}${folderPath('/rpc')}` : `${getApiOrigin()}/api/v1/workspaces/<vaultId>/rpc`;
     const ok = await copyText(u);
     showBanner(ok ? 'ok' : 'warn', ok ? 'Direct RPC URL copied.' : 'Could not copy automatically.', 2200);
   });
@@ -1242,7 +1362,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     try {
       const res = await api(folderPath('/browsers'), { method: 'POST', body: JSON.stringify({ name }) });
       if ($('browser-name-input')) $('browser-name-input').value = '';
-      if (res?.browser?.token) showTokenBanner(`Browser Key for ${name}`, res.browser.token, 'Paste this key in Advanced -> Join Folder on that browser.');
+      if (res?.browser?.token) showTokenBanner(`Browser Key for ${name}`, res.browser.token, 'Paste this key in Advanced -> Join via Access Key on that browser.');
       await reloadAll();
     } catch (err) { showBanner('err', err?.message || String(err), 4000); }
   });
@@ -1258,7 +1378,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   $('pop-account-signin-btn')?.addEventListener('click', () => openAuthCard({ manual: true }));
   $('pop-account-manage-btn')?.addEventListener('click', () => openAuthUrl('/account'));
   $('auth-cancel-btn')?.addEventListener('click', () => closeAuthCard());
-  $('guest-copy-key-btn')?.addEventListener('click', async () => { if (sessionToken) { await copyText(sessionToken); showBanner('ok', 'Folder Access Key copied.', 2400); } });
+  $('guest-copy-key-btn')?.addEventListener('click', async () => { if (sessionToken) { await copyText(sessionToken); showBanner('ok', 'Access Key copied.', 2400); } });
   $('guest-claim-signin-btn')?.addEventListener('click', () => {
     try { if (sessionToken) sessionStorage.setItem('abb_pending_claim_token', sessionToken); } catch {}
     openAuthUrl(isExt ? '/login?next=ext-bridge' : `/login?next=${encodeURIComponent(window.location.href)}`);
@@ -1306,7 +1426,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     try {
       if (isExt) {
         const res = await sendBg({ type: 'abb_cloud_create_workspace', relayOrigin: getApiOrigin(), workspaceName: name, ownerName });
-        if (!res?.ok) throw new Error(res?.error || 'Could not create folder');
+        if (!res?.ok) throw new Error(res?.error || 'Could not create vault');
       } else {
         const res = await api('/api/v1/workspaces', { method: 'POST', body: JSON.stringify({ name, ownerName }) });
         activeFolderRootId = res.workspace.id;
@@ -1316,7 +1436,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       if ($('new-root-folder-name')) $('new-root-folder-name').value = '';
       manualAuthOpen = false;
       await reloadAll();
-      showBanner('ok', `Folder "${name}" created.`, 2800);
+      showBanner('ok', `Cloud Vault "${name}" created.`, 2800);
     } catch (err) { if ($('auth-error')) $('auth-error').textContent = err.message; }
   });
 
@@ -1324,15 +1444,15 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     e.preventDefault();
     const raw = ($('login-token')?.value || '').trim();
     const info = parseTokenInfo(raw);
-    if (!info) { if ($('auth-error')) $('auth-error').textContent = 'Invalid Folder Access Key format.'; return; }
+    if (!info) { if ($('auth-error')) $('auth-error').textContent = 'Invalid Access Key format.'; return; }
     if (!isExt && info.kind === 'ext') {
-      if ($('auth-error')) $('auth-error').textContent = 'Browser Keys (abb_ext_...) are for linking the extension. Use a Folder Owner/Admin Key (abb_usr_...) here.';
+      if ($('auth-error')) $('auth-error').textContent = 'Browser Keys (abb_ext_...) are for linking the extension. Use an Owner/Admin Key (abb_usr_...) here.';
       return;
     }
     try {
       if (isExt) {
         const res = await sendBg({ type: 'abb_cloud_connect', relayOrigin: getApiOrigin(), browserToken: raw });
-        if (!res?.ok) throw new Error(res?.error || 'Could not join folder');
+        if (!res?.ok) throw new Error(res?.error || 'Could not connect');
       } else {
         sessionToken = info.raw;
         activeFolderRootId = info.folderId;
@@ -1363,11 +1483,17 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   $('pop-account-logout-btn')?.addEventListener('click', handleSignOut);
   $('pop-disconnect-btn')?.addEventListener('click', handleSignOut);
 
-  // Extension mode switches & popout / desktop-only sidepanel
+  // Extension mode switches, Full Tab, and desktop-only Side Panel
   if (isExt) {
     const isMobileBrowser = /Android|Mobile|iPhone|iPad|Quetta|Kiwi|Lemur|Mises/i.test(navigator.userAgent || '');
     if (isFullTab || isMobileBrowser) $('popout-btn')?.classList.add('hidden');
-    $('popout-btn')?.addEventListener('click', () => chrome.tabs?.create?.({ url: chrome.runtime.getURL('popup/popup.html?tab=1') }));
+    if (isFullTab) $('pop-fulltab-btn')?.classList.add('hidden');
+    const openFullTab = () => {
+      closeMenuPopover();
+      chrome.tabs?.create?.({ url: chrome.runtime.getURL('popup/popup.html?tab=1') });
+    };
+    $('popout-btn')?.addEventListener('click', openFullTab);
+    $('pop-fulltab-btn')?.addEventListener('click', openFullTab);
     $('cloud-console-btn')?.addEventListener('click', () => {
       closeMenuPopover();
       const ui = `?ui=${encodeURIComponent(buildUiQueryParam())}`;
@@ -1394,7 +1520,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       manualAuthOpen = false;
       await reloadAll();
       if (!enabled && !res?.reconnected && !activeFolderRootId) {
-        showBanner('info', 'Sign in or join a Folder to connect Cloud Sync.', 3200);
+        showBanner('info', 'Sign in or enter an Access Key to connect Cloud Sync.', 3200);
       } else {
         showBanner('ok', enabled ? 'Switched to Local Mode (offline, low RAM).' : 'Connected to Cloud Sync.', 2400);
       }
@@ -1406,22 +1532,16 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       b.addEventListener('click', () => setLocalMode(b.dataset.setMode === 'local'));
     });
 
-    // Pause refreshes while hidden or actively typing in a form (prevents wiping user input!)
     let pendingBgRefresh = false;
     let bgTimer = null;
+    const isEditing = () => Boolean(document.activeElement?.matches?.('input, textarea, select') || sharingFolderId || renamingFolderId || openComposer);
     chrome.runtime?.onMessage?.addListener((msg) => {
       if (msg?.type !== 'abb_state_changed') return;
-      if (document.hidden || document.activeElement?.matches?.('input, textarea') || sharingFolderId) {
-        pendingBgRefresh = true;
-        return;
-      }
+      if (document.hidden || isEditing()) { pendingBgRefresh = true; return; }
       if (bgTimer) return;
       bgTimer = setTimeout(() => {
         bgTimer = null;
-        if (document.hidden || document.activeElement?.matches?.('input, textarea') || sharingFolderId) {
-          pendingBgRefresh = true;
-          return;
-        }
+        if (document.hidden || isEditing()) { pendingBgRefresh = true; return; }
         pendingBgRefresh = false;
         reloadAll().catch(() => {});
       }, 300);
@@ -1436,37 +1556,146 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     });
   }
 
-  // Delegated inline Share Folder submit (replaces window.prompt which kills Chrome popups!)
-  document.addEventListener('submit', async (e) => {
-    const shareForm = e.target?.closest?.('[data-inline-share-form]');
-    if (!shareForm) return;
-    e.preventDefault();
-    const fId = shareForm.dataset.inlineShareForm;
-    const fd = new FormData(shareForm);
-    const name = String(fd.get('member') || '').trim();
-    const role = String(fd.get('role') || 'operator').trim();
-    if (!name || !fId) return;
-    try {
-      await mutateGraph(`/graph/folders/${encodeURIComponent(fId)}/members`, 'POST', { name, email: name, role }, (g) => {
-        const x = getFolderById(g, fId);
-        if (x) { x.shared = true; x.members = [...(x.members || []), { id: `fm_${Date.now()}`, name, email: name, role }]; }
-      });
-      sharingFolderId = '';
-      renderRulesAndFoldersView();
-      showBanner('ok', `Shared folder with ${name} (${role}).`, 2800);
-    } catch (err) {
-      showBanner('err', err?.message || 'Could not share folder.', 3500);
-    }
-  });
-
-  // Delegated click handlers for dynamic lists
+  // --- Delegated Click Handlers ---
   document.addEventListener('click', async (e) => {
     const t = e.target;
-    if (t.closest?.('#v3-toggle-templates-btn')) { showAllTemplates = !showAllTemplates; renderTemplatesBanner(); return; }
 
+    // Explorer navigation (breadcrumbs / Open folder)
+    const navId = t.closest?.('[data-exp-nav]')?.dataset.expNav;
+    if (navId) {
+      currentFolderId = navId;
+      graphViewMode = VIEW_MODES.BY_FOLDER;
+      sharingFolderId = '';
+      renamingFolderId = '';
+      persistDraft();
+      renderExplorerView();
+      return;
+    }
+
+    // Open/close inline context-aware Composer
+    const compKind = t.closest?.('[data-open-composer]')?.dataset.openComposer;
+    if (compKind) {
+      openComposer = openComposer === compKind ? '' : compKind;
+      persistDraft();
+      if (openComposer) await ensureComposersLoaded();
+      renderExplorerView({ preserveScroll: true });
+      if (openComposer === 'ai' && catalogRows.length === 0 && composersMod) {
+        composersMod.fetchCatalogModels().then((rows) => {
+          if (rows.length) { catalogRows = rows; if (openComposer === 'ai') renderExplorerView({ preserveScroll: true }); }
+        });
+      }
+      return;
+    }
+    if (t.closest?.('[data-close-composer]')) { openComposer = ''; persistDraft(); renderExplorerView({ preserveScroll: true }); return; }
+    if (t.closest?.('[data-close-tidy]')) { tidyOpen = false; renderExplorerView({ preserveScroll: true }); return; }
+
+    // Layer-1 ($0) Auto-Organizer Apply
+    if (t.closest?.('#exp-tidy-apply-btn')) {
+      const mod = await ensureComposersLoaded();
+      const pruneEmpty = Boolean($('exp-tidy-prune')?.checked);
+      const res = await mutateGraph('/graph/organize', 'POST', { pruneEmpty }, (g) => ({ report: mod.autoOrganizeGraph(g, { pruneEmpty }) }));
+      const count = res?.report?.fixedCount ?? 0;
+      tidyOpen = false;
+      renderExplorerView({ preserveScroll: true });
+      showBanner('ok', count ? `Auto-Organized ${count} item(s).` : 'Directory tree is already tidy.', 2800);
+      return;
+    }
+
+    // Rule Builder interactive multi-select chips
+    const actorToggle = t.closest?.('[data-rule-toggle-actor]')?.dataset.ruleToggleActor;
+    if (actorToggle) {
+      const exists = ruleDraft.actors.some((a) => a.id === actorToggle);
+      if (exists && ruleDraft.actors.length > 1) ruleDraft.actors = ruleDraft.actors.filter((a) => a.id !== actorToggle);
+      else if (!exists) {
+        const b = (composersMod?.BUILTIN_ACTORS || [DEFAULT_ACTOR]).find((x) => x.id === actorToggle);
+        if (b) ruleDraft.actors = [...ruleDraft.actors, { ...b }];
+      }
+      persistDraft();
+      renderExplorerView({ preserveScroll: true });
+      return;
+    }
+    if (t.closest?.('#rule-add-custom-actor-btn')) {
+      const val = ($('rule-custom-actor-input')?.value || '').trim();
+      if (val) {
+        const id = val.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        if (!ruleDraft.actors.some((a) => a.id === id)) ruleDraft.actors = [...ruleDraft.actors, { id, kind: 'app', label: val }];
+        persistDraft();
+        renderExplorerView({ preserveScroll: true });
+      }
+      return;
+    }
+    const actionToggle = t.closest?.('[data-rule-toggle-action]')?.dataset.ruleToggleAction;
+    if (actionToggle) {
+      if (ruleDraft.actions.includes(actionToggle)) {
+        if (ruleDraft.actions.length > 1) ruleDraft.actions = ruleDraft.actions.filter((x) => x !== actionToggle);
+      } else {
+        ruleDraft.actions = [...ruleDraft.actions, actionToggle];
+      }
+      persistDraft();
+      renderExplorerView({ preserveScroll: true });
+      return;
+    }
+    const ov = t.closest?.('[data-rule-oversight]')?.dataset.ruleOversight;
+    if (ov) { ruleDraft.oversight = ov; persistDraft(); renderExplorerView({ preserveScroll: true }); return; }
+
+    if (t.closest?.('#rule-add-site-chip-btn')) {
+      const raw = ($('v3-rule-domain')?.value || '').trim();
+      const domains = raw.split(',').map((s) => normalizeSiteDomain(s)).filter(Boolean);
+      if (domains.length) {
+        ruleDraft.sites = [...new Set([...ruleDraft.sites, ...domains])];
+        persistDraft();
+        renderExplorerView({ preserveScroll: true });
+      }
+      return;
+    }
+    const qSite = t.closest?.('[data-rule-quick-site]')?.dataset.ruleQuickSite;
+    if (qSite) {
+      ruleDraft.sites = ruleDraft.sites.includes(qSite) ? ruleDraft.sites.filter((x) => x !== qSite) : [...ruleDraft.sites, qSite];
+      persistDraft();
+      renderExplorerView({ preserveScroll: true });
+      return;
+    }
+    const rmSite = t.closest?.('[data-rule-rm-site]')?.dataset.ruleRmSite;
+    if (rmSite) { ruleDraft.sites = ruleDraft.sites.filter((x) => x !== rmSite); persistDraft(); renderExplorerView({ preserveScroll: true }); return; }
+
+    const expMode = t.closest?.('[data-rule-expiry-mode]')?.dataset.ruleExpiryMode;
+    if (expMode) { ruleDraft.expiryMode = expMode; persistDraft(); renderExplorerView({ preserveScroll: true }); return; }
+
+    // Fetch live models directly from Provider API
+    if (t.closest?.('#ai-fetch-models-btn')) {
+      const btn = t.closest('#ai-fetch-models-btn');
+      const mod = await ensureComposersLoaded();
+      const prov = $('v3-key-provider')?.value || aiDraft.provider;
+      const apiUrl = $('v3-key-url')?.value || mod?.AI_PROVIDERS?.[prov]?.baseUrl || '';
+      const apiKey = ($('v3-key-secret')?.value || '').trim();
+      if (btn) { btn.disabled = true; btn.textContent = 'Fetching...'; }
+      try {
+        const live = mod ? await mod.fetchLiveProviderModels(prov, apiUrl, apiKey) : [];
+        if (live.length) {
+          dynamicModelsByProvider[prov] = live;
+          aiDraft.modelId = live[0].id;
+          persistDraft();
+          renderExplorerView({ preserveScroll: true });
+          showBanner('ok', `Loaded ${live.length} live model(s) from ${prov}.`, 2800);
+        } else {
+          const cat = mod ? await mod.fetchCatalogModels() : [];
+          if (cat.length) { catalogRows = cat; renderExplorerView({ preserveScroll: true }); }
+          showBanner('warn', apiKey ? 'Provider API did not return a model list — showing catalog defaults.' : 'Enter your API key first to query your provider directly (showing catalog defaults).', 3200);
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Fetch Models'; }
+      }
+      return;
+    }
+
+    // Apply Template inside current folder (or smart standard folder)
     const tpl = t.closest?.('[data-v3-apply-tpl]')?.dataset.v3ApplyTpl;
     if (tpl) {
-      await mutateGraph('/graph/templates/apply', 'POST', { templateId: tpl, activeDomain }, (g) => applyTemplate(g, tpl, { activeDomain }));
+      const parentFolderId = currentFolderId !== graph.rootFolderId ? currentFolderId : null;
+      await mutateGraph('/graph/templates/apply', 'POST', { templateId: tpl, activeDomain, parentFolderId }, (g) => applyTemplate(g, tpl, { activeDomain, parentFolderId }));
+      openComposer = '';
+      persistDraft();
+      renderExplorerView({ preserveScroll: true });
       showBanner('ok', 'Template applied.', 2500);
       return;
     }
@@ -1479,29 +1708,49 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     }
 
     const shareF = t.closest?.('[data-v3-share-folder]')?.dataset.v3ShareFolder;
-    if (shareF) {
-      sharingFolderId = sharingFolderId === shareF ? '' : shareF;
-      renderRulesAndFoldersView();
+    if (shareF) { sharingFolderId = sharingFolderId === shareF ? '' : shareF; renamingFolderId = ''; renderExplorerView({ preserveScroll: true }); return; }
+    if (t.closest?.('[data-cancel-share]')) { sharingFolderId = ''; renderExplorerView({ preserveScroll: true }); return; }
+
+    const renF = t.closest?.('[data-v3-rename-folder]')?.dataset.v3RenameFolder;
+    if (renF) { renamingFolderId = renamingFolderId === renF ? '' : renF; sharingFolderId = ''; renderExplorerView({ preserveScroll: true }); return; }
+    if (t.closest?.('[data-cancel-rename]')) { renamingFolderId = ''; renderExplorerView({ preserveScroll: true }); return; }
+
+    const copyInv = t.closest?.('[data-copy-invite]');
+    if (copyInv) {
+      const fId = copyInv.dataset.copyInvite;
+      const who = copyInv.dataset.inviteMember || '';
+      const inviteUrl = `${getApiOrigin()}/console?folder=${encodeURIComponent(fId)}&invite=${encodeURIComponent(who)}`;
+      await copyText(inviteUrl);
+      showBanner('ok', `Invite link copied for ${who}.`, 2600);
       return;
     }
-    if (t.closest?.('[data-cancel-share]')) {
-      sharingFolderId = '';
-      renderRulesAndFoldersView();
-      return;
-    }
-    if (t.closest?.('[data-open-signin]')) {
-      openAuthCard({ manual: true });
+    const rmMemBtn = t.closest?.('[data-rm-member]');
+    if (rmMemBtn) {
+      const mId = rmMemBtn.dataset.rmMember;
+      const fId = rmMemBtn.dataset.memberFolder;
+      await mutateGraph(`/graph/folders/${encodeURIComponent(fId)}/members/${encodeURIComponent(mId)}`, 'DELETE', null, (g) => {
+        const x = getFolderById(g, fId);
+        if (x) { x.members = (x.members || []).filter((m) => m.id !== mId); if (x.members.length === 0) x.shared = false; }
+      });
+      showBanner('ok', 'Member removed.', 2200);
       return;
     }
 
+    if (t.closest?.('[data-open-signin]')) { openAuthCard({ manual: true }); return; }
+
     const delF = t.closest?.('[data-v3-del-folder]')?.dataset.v3DelFolder;
     if (delF) {
+      const target = getFolderById(graph, delF);
+      if (isSystemFolder(target)) { showBanner('warn', 'Protected system folders cannot be deleted.', 2600); return; }
+      const parentOfDeleted = target?.parentId || graph.rootFolderId;
       await mutateGraph(`/graph/folders/${encodeURIComponent(delF)}?force=1`, 'DELETE', null, (g) => {
-        g.folders = g.folders.filter((x) => x.id !== delF);
+        g.folders = g.folders.filter((x) => x.id !== delF && x.parentId !== delF);
         g.items = g.items.filter((x) => x.folderId !== delF);
         g.links = g.links.filter((x) => x.folderId !== delF && x.targetId !== delF);
         g.rules = g.rules.filter((x) => x.folderId !== delF);
       });
+      if (currentFolderId === delF) { currentFolderId = parentOfDeleted; persistDraft(); }
+      renderExplorerView();
       return;
     }
 
@@ -1511,13 +1760,12 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       if (r) await mutateGraph('/graph/rules', 'POST', { id: togR, paused: !r.paused }, (g) => { const x = g.rules.find((y) => y.id === togR); if (x) x.paused = !x.paused; });
       return;
     }
-
     const delR = t.closest?.('[data-v3-del-rule]')?.dataset.v3DelRule;
     if (delR) { await mutateGraph(`/graph/rules/${encodeURIComponent(delR)}`, 'DELETE', null, (g) => { g.rules = g.rules.filter((x) => x.id !== delR); }); return; }
 
     const runBtn = t.closest?.('[data-v3-run-rule]');
     if (runBtn) {
-      const folderId = runBtn.dataset.v3RunFolder || graph.rootFolderId;
+      const folderId = runBtn.dataset.v3RunFolder || currentFolderId;
       setPrimaryTab('assistant', { refresh: false });
       const apiAsst = await ensureAssistantLoaded();
       apiAsst?.selectFolder(folderId);
@@ -1533,6 +1781,15 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       if (item) {
         const nextOrder = Math.max(0, Number(item.sortOrder || 1) - 1.5);
         await mutateGraph('/graph/items', 'POST', { id: keyUp, sortOrder: nextOrder }, (g) => { const x = g.items.find((y) => y.id === keyUp); if (x) x.sortOrder = nextOrder; });
+      }
+      return;
+    }
+    const keyDown = t.closest?.('[data-v3-key-down]')?.dataset.v3KeyDown;
+    if (keyDown) {
+      const item = graph.items.find((x) => x.id === keyDown);
+      if (item) {
+        const nextOrder = Number(item.sortOrder || 0) + 1.5;
+        await mutateGraph('/graph/items', 'POST', { id: keyDown, sortOrder: nextOrder }, (g) => { const x = g.items.find((y) => y.id === keyDown); if (x) x.sortOrder = nextOrder; });
       }
       return;
     }
@@ -1566,6 +1823,8 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
       if (isExt) await sendBg({ type: 'abb_account_switch_workspace', workspaceId: openRoot });
       else { activeFolderRootId = openRoot; try { localStorage.setItem(LAST_FOLDER_KEY, openRoot); } catch {} }
       manualAuthOpen = false;
+      currentFolderId = 'fld_root';
+      persistDraft();
       await reloadAll();
       return;
     }
@@ -1576,8 +1835,7 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
         await fetchAccountMe();
         if (activeFolderRootId === delRoot) activeFolderRootId = accountFolders[0]?.workspaceId || '';
         renderAccountSection();
-        renderFolderSwitcher();
-        showBanner('ok', 'Folder deleted.', 2400);
+        showBanner('ok', 'Cloud Vault deleted.', 2400);
       } catch (err) { showBanner('err', err.message, 3500); }
       return;
     }
@@ -1594,41 +1852,31 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
     if (canHuman) { await sendBg({ type: 'abb_resolve_human_step', stepId: canHuman, resumed: false }); await reloadAll(); return; }
   });
 
-  // --- Initial Bootstrap (Single Clean Path!) ---
+  // --- Initial Bootstrap ---
   setPrimaryTab(isSidePanel ? 'assistant' : 'folders', { refresh: false });
   if (isExt) {
     reloadAll();
   } else {
     (async () => {
-      const hashMatch = /token=([^&]+)/.exec(window.location.hash || '');
-      if (hashMatch) {
-        const info = parseTokenInfo(decodeURIComponent(hashMatch[1]));
-        history.replaceState(null, '', '/console');
-        if (info && info.kind !== 'ext') {
-          sessionToken = info.raw;
-          activeFolderRootId = info.folderId;
-          try { sessionStorage.setItem(STORAGE_KEY, sessionToken); } catch {}
-          await reloadAll();
-          return;
+      try {
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const hashToken = hashParams.get('token');
+        if (hashToken) {
+          sessionStorage.setItem(STORAGE_KEY, hashToken);
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
         }
+        const savedToken = sessionStorage.getItem(STORAGE_KEY) || '';
+        const info = savedToken ? parseTokenInfo(savedToken) : null;
+        if (info) { sessionToken = info.raw; activeFolderRootId = info.folderId; }
+      } catch {}
+
+      const meStatus = await fetchAccountMe();
+      if (meStatus === 'ok' && accountFolders.length > 0 && !activeFolderRootId) {
+        const preferred = (() => { try { return localStorage.getItem(LAST_FOLDER_KEY) || ''; } catch { return ''; } })();
+        activeFolderRootId = accountFolders.some((f) => f.workspaceId === preferred) ? preferred : accountFolders[0].workspaceId;
       }
-      if ((await fetchAccountMe()) === 'ok') {
-        let pref = '';
-        try { pref = localStorage.getItem(LAST_FOLDER_KEY) || ''; } catch {}
-        activeFolderRootId = accountFolders.find((f) => f.workspaceId === pref)?.workspaceId || accountFolders[0]?.workspaceId || '';
-        if (activeFolderRootId) { await reloadAll(); return; }
-        openAuthCard({ manual: false });
-        return;
-      }
-      const savedTok = (() => { try { return sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; } })();
-      const info = parseTokenInfo(savedTok);
-      if (info && info.kind !== 'ext') {
-        sessionToken = info.raw;
-        activeFolderRootId = info.folderId;
-        await reloadAll();
-      } else {
-        openAuthCard({ manual: false });
-      }
+      if (activeFolderRootId) await reloadAll();
+      else openAuthCard({ manual: false });
     })();
   }
 }

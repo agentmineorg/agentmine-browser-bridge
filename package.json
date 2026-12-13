@@ -1,6 +1,6 @@
 {
   "name": "agentmine-browser-bridge",
-  "version": "3.1.1",
+  "version": "3.2.0",
   "description": "AgentMine Browser Bridge: Default-deny Chrome MV3 extension with Folders & Links, Android Low-RAM Mode, Modular Telemetry & Auto-Repair, Cloud Relay MCP/API, Local Native Host, and zero-exposure Secret Vault",
   "license": "MIT",
   "author": "AgentMine",

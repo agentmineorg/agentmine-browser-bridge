@@ -91,7 +91,7 @@ test('Bridge Web Console (/console) E2E in Chromium: Folder-only UX, Templates, 
     await page.click('#advanced-auth-summary');
     await page.waitForSelector('#login-token', { state: 'visible' });
     const authText = (await page.textContent('#auth-card')) || '';
-    assert.match(authText, /Join Folder/);
+    assert.match(authText, /Join via Access Key|Join Folder/);
     assert.doesNotMatch(authText, /\bworkspace(s)?\b/i, 'Closed Vocabulary: zero Workspace text in UI');
 
     // Provision root Shared Folder via API and join via Advanced -> Join Folder
@@ -110,9 +110,12 @@ test('Bridge Web Console (/console) E2E in Chromium: Folder-only UX, Templates, 
     assert.equal(await page.isVisible('#guest-folder-banner'), true);
     assert.equal(await page.isVisible('#guest-copy-key-btn'), true);
 
-    // 2. Apply Facebook Video Scheduler template inside Folders -> Rules
-    await page.waitForSelector('#v3-sentence-form', { state: 'visible' });
+    // 2. Apply Facebook Video Scheduler template inside Explorer -> Templates (auto-files into /projects)
+    await page.waitForSelector('#exp-breadcrumbs', { state: 'visible' });
+    await page.click('[data-open-composer="templates"]');
+    await page.waitForSelector('[data-v3-apply-tpl="facebook-video-scheduler"]', { state: 'visible' });
     await page.click('[data-v3-apply-tpl="facebook-video-scheduler"]');
+    await page.click('[data-exp-nav="fld_sys_projects"]');
     await page.waitForFunction(() => (document.querySelector('#v3-graph-list')?.textContent || '').includes('Facebook Scheduling'));
 
     // 3. Sites sub-tab: add valid site, toggle Ask First -> Auto, remove, and verify paypal.com hard-block error!
