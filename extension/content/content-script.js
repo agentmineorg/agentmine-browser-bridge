@@ -1248,6 +1248,9 @@
 
   function renderOverlay(nextState) {
     overlayState = { ...overlayState, ...nextState };
+    if (!overlayState.visible && !overlayRoot) {
+      return;
+    }
     const root = ensureOverlay();
     const wrap = root.getElementById('abb-wrap');
     const pill = root.getElementById('abb-pill');

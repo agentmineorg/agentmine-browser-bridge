@@ -165,6 +165,20 @@ export class WorkspaceRelayDO {
           agent_token TEXT NOT NULL,
           expires_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS telemetry_events (
+          id TEXT PRIMARY KEY,
+          ts TEXT NOT NULL,
+          app TEXT NOT NULL,
+          version TEXT NOT NULL,
+          category TEXT NOT NULL,
+          severity TEXT NOT NULL,
+          message TEXT NOT NULL,
+          target TEXT DEFAULT '',
+          route TEXT DEFAULT '',
+          platform TEXT DEFAULT '',
+          meta_json TEXT DEFAULT '{}',
+          resources_json TEXT DEFAULT '{}'
+        );
       `);
       try {
         this.ctx.storage.sql.exec("ALTER TABLE browsers ADD COLUMN device_meta_json TEXT DEFAULT ''");
@@ -2169,6 +2183,74 @@ export class WorkspaceRelayDO {
           }
         }
         throw makeError(`All folder providers failed: ${errors.join(' | ')}`, 'PROVIDER_CHAIN_FAILED', 502);
+      }
+
+      // Modular Telemetry Ingest & Read (bounded 200-row ring buffer, zero secrets/PII)
+      if (/^\/api\/v1\/workspaces\/[^/]+\/telemetry$/.test(pathname) && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const incoming = Array.isArray(body.events) ? body.events.slice(0, 40) : [];
+        const resourcesJson = JSON.stringify(body.resources && typeof body.resources === 'object' ? body.resources : {}).slice(0, 600);
+        const appName = String(body.app || 'agentmine-browser-bridge').slice(0, 48);
+        const appVer = String(body.version || '3.1.0').slice(0, 24);
+        const plat = String(body.platform || '').slice(0, 64);
+        const redact = (s, max = 260) =>
+          String(s ?? '')
+            .replace(/\babb_(?:usr|agt|ext)_[a-zA-Z0-9_-]{8,120}\b/g, '[REDACTED]')
+            .replace(/\bam_ses_[a-zA-Z0-9._-]{8,160}\b/g, '[REDACTED]')
+            .replace(/\bBearer\s+[a-zA-Z0-9._-]{8,200}\b/gi, '[REDACTED]')
+            .replace(/\bsk-[a-zA-Z0-9_-]{16,120}\b/g, '[REDACTED]')
+            .replace(/\bAIza[a-zA-Z0-9_-]{20,80}\b/g, '[REDACTED]')
+            .replace(/\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g, '[REDACTED]')
+            .slice(0, max);
+
+        let inserted = 0;
+        for (const ev of incoming) {
+          if (!ev || typeof ev !== 'object') continue;
+          const id = redact(ev.id || `tel_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`, 64);
+          const ts = redact(ev.ts || new Date().toISOString(), 40);
+          const category = redact(ev.category || 'runtime_error', 40);
+          const severity = ['info', 'warn', 'error', 'critical'].includes(ev.severity) ? ev.severity : 'warn';
+          const message = redact(ev.message || '', 260);
+          const target = redact(ev.target || '', 120);
+          const route = redact(ev.route || '', 120);
+          const evPlat = redact(ev.platform || plat, 64);
+          const metaJson = redact(JSON.stringify(ev.meta && typeof ev.meta === 'object' ? ev.meta : {}), 500);
+          this.ctx.storage.sql.exec(
+            `INSERT OR REPLACE INTO telemetry_events (id, ts, app, version, category, severity, message, target, route, platform, meta_json, resources_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            id, ts, appName, appVer, category, severity, message, target, route, evPlat, metaJson, resourcesJson
+          );
+          inserted += 1;
+        }
+        // Enforce bounded 200-row ring buffer in SQLite
+        this.ctx.storage.sql.exec(
+          `DELETE FROM telemetry_events WHERE id NOT IN (SELECT id FROM telemetry_events ORDER BY ts DESC LIMIT 200)`
+        );
+        return jsonRes({ ok: true, ingested: inserted });
+      }
+
+      if (/^\/api\/v1\/workspaces\/[^/]+\/telemetry$/.test(pathname) && request.method === 'GET') {
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+        const rows = this._sqlAll('SELECT * FROM telemetry_events ORDER BY ts DESC LIMIT ?', limit).map((r) => ({
+          id: r.id,
+          ts: r.ts,
+          app: r.app,
+          version: r.version,
+          category: r.category,
+          severity: r.severity,
+          message: r.message,
+          target: r.target,
+          route: r.route,
+          platform: r.platform,
+          meta: (() => { try { return JSON.parse(r.meta_json || '{}'); } catch { return {}; } })(),
+          resources: (() => { try { return JSON.parse(r.resources_json || '{}'); } catch { return {}; } })(),
+        }));
+        return jsonRes({ ok: true, events: rows, total: rows.length });
+      }
+
+      if (/^\/api\/v1\/workspaces\/[^/]+\/telemetry$/.test(pathname) && request.method === 'DELETE') {
+        this.ctx.storage.sql.exec('DELETE FROM telemetry_events');
+        return jsonRes({ ok: true, cleared: true });
       }
 
       return jsonRes({ ok: false, error: 'Route not found in workspace relay.' }, 404);

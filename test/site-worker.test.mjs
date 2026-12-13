@@ -44,12 +44,11 @@ test('bridge.agentmine.org Worker serves English homepage, /privacy, /api/recipe
   const consoleRes = await worker.fetch(new Request('https://bridge.agentmine.org/console'), {});
   assert.equal(consoleRes.status, 200);
   const consoleHtml = await consoleRes.text();
-  assert.match(consoleHtml, /Bridge Dashboard/);
-  assert.match(consoleHtml, /Access &amp; Keys/);
+  assert.match(consoleHtml, /Browser Bridge/);
+  assert.match(consoleHtml, /Access Keys/);
   assert.doesNotMatch(consoleHtml, /Multi-Admin/);
   assert.match(consoleHtml, /id="status-banner"/);
-  assert.match(consoleHtml, /id="role-warning-banner"/);
-  assert.match(consoleHtml, /id="create-ws-form"/);
+  assert.match(consoleHtml, /id="create-folder-root-form"/);
   assert.match(consoleHtml, /id="login-form"/);
   const cm = consoleHtml.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(cm, 'Console inline script should exist');

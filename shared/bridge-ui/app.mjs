@@ -1,28 +1,49 @@
+/**
+ * AgentMine Browser Bridge v3.1 — Unified Folder-First UI Controller
+ *
+ * Replaces 4,330 lines of legacy v2.5+v3 UI with one clean, ultra-low-RAM module:
+ *  - 100% Folder-only vocabulary (zero Workspace UI; maps to /api/v1/workspaces/:id/* under the hood)
+ *  - Active-view-only rendering + 6/page pagination (minimal DOM & heap on Android Quetta)
+ *  - Lazy-loaded Assistant chunk (ai-client.mjs never loads until Assistant is opened)
+ *  - Build-strippable Health & Telemetry module (`__ENABLE_TELEMETRY__` -> 0 bytes in CWS builds)
+ */
 import { buildUiQueryParam, wireUiShell } from '../../../agentmine-kit/packages/ui-shell/src/runtime.mjs';
-import { initBridgeV3Ui } from './v3-graph-ui.mjs';
+import {
+  NODE_TYPES,
+  OVERSIGHT_MODES,
+  RULE_ACTIONS,
+  VIEW_MODES,
+  applyTemplate,
+  createEmptyGraph,
+  createFolder,
+  createItem,
+  createLink,
+  createRule,
+  ensureGraph,
+  formatRuleSentence,
+  getBacklinks,
+  getFolderById,
+  getTemplatesForDomain,
+  projectView,
+} from '../bridge-graph.mjs';
+import { initHealthPanel } from './health-panel.mjs';
 
 const STORAGE_KEY = 'abb_console_token_v1';
-const SAVED_WS_KEY = 'abb_saved_workspaces_v1';
+const LAST_FOLDER_KEY = 'abb_last_ws_v1';
+const LOCAL_GRAPH_KEY = 'abb_v3_local_graph_v1';
+const LOCAL_SECRETS_KEY = 'abb_v3_local_provider_secrets_v1';
+const AUTH_ORIGIN = 'https://auth.agentmine.org';
+const DEFAULT_RELAY_ORIGIN = 'https://bridge.agentmine.org';
+const PAGE_SIZE = 6;
 
-const ALL_CAPS = [
-  { id: 'list_tabs', label: 'List tabs' },
-  { id: 'read_snapshot', label: 'Read ARIA / DOM' },
-  { id: 'analyze_nuance', label: 'Read-only analysis' },
-  { id: 'scroll_nav', label: 'Scroll / Wait' },
-  { id: 'fill_draft', label: 'Fill forms & drafts' },
-  { id: 'act_click', label: 'Safe clicks' },
-  { id: 'publish', label: 'Publish (1-click)' },
-  { id: 'download', label: 'Downloads' },
-  { id: 'request_human_step', label: 'Human step (2FA)' },
-  { id: 'capture_secret', label: 'Capture secret to Vault' },
-];
-
-const UNIFIED_ROLE_OPTIONS = [
-  { value: 'viewer', label: 'Viewer (read-only)' },
-  { value: 'operator', label: 'Operator (click & automate)' },
-  { value: 'admin', label: 'Admin (full control)' },
-  { value: 'owner', label: 'Owner (root control)' },
-];
+const PROVIDER_DEFAULTS = {
+  gemini_decisions: { label: 'Gemini Decisions (L2)', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'decisions-v1', layer: 'L2' },
+  gemini: { label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', layer: 'L3' },
+  openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', layer: 'L3' },
+  anthropic: { label: 'Anthropic Claude', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-3-5-haiku-latest', layer: 'L3' },
+  ollama: { label: 'Local Ollama ($0)', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.2', layer: 'L3' },
+  custom: { label: 'Custom Endpoint', baseUrl: '', model: '', layer: 'L3' },
+};
 
 const $ = (id) => document.getElementById(id);
 
@@ -35,91 +56,78 @@ function esc(v) {
     .replaceAll("'", '&#39;');
 }
 
-function fmtLocalTime(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso).slice(11, 19) || '—';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function maskKey(raw = '') {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return s.length <= 8 ? `${s.slice(0, 2)}••••` : `${s.slice(0, 4)}••••${s.slice(-4)}`;
 }
 
-function fmtLocalDateTime(iso) {
-  if (!iso) return 'Never';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16).replace('T', ' ');
-  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+function parseTokenInfo(raw) {
+  const clean = String(raw || '').trim();
+  const m = /^abb_(usr|agt|ext)_(ws_[a-f0-9]{8,32})_([a-f0-9]{24,80})$/i.exec(clean);
+  if (!m) return null;
+  return { raw: clean, kind: m[1].toLowerCase(), folderId: m[2].toLowerCase() };
 }
 
 function displayRole(role) {
   const r = String(role || '').toLowerCase();
-  if (r === 'analyst' || r === 'viewer') return 'viewer';
-  if (r === 'drafter' || r === 'publisher' || r === 'operator') return 'operator';
-  if (r === 'admin') return 'admin';
-  if (r === 'owner') return 'owner';
+  if (r === 'analyst') return 'viewer';
   return r || 'viewer';
 }
 
-function roleBadgeClass(role) {
-  const r = displayRole(role);
-  if (r === 'owner') return 'warn';
-  if (r === 'admin') return 'ok';
-  if (r === 'operator') return 'info';
-  return '';
-}
-
-function roleRank(role) {
-  const r = displayRole(role);
-  if (r === 'owner') return 0;
-  if (r === 'admin') return 1;
-  if (r === 'operator') return 2;
-  return 3;
-}
-
-function parseTokenInfo(tok) {
-  const raw = String(tok || '').trim();
-  const m = /^abb_(usr|agt|ext)_(ws_[a-f0-9]+)_([a-f0-9]+)$/i.exec(raw);
-  if (!m) return null;
-  return { raw, kind: m[1].toLowerCase(), workspaceId: m[2] };
-}
-
-function csvEscape(v) {
-  const s = v == null ? '' : String(v);
-  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-}
-
-function downloadExport(filename, text, mime) {
+async function copyText(text) {
   try {
-    const blob = new Blob([text], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch {}
-}
-
-async function copyRaw(text) {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {}
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    ta.remove();
-    return ok;
+    await navigator.clipboard.writeText(String(text || ''));
+    return true;
   } catch {
     return false;
   }
+}
+
+async function loadLocalGraph() {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const res = await chrome.storage.local.get([LOCAL_GRAPH_KEY]);
+      if (res?.[LOCAL_GRAPH_KEY]) return ensureGraph(res[LOCAL_GRAPH_KEY]);
+    }
+  } catch {}
+  try {
+    const raw = localStorage.getItem(LOCAL_GRAPH_KEY);
+    if (raw) return ensureGraph(JSON.parse(raw));
+  } catch {}
+  return createEmptyGraph('Personal');
+}
+
+async function saveLocalGraph(graph) {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      await chrome.storage.local.set({ [LOCAL_GRAPH_KEY]: graph });
+    }
+  } catch {}
+  try {
+    localStorage.setItem(LOCAL_GRAPH_KEY, JSON.stringify(graph));
+  } catch {}
+}
+
+async function saveLocalSecret(keyId, rawKey) {
+  let map = {};
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const res = await chrome.storage.local.get([LOCAL_SECRETS_KEY]);
+      map = res?.[LOCAL_SECRETS_KEY] || {};
+    } else {
+      map = JSON.parse(localStorage.getItem(LOCAL_SECRETS_KEY) || '{}');
+    }
+  } catch {}
+  map[keyId] = String(rawKey || '');
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      await chrome.storage.local.set({ [LOCAL_SECRETS_KEY]: map });
+    }
+  } catch {}
+  try {
+    localStorage.setItem(LOCAL_SECRETS_KEY, JSON.stringify(map));
+  } catch {}
 }
 
 export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
@@ -127,3123 +135,1353 @@ export function initBridgeUi({ mode = 'web', baseUrl = '' } = {}) {
   document.body.classList.add(isExt ? 'mode-extension' : 'mode-web');
   const urlParams = new URLSearchParams(window.location.search);
   const isSidePanel = isExt && urlParams.get('sidepanel') === '1';
-  if (isExt && (urlParams.get('tab') === '1' || isSidePanel)) {
+  const isFullTab = isExt && (urlParams.get('tab') === '1' || isSidePanel);
+  if (isFullTab) {
     document.body.classList.add('popout-mode', 'tab-mode');
     if (isSidePanel) document.body.classList.add('sidepanel-mode');
   }
 
-  // Wire @agentmine/ui-shell (Dark/Light, 6 Skins, Left/Right Hand Arc, Bottom-Bar Swipe, Scroll-Chrome)
   wireUiShell({
     menuBtn: $('ui-menu-btn'),
     popover: $('ui-menu-popover'),
     bottomNav: $('mobile-bottom-nav'),
-    subtabBar: $('rules-subtab-bar'),
+    subtabBar: $('folders-subtab-bar'),
     toastEl: $('ui-hand-toast'),
-    enableScrollChrome: !isExt || document.body.classList.contains('tab-mode'),
+    enableScrollChrome: !isExt || isFullTab,
   });
 
-  let sessionToken = '';
-  let workspaceId = '';
+  // Runtime state (single source of truth, zero duplicate v2.5/v3 copies)
+  let relayOrigin = baseUrl || (isExt ? DEFAULT_RELAY_ORIGIN : window.location.origin);
+  let activeFolderRootId = ''; // Maps to isolated Durable Object ID (ws_*) under the hood
+  let sessionToken = ''; // abb_usr_* or abb_agt_*
+  let accountSessionToken = ''; // am_ses_*
   let accountUser = null;
-  let accountSessionToken = '';
-  let accountWorkspaces = [];
-  const AUTH_ORIGIN = 'https://auth.agentmine.org';
-  const LAST_WS_KEY = 'abb_last_ws_v1';
-  let relayOrigin = baseUrl || (isExt ? 'https://bridge.agentmine.org' : window.location.origin);
-  let latestData = null;
+  let accountFolders = []; // Top-level Personal / Shared folders
   let extState = null;
-  let currentTabInfo = null;
-  const KNOWN_KEYS_STORAGE = 'abb_known_keys_v1';
-  const knownTokensById = new Map();
-  let editingState = { accessKey: null, browserId: null, workspaceId: null };
-
-  function readPersistedKeys() {
-    if (isExt) return [];
-    try {
-      const list = JSON.parse(localStorage.getItem(KNOWN_KEYS_STORAGE) || '[]');
-      return Array.isArray(list) ? list : [];
-    } catch { return []; }
-  }
-
-  function rememberKnownRawToken(id, rawToken) {
-    if (!rawToken) return;
-    if (id) knownTokensById.set(id, rawToken);
-    if (!isExt) {
-      const list = readPersistedKeys().filter((t) => t !== rawToken);
-      list.unshift(rawToken);
-      try { localStorage.setItem(KNOWN_KEYS_STORAGE, JSON.stringify(list.slice(0, 24))); } catch {}
-    }
-  }
-
-  function tokenMatchesPrefix(raw, prefix) {
-    if (!raw || !prefix) return false;
-    const parts = String(prefix).split('••••');
-    if (parts.length === 2) {
-      return raw.startsWith(parts[0]) && raw.endsWith(parts[1]);
-    }
-    return raw.startsWith(String(prefix));
-  }
-
-  function resolveKnownRawToken(item, isSelf) {
-    if (!item || item.revokedAt) return '';
-    if (knownTokensById.has(item.id)) return knownTokensById.get(item.id) || '';
-    if (isSelf && sessionToken) return sessionToken;
-    const candidates = [
-      sessionToken,
-      extState?.cloudRelay?.ownerToken || '',
-      extState?.cloudRelay?.defaultAgentToken || '',
-      ...readPersistedKeys(),
-    ].filter(Boolean);
-    for (const c of candidates) {
-      if (tokenMatchesPrefix(c, item.tokenPrefix)) return c;
-    }
-    return '';
-  }
-  let currentPerms = { isAdmin: false, canPairBrowser: false };
-  let bannerTimer = null;
-  let auditDebounce = null;
-  let activeTab = 'sites';
+  let latestData = null;
+  let graph = createEmptyGraph('Personal');
+  let activeDomain = '';
+  let activeTabId = null;
+  let activeTab = isSidePanel ? 'assistant' : 'folders';
+  let activeSubtab = 'rules';
+  let graphViewMode = VIEW_MODES.BY_FOLDER;
+  let showAllTemplates = false;
+  let manualAuthOpen = false;
+  let pendingEmail = '';
   let lastSyncAt = 0;
   let lastAccountSyncAt = 0;
   let isSyncing = false;
+  let pages = { folders: 1, sites: 1, access: 1, browsers: 1, audit: 1 };
+  let search = { sites: '', audit: '' };
+  let auditRows = [];
+  let auditTotal = 0;
+  let assistantApi = null;
+  let assistantLoading = false;
+  let bannerTimer = null;
 
-  const tableStates = {
-    workspaces: { search: '', role: '', sortBy: 'workspaceName', sortDir: 'asc', sortBy2: '', sortDir2: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set(), confirmAct: null },
-    access: { search: '', role: '', status: '', domain: '', sortBy: '', sortDir: 'asc', sortBy2: '', sortDir2: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set(), confirmAct: null },
-    browsers: { search: '', status: '', sortBy: '', sortDir: 'desc', sortBy2: '', sortDir2: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set(), confirmAct: null },
-    policies: { search: '', level: '', sortBy: 'domain', sortDir: 'asc', sortBy2: '', sortDir2: 'asc', groupBy: '', page: 1, pageSize: 10, drawer: false, selected: new Set(), confirmAct: null },
-    audit: { search: '', status: '', role: '', domain: '', lastMinutes: '', sortBy: 'ts', sortDir: 'desc', page: 1, pageSize: 15, total: 0, events: [], drawer: false },
-  };
-
-  function sendBg(msg) {
-    if (!isExt || !globalThis.chrome?.runtime?.sendMessage) return Promise.resolve({ ok: false });
-    return new Promise((resolve) => {
-      try {
-        chrome.runtime.sendMessage(msg, (resp) => resolve(resp || { ok: false }));
-      } catch {
-        resolve({ ok: false });
-      }
-    });
-  }
-
-  function showBanner(type, text, autoHideMs = 0) {
-    const el = $('status-banner');
-    if (!el) return;
-    el.className = 'status-banner ' + (type === 'ok' ? 'ok' : type === 'warn' ? 'warn' : 'err');
-    $('status-banner-text').textContent = text;
-    el.classList.remove('hidden');
-    if (bannerTimer) clearTimeout(bannerTimer);
-    if (autoHideMs > 0) bannerTimer = setTimeout(() => el.classList.add('hidden'), autoHideMs);
-  }
-
-  function hideBanner() {
-    $('status-banner')?.classList.add('hidden');
-    if (bannerTimer) { clearTimeout(bannerTimer); bannerTimer = null; }
-  }
-
-  function setFormMsg(id, type, text) {
-    const el = $(id);
-    if (!el) return;
-    if (!text) {
-      el.textContent = '';
-      el.className = 'form-msg hidden';
-      return;
-    }
-    el.textContent = text;
-    el.className = 'form-msg ' + (type === 'ok' ? 'ok' : 'err');
-  }
-
-  function setAdminStatus(text, isError = false) {
-    const el = $('admin-status-msg');
-    if (!el) return;
-    if (!text) {
-      el.textContent = '';
-      el.className = 'status-callout hidden';
-      return;
-    }
-    el.textContent = text;
-    el.className = 'status-callout' + (isError ? ' err' : '');
-  }
-
-  async function copyWithButtonFeedback(text, btn, defaultLabel) {
-    const ok = await copyRaw(text);
-    if (ok) {
-      if (btn) {
-        btn.textContent = 'Copied';
-        setTimeout(() => { btn.textContent = defaultLabel; }, 1600);
-      }
-      return true;
-    }
-    showBanner('warn', 'Could not copy automatically; copy the value manually.', 4500);
-    return false;
-  }
+  // Modular Health & Telemetry Panel (100% dead-code-eliminated when __ENABLE_TELEMETRY__ is false!)
+  let healthApi = null;
 
   function getApiOrigin() {
-    return (isExt ? relayOrigin : window.location.origin).replace(/\/$/, '');
+    return String(relayOrigin || DEFAULT_RELAY_ORIGIN).replace(/\/$/, '');
+  }
+
+  function isCloudReady() {
+    return Boolean(activeFolderRootId && !extState?.localOnlyMode && (sessionToken || accountSessionToken || accountUser));
+  }
+
+  function folderPath(suffix) {
+    return `/api/v1/workspaces/${encodeURIComponent(activeFolderRootId)}${suffix}`;
+  }
+
+  function showBanner(kind, text, ms = 3200) {
+    const el = $('status-banner');
+    const txt = $('status-banner-text');
+    if (!el || !txt) return;
+    txt.textContent = text;
+    el.className = `status-banner ${kind || ''}`;
+    if (bannerTimer) clearTimeout(bannerTimer);
+    if (ms > 0) bannerTimer = setTimeout(() => el.classList.add('hidden'), ms);
+  }
+  $('status-banner-close')?.addEventListener('click', () => $('status-banner')?.classList.add('hidden'));
+
+  async function sendBg(msg) {
+    if (!isExt || typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return null;
+    try {
+      return await chrome.runtime.sendMessage(msg);
+    } catch (err) {
+      healthApi?.recordRpcError(msg?.type || 'bg_msg', err?.message || String(err), 0);
+      return { ok: false, error: err?.message || String(err) };
+    }
   }
 
   async function api(path, opts = {}) {
-    const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
-    const bearer = sessionToken || accountSessionToken;
-    if (bearer) headers.Authorization = 'Bearer ' + bearer;
-    const url = path.startsWith('http') ? path : getApiOrigin() + path;
-    const res = await fetch(url, Object.assign({ credentials: 'include' }, opts, { headers }));
+    healthApi?.markNetworkActivity();
+    const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+    if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
+    else if (accountSessionToken) headers.Authorization = `Bearer ${accountSessionToken}`;
+    const res = await fetch(getApiOrigin() + path, {
+      ...opts,
+      headers,
+      credentials: isExt ? 'omit' : 'include',
+    });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) {
-      const err = new Error(data.error || ('HTTP ' + res.status));
+    if (!res.ok || data?.ok === false) {
+      const err = new Error(data?.error || `HTTP ${res.status}`);
       err.status = res.status;
-      err.code = data.code || '';
+      err.code = data?.code || '';
+      healthApi?.recordRpcError(path, err.message, res.status);
       throw err;
     }
     return data;
   }
 
-  function readSavedWorkspaces() {
-    const byId = new Map();
-    for (const w of accountWorkspaces || []) {
-      if (!w?.workspaceId) continue;
-      byId.set(w.workspaceId, {
-        workspaceId: w.workspaceId,
-        workspaceName: w.workspaceName || w.workspaceId,
-        role: w.role || 'owner',
-        token: accountSessionToken || '',
-        fromAccount: true,
-        active: w.workspaceId === workspaceId,
-      });
+  if (__ENABLE_TELEMETRY__) {
+    healthApi = initHealthPanel({
+      isExt,
+      version: $('ext-version-badge')?.textContent?.replace(/^Bridge v/i, '') || '3.1.0',
+      sendBg,
+      getApiOrigin,
+      folderPath,
+      isCloudReady,
+      showBanner,
+      getActiveRoute: () => `${activeTab}/${activeSubtab}`,
+      isHealthVisible: () => activeTab === 'health',
+    });
+  }
+
+  // Lazy-load Assistant ONLY on first open (keeps ai-client.mjs out of Quetta RAM!)
+  async function ensureAssistantLoaded() {
+    if (assistantApi) {
+      assistantApi.render();
+      return assistantApi;
     }
-    if (isExt) {
-      for (const w of extState?.savedWorkspaces || []) {
-        if (!w?.workspaceId || byId.has(w.workspaceId)) continue;
-        byId.set(w.workspaceId, {
-          workspaceId: w.workspaceId,
-          workspaceName: w.workspaceName || w.workspaceId,
-          token: w.ownerToken || '',
-          active: w.workspaceId === extState?.cloudRelay?.workspaceId,
-        });
-      }
-      return [...byId.values()];
-    }
+    if (assistantLoading) return null;
+    assistantLoading = true;
     try {
-      const list = JSON.parse(localStorage.getItem(SAVED_WS_KEY) || '[]');
-      if (Array.isArray(list)) {
-        for (const w of list) {
-          if (!w?.workspaceId || byId.has(w.workspaceId)) continue;
-          byId.set(w.workspaceId, w);
-        }
-      }
-    } catch {}
-    return [...byId.values()];
-  }
-
-  function renderAccountUi() {
-    const signedIn = Boolean(accountUser);
-    $('pop-account-signedin')?.classList.toggle('hidden', !signedIn);
-    $('pop-account-signedout')?.classList.toggle('hidden', signedIn);
-    if (signedIn) {
-      if ($('pop-account-name')) $('pop-account-name').textContent = accountUser.name || accountUser.email;
-      if ($('pop-account-email')) $('pop-account-email').textContent = accountUser.email || '';
-      if ($('account-signedin-name')) $('account-signedin-name').textContent = accountUser.name || accountUser.email;
-      if ($('account-signedin-email')) $('account-signedin-email').textContent = accountUser.email || '';
-    }
-    $('account-signin-box')?.classList.toggle('hidden', signedIn);
-    $('account-signedin-box')?.classList.toggle('hidden', !signedIn);
-    if ($('auth-card-title-text')) {
-      $('auth-card-title-text').textContent = signedIn ? 'Workspaces' : 'Sign In to Browser Bridge';
-    }
-    // Create Workspace + Your Workspaces SQL DataGrid live exclusively inside #account-signedin-box.
-    // While signed out, browser-cached keys appear honestly as "Saved on This Browser" inside Join Workspace.
-    if ($('saved-ws-label')) {
-      $('saved-ws-label').textContent = 'Saved on This Browser';
-    }
-    if (signedIn) {
-      renderWorkspacesTable();
-    }
-    // Hide Advanced (Access Key / Local Mode) completely once signed in — signed-in users only need Create Workspace + Your Workspaces SQL table!
-    $('advanced-auth-details')?.classList.toggle('hidden', signedIn);
-    if ($('advanced-auth-summary')) {
-      $('advanced-auth-summary').textContent = isExt ? 'Advanced: Join Workspace or Local Mode' : 'Advanced: Join Workspace';
-    }
-    $('local-only-row')?.classList.toggle('hidden', signedIn);
-    if ($('login-form-title')) {
-      $('login-form-title').textContent = 'Join Workspace';
-    }
-    const isGuestWorkspace = !signedIn && Boolean(workspaceId);
-    $('guest-workspace-banner')?.classList.toggle('hidden', !isGuestWorkspace);
-    const guestRawKey = sessionToken || (isExt ? extState?.cloudRelay?.ownerToken || '' : '');
-    $('guest-copy-key-btn')?.classList.toggle('hidden', !isGuestWorkspace || !guestRawKey);
-    if (isExt) {
-      const isLocal = !workspaceId && Boolean(extState?.localOnlyMode || extState?.nativeConnected);
-      $('local-mode-banner')?.classList.toggle('hidden', !isLocal);
-      const badge = $('local-mode-badge');
-      if (badge) {
-        badge.textContent = extState?.nativeConnected ? 'Native Host Online' : 'Offline · No Cloud';
-        badge.className = extState?.nativeConnected ? 'badge ok' : 'badge';
-      }
-      if ($('local-mode-signin-btn')) {
-        $('local-mode-signin-btn').classList.toggle('hidden', signedIn);
-      }
-      const modeBadge = $('pop-mode-badge');
-      if (modeBadge) {
-        modeBadge.textContent = isLocal ? 'Local' : (workspaceId ? 'Cloud' : 'Not Connected');
-        modeBadge.className = isLocal ? 'badge' : (workspaceId ? 'badge ok' : 'badge');
-      }
-      document.querySelectorAll('[data-set-mode]').forEach((btn) => {
-        const m = btn.dataset.setMode;
-        btn.classList.toggle('active', (m === 'local' && isLocal) || (m === 'cloud' && !isLocal && Boolean(workspaceId)));
+      const mod = await import('./assistant-lazy.mjs');
+      assistantApi = mod.mountAssistantModule({
+        isExt,
+        api,
+        folderPath,
+        isCloudReady,
+        showBanner,
+        getGraph: () => graph,
+        getActiveTabId: () => activeTabId,
+        mutateGraph,
+        recordTelemetryError: (tag, err) => healthApi?.recordError(`[${tag}] ${err?.message || err}`),
       });
+      return assistantApi;
+    } catch (err) {
+      healthApi?.recordError(`Assistant load failed: ${err?.message || err}`);
+      showBanner('err', 'Could not load Assistant module.', 3500);
+      return null;
+    } finally {
+      assistantLoading = false;
     }
   }
 
-  async function completeInlineAuthSession(data) {
-    if (isExt) {
-      const handoff = await sendBg({
-        type: 'abb_account_set_session',
-        sessionToken: data.sessionToken,
-        user: data.user || null,
-        workspaces: Array.isArray(data.workspaces) ? data.workspaces : [],
-      });
-      if (!handoff?.ok) throw new Error(handoff?.error || 'Could not save session.');
-      manualAddWsOpen = false;
-      await reloadAll();
-      showBanner('ok', 'Signed in as ' + (data.user?.name || data.user?.email || 'AgentMine User') + '.', 3000);
-      return;
-    }
-    accountUser = data.user || null;
-    accountWorkspaces = Array.isArray(data.workspaces) ? data.workspaces : [];
-    // If upgrading a Guest Workspace on Web, automatically claim it into the newly signed-in account!
-    if (sessionToken && sessionToken.startsWith('abb_usr_')) {
-      try {
-        const claimed = await api('/api/v1/me/claim-workspace', {
-          method: 'POST',
-          body: JSON.stringify({ ownerToken: sessionToken }),
-        });
-        if (claimed?.workspaceId) {
-          workspaceId = claimed.workspaceId;
-          try { localStorage.setItem(LAST_WS_KEY, workspaceId); } catch {}
-          sessionToken = '';
-          saveWebSession('');
-          await fetchAccountMe();
-        }
-      } catch {}
-    }
-    if (!workspaceId && accountWorkspaces[0]?.workspaceId) {
-      workspaceId = accountWorkspaces[0].workspaceId;
-      try { localStorage.setItem(LAST_WS_KEY, workspaceId); } catch {}
-    }
-    renderAccountUi();
-    if (workspaceId) {
-      closeAddWorkspacePanel();
-      await reloadAll();
-      showBanner('ok', 'Signed in as ' + (accountUser?.name || accountUser?.email || 'AgentMine User') + '.', 3000);
-    } else {
-      openAddWorkspacePanel({ manual: false });
-      showBanner('ok', 'Signed in! Create your first Workspace below.', 3500);
-    }
+  function renderPager(el, page, total, onPage) {
+    if (!el) return;
+    const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    if (total === 0) { el.innerHTML = ''; return; }
+    el.innerHTML =
+      totalPages > 1
+        ? `<span>Page ${page} / ${totalPages} (${total})</span><div class="row"><button type="button" class="sm" data-pg="prev" ${page <= 1 ? 'disabled' : ''}>Prev</button><button type="button" class="sm" data-pg="next" ${page >= totalPages ? 'disabled' : ''}>Next</button></div>`
+        : `<span>Showing ${total}</span>`;
+    el.querySelector('[data-pg="prev"]')?.addEventListener('click', () => onPage(Math.max(1, page - 1)));
+    el.querySelector('[data-pg="next"]')?.addEventListener('click', () => onPage(Math.min(totalPages, page + 1)));
   }
 
-  async function startAccountSignIn({ method = 'google' } = {}) {
-    const redirect = encodeURIComponent(getApiOrigin() + '/console');
-    const uiParam = encodeURIComponent(buildUiQueryParam());
-    if (isExt) {
-      const btn = method === 'passkey' ? $('account-passkey-btn') : $('account-signin-btn');
-      if (btn) btn.disabled = true;
-      // 1-tap silent SSO: if already signed into auth.agentmine.org in this browser, connect in-place (0 extra tabs, 0 extra confirmation screens!)
-      try {
-        const res = await fetch(AUTH_ORIGIN + '/api/v1/auth/extension-session', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ label: 'Browser Bridge Extension' }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data?.ok && data?.sessionToken) {
-          await completeInlineAuthSession(data);
-          if (btn) btn.disabled = false;
-          return;
-        }
-      } catch {}
-      if (btn) btn.disabled = false;
-      // Go directly to Google OAuth (skips intermediate /login page!) or auto-trigger Passkey
-      const target =
-        method === 'passkey'
-          ? AUTH_ORIGIN + '/login?client=extension&auto=1&passkey=1&redirect=' + redirect + '&ui=' + uiParam
-          : AUTH_ORIGIN + '/auth/google/start?client=extension&redirect=' + redirect + '&ui=' + uiParam;
-      if (chrome.tabs?.create) chrome.tabs.create({ url: target });
-      else window.open(target, '_blank', 'noopener');
-    } else {
-      const target =
-        method === 'passkey'
-          ? AUTH_ORIGIN + '/login?client=web&passkey=1&redirect=' + redirect + '&ui=' + uiParam
-          : AUTH_ORIGIN + '/auth/google/start?client=web&redirect=' + redirect + '&ui=' + uiParam;
-      window.location.href = target;
-    }
-  }
-
-  async function fetchAccountMe() {
-    try {
-      const headers = {};
-      if (accountSessionToken) headers.Authorization = 'Bearer ' + accountSessionToken;
-      const res = await fetch(getApiOrigin() + '/api/v1/me', { credentials: 'include', headers });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.authenticated && data?.user) {
-        accountUser = data.user;
-        accountWorkspaces = Array.isArray(data.workspaces) ? data.workspaces : [];
-        return 'ok';
-      }
-      if (res.ok && data?.authenticated === false) {
-        accountUser = null;
-        accountWorkspaces = [];
-        return 'unauthenticated';
-      }
-    } catch {}
-    if (!isExt) {
-      accountUser = null;
-      accountWorkspaces = [];
-    }
-    return 'error';
-  }
-
-  function rememberWorkspace(wsId, wsName, tok) {
-    if (isExt || !wsId || !tok) return;
-    const list = readSavedWorkspaces().filter((w) => w.workspaceId !== wsId);
-    list.unshift({ workspaceId: wsId, workspaceName: wsName || wsId, token: tok, updatedAt: new Date().toISOString() });
-    try { localStorage.setItem(SAVED_WS_KEY, JSON.stringify(list.slice(0, 12))); } catch {}
-    renderWorkspaceSwitcher();
-  }
-
-  function renderWorkspaceSwitcher() {
-    const sel = $('ws-switcher');
-    if (!sel) return;
-    const saved = readSavedWorkspaces();
-    const hasActive = isExt
-      ? Boolean(extState?.cloudRelay?.workspaceId || workspaceId)
-      : Boolean(workspaceId && (sessionToken || accountUser));
-    if (!hasActive || saved.length === 0) {
-      sel.classList.add('hidden');
-      return;
-    }
-    sel.textContent = '';
-    for (const w of saved) {
-      const o = document.createElement('option');
-      o.value = w.workspaceId;
-      o.textContent = w.workspaceName + ' (' + w.workspaceId.slice(0, 9) + '…)';
-      if (w.workspaceId === workspaceId || w.active) o.selected = true;
-      sel.appendChild(o);
-    }
-    const addOpt = document.createElement('option');
-    addOpt.value = '__add__';
-    addOpt.textContent = 'Manage Workspaces…';
-    sel.appendChild(addOpt);
-    sel.classList.remove('hidden');
-  }
-
-  function renderWorkspacesTable(skipToolbar = false) {
-    const tbody = $('workspaces-tbody');
-    if (!tbody) return;
-    const st = tableStates.workspaces;
-    const allItems = readSavedWorkspaces().map((w) => ({
-      workspaceId: w.workspaceId,
-      workspaceName: w.workspaceName || w.workspaceId,
-      role: displayRole(w.role || 'owner'),
-      fromAccount: Boolean(w.fromAccount),
-      active: Boolean(workspaceId && w.workspaceId === workspaceId),
-    }));
-    if ($('workspaces-count')) $('workspaces-count').textContent = String(allItems.length);
-
-    const q = st.search.trim().toLowerCase();
-    let filtered = allItems.filter((w) => {
-      if (st.role && w.role !== st.role) return false;
-      if (q) {
-        const corpus = (w.workspaceName + ' ' + w.workspaceId + ' ' + w.role).toLowerCase();
-        for (const term of q.split(/\s+/).filter(Boolean)) if (!corpus.includes(term)) return false;
-      }
-      return true;
-    });
-
-    if (st.sortBy || st.sortBy2) {
-      filtered = [...filtered].sort((a, b) => {
-        const cmp = (key, dir) => {
-          if (!key) return 0;
-          const v = key === 'role' ? roleRank(a.role) - roleRank(b.role) : String(a[key] || '').localeCompare(String(b[key] || ''));
-          return dir === 'desc' ? -v : v;
-        };
-        return cmp(st.sortBy, st.sortDir) || cmp(st.sortBy2, st.sortDir2);
-      });
-    }
-
-    const validSel = new Set(filtered.map((w) => w.workspaceId));
-    for (const id of [...st.selected]) if (!validSel.has(id)) st.selected.delete(id);
-
-    if (!skipToolbar) {
-      renderTableToolbar('workspaces-dg-controls', {
-        state: st,
-        placeholder: 'Search workspaces by name, ID, role…',
-        pills: [
-          { key: 'role', value: '', label: 'All' },
-          { key: 'role', value: 'owner', label: 'Owner' },
-          { key: 'role', value: 'admin', label: 'Admin' },
-          { key: 'role', value: 'operator', label: 'Operator' },
-          { key: 'role', value: 'viewer', label: 'Viewer' },
-        ],
-        sortOptions: [
-          { value: 'workspaceName', label: 'Name (A–Z)' },
-          { value: 'role', label: 'Role' },
-        ],
-        groupOptions: [{ value: '', label: 'No grouping' }, { value: 'role', label: 'Role' }],
-        onUpdate: (src) => renderWorkspacesTable(src === 'search'),
-        onExportCsv: () => {
-          const csv = ['Workspace,ID,Role,Active', ...filtered.map((w) => [w.workspaceName, w.workspaceId, w.role, w.active ? 'yes' : 'no'].map(csvEscape).join(','))].join('\n');
-          downloadExport('agentmine-workspaces.csv', csv, 'text/csv;charset=utf-8');
-        },
-        onExportJson: () => downloadExport('agentmine-workspaces.json', JSON.stringify(filtered, null, 2), 'application/json;charset=utf-8'),
-        onReset: () => { Object.assign(st, { search: '', role: '', sortBy: 'workspaceName', sortDir: 'asc', sortBy2: '', groupBy: '', page: 1 }); st.selected.clear(); renderWorkspacesTable(); },
-      });
-    }
-
-    const selAllEl = $('workspaces-sel-all');
-    if (selAllEl) {
-      selAllEl.disabled = filtered.length === 0;
-      selAllEl.checked = filtered.length > 0 && st.selected.size === filtered.length;
-      selAllEl.onchange = () => { if (selAllEl.checked) filtered.forEach((w) => st.selected.add(w.workspaceId)); else st.selected.clear(); renderWorkspacesTable(true); };
-    }
-
-    const deleteWorkspaces = async (ids) => {
-      if (!ids.length) return;
-      const accountIds = ids.filter((id) => accountWorkspaces.some((w) => w.workspaceId === id));
-      if (accountUser && accountIds.length > 0) {
-        try {
-          if (accountIds.length === 1) {
-            await api('/api/v1/workspaces/' + encodeURIComponent(accountIds[0]), { method: 'DELETE' });
-          } else {
-            await api('/api/v1/me/workspaces/bulk-delete', { method: 'POST', body: JSON.stringify({ workspaceIds: accountIds }) });
-          }
-        } catch (err) {
-          // If already removed or not a member (403/404), proceed cleanly with local cleanup
-          if (err.status !== 403 && err.status !== 404) throw err;
-        }
-      }
-      for (const id of ids) {
-        if (isExt) {
-          await sendBg({ type: 'abb_cloud_forget_workspace', workspaceId: id });
-        } else {
-          try {
-            const list = JSON.parse(localStorage.getItem(SAVED_WS_KEY) || '[]');
-            if (Array.isArray(list)) {
-              localStorage.setItem(SAVED_WS_KEY, JSON.stringify(list.filter((x) => x.workspaceId !== id)));
-            }
-          } catch {}
-        }
-      }
-      if (ids.includes(workspaceId)) {
-        workspaceId = '';
-        if (isExt) await sendBg({ type: 'abb_cloud_disconnect', forget: true });
-        else { sessionToken = ''; saveWebSession(''); }
-      }
-      st.selected.clear();
-      editingState.workspaceId = null;
-      await fetchAccountMe();
-      if (!workspaceId && accountWorkspaces[0]?.workspaceId) {
-        workspaceId = accountWorkspaces[0].workspaceId;
-      }
-      renderWorkspaceSwitcher();
-      renderWorkspacesTable();
-      showBanner('ok', 'Deleted ' + ids.length + ' workspace(s).', 3500);
-    };
-
-    renderBulkBar('workspaces-dg-bulk', {
-      state: st,
-      canEdit: true,
-      selectedCount: st.selected.size,
-      totalMatching: filtered.length,
-      allSelected: filtered.length > 0 && st.selected.size === filtered.length,
-      onToggleAll: (checked) => { if (checked) filtered.forEach((w) => st.selected.add(w.workspaceId)); else st.selected.clear(); renderWorkspacesTable(true); },
-      onRedraw: () => renderWorkspacesTable(true),
-      actions: [
-        { label: 'Delete', cls: 'danger', onClick: () => deleteWorkspaces([...st.selected]).catch((err) => showBanner('err', err.message)) },
-      ],
-    });
-
-    const pg = paginateSlice(filtered, st);
-    renderPager('workspaces-dg-pager', {
-      page: st.page, totalPages: pg.totalPages, start: pg.start, end: pg.end, total: pg.total, totalUnfiltered: allItems.length, pageSize: st.pageSize,
-      onPage: (p) => { st.page = p; renderWorkspacesTable(true); },
-      onPageSize: (sz) => { st.pageSize = sz; st.page = 1; renderWorkspacesTable(true); },
-    });
-
-    if (pg.pageRows.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="4" class="muted">' + (allItems.length === 0 ? 'No workspaces yet. Create your first workspace above.' : 'No workspaces match your filter.') + '</td></tr>';
-      return;
-    }
-
-    const rows = [];
-    let lastGroup = null;
-    for (const w of pg.pageRows) {
-      if (st.groupBy) {
-        const gVal = String(w[st.groupBy] || 'Other');
-        if (gVal !== lastGroup) {
-          const cnt = pg.pageRows.filter((x) => String(x[st.groupBy] || 'Other') === gVal).length;
-          rows.push('<tr class="dg-group-row"><td colspan="4">' + esc(gVal.toUpperCase()) + ' (' + cnt + ')</td></tr>');
-          lastGroup = gVal;
-        }
-      }
-      const isEditing = editingState.workspaceId === w.workspaceId;
-      const checked = st.selected.has(w.workspaceId) ? ' checked' : '';
-      const activeBadge = w.active ? ' <span class="badge ok">active</span>' : '';
-      const localOnlyBadge = !w.fromAccount ? ' <span class="badge warn">browser only</span>' : '';
-      const canRename = w.fromAccount && (w.role === 'owner' || w.role === 'admin');
-      const safeBtns =
-        '<button type="button" class="sm' + (w.active ? ' ok-btn' : ' primary') + '" data-open-ws="' + esc(w.workspaceId) + '">' + (w.active ? 'Current' : 'Open') + '</button>' +
-        (canRename ? '<button type="button" class="sm" data-edit-ws="' + esc(w.workspaceId) + '">Edit</button>' : '');
-      const dangerBtns = '<button type="button" class="sm danger" data-delete-ws="' + esc(w.workspaceId) + '">Delete</button>';
-      rows.push(
-        '<tr>' +
-          '<td class="td-chk"><input type="checkbox" class="dg-chk" data-sel-ws="' + esc(w.workspaceId) + '"' + checked + ' /></td>' +
-          '<td class="td-primary"><div class="cell-name">' + esc(w.workspaceName) + activeBadge + localOnlyBadge + '</div><div class="cell-sub"><code>' + esc(w.workspaceId) + '</code></div></td>' +
-          '<td data-label="Role"><span class="badge">' + esc(w.role) + '</span></td>' +
-          '<td class="td-full"><div class="actions-bar"><div class="actions-safe">' + safeBtns + '</div><div class="actions-danger">' + dangerBtns + '</div></div></td>' +
-        '</tr>'
-      );
-      if (isEditing) {
-        rows.push(
-          '<tr class="edit-row"><td colspan="4"><div class="edit-box">' +
-            '<div class="edit-fields-grid"><input id="edit-ws-name-' + esc(w.workspaceId) + '" value="' + esc(w.workspaceName) + '" placeholder="Workspace name" /></div>' +
-            '<div class="edit-actions"><button type="button" class="sm primary" data-save-ws="' + esc(w.workspaceId) + '">Save</button><button type="button" class="sm" data-cancel-ws-edit="1">Cancel</button></div>' +
-          '</div></td></tr>'
-        );
-      }
-    }
-    tbody.innerHTML = rows.join('');
-
-    tbody.querySelectorAll('[data-sel-ws]').forEach((chk) => {
-      chk.addEventListener('change', () => {
-        if (chk.checked) st.selected.add(chk.dataset.selWs);
-        else st.selected.delete(chk.dataset.selWs);
-        renderWorkspacesTable(true);
-      });
-    });
-    tbody.querySelectorAll('[data-open-ws]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.openWs;
-        if (id === workspaceId) closeAddWorkspacePanel();
-        else switchToWorkspace(id);
-      });
-    });
-    tbody.querySelectorAll('[data-edit-ws]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        editingState.workspaceId = editingState.workspaceId === btn.dataset.editWs ? null : btn.dataset.editWs;
-        renderWorkspacesTable(true);
-      });
-    });
-    tbody.querySelectorAll('[data-cancel-ws-edit]').forEach((btn) => {
-      btn.addEventListener('click', () => { editingState.workspaceId = null; renderWorkspacesTable(true); });
-    });
-    tbody.querySelectorAll('[data-save-ws]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.dataset.saveWs;
-        const name = ($('edit-ws-name-' + id)?.value || '').trim();
-        if (!name) return;
-        btn.disabled = true; btn.textContent = 'Saving…';
-        try {
-          await api('/api/v1/workspaces/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ name }) });
-          editingState.workspaceId = null;
-          await fetchAccountMe();
-          renderWorkspaceSwitcher();
-          renderWorkspacesTable();
-          showBanner('ok', 'Workspace renamed to "' + name + '".', 3000);
-        } catch (err) { btn.disabled = false; btn.textContent = 'Save'; showBanner('err', err.message); }
-      });
-    });
-    tbody.querySelectorAll('[data-delete-ws]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        if (btn.dataset.confirmed !== '1') {
-          btn.dataset.confirmed = '1';
-          btn.textContent = 'Confirm?';
-          setTimeout(() => { if (btn.isConnected && btn.dataset.confirmed === '1') { btn.dataset.confirmed = ''; btn.textContent = 'Delete'; } }, 4000);
-          return;
-        }
-        btn.disabled = true; btn.textContent = 'Deleting…';
-        try { await deleteWorkspaces([btn.dataset.deleteWs]); }
-        catch (err) { btn.disabled = false; btn.textContent = 'Delete'; showBanner('err', err.message); }
-      });
-    });
-  }
-
-  function renderSavedWorkspaceChips() {
-    const sec = $('saved-ws-section');
-    const host = $('saved-ws-list');
-    if (!sec || !host) return;
-    const saved = readSavedWorkspaces();
-    host.textContent = '';
-    if (saved.length === 0) {
-      sec.classList.add('hidden');
-      return;
-    }
-    for (const w of saved) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      const isCurrent = Boolean(workspaceId && w.workspaceId === workspaceId);
-      btn.className = isCurrent ? 'sm ok-btn' : 'sm';
-      btn.textContent = w.workspaceName + ' (' + w.workspaceId.slice(0, 9) + '…)' + (isCurrent ? ' · current' : '');
-      btn.addEventListener('click', () => {
-        if (isCurrent) {
-          closeAddWorkspacePanel();
-        } else {
-          switchToWorkspace(w.workspaceId);
-        }
-      });
-      host.appendChild(btn);
-    }
+  function showTokenBanner(title, token, note = '') {
+    const sec = $('new-token-banner');
+    const quick = $('new-token-quick');
+    if (!sec || !quick) return;
+    if ($('new-token-title')) $('new-token-title').textContent = title;
+    quick.innerHTML = `
+      <div class="ag-kv-item"><span class="ag-kv-label">Access Key</span><span class="ag-kv-val" style="font-family:monospace;">${esc(token)}</span></div>
+      ${note ? `<div class="muted small">${esc(note)}</div>` : ''}
+      <div class="row"><button type="button" id="copy-generated-token-btn" class="primary sm">Copy Access Key</button></div>`;
     sec.classList.remove('hidden');
+    $('copy-generated-token-btn')?.addEventListener('click', async () => {
+      await copyText(token);
+      showBanner('ok', 'Access Key copied.', 2200);
+    });
+  }
+  $('close-token-banner-btn')?.addEventListener('click', () => $('new-token-banner')?.classList.add('hidden'));
+
+  // --- Navigation (Active-View-Only Rendering!) ---
+  function setSubtab(sub) {
+    activeSubtab = sub || 'rules';
+    document.querySelectorAll('.folder-subview').forEach((el) => {
+      el.classList.toggle('active', el.dataset.folderSubview === activeSubtab);
+    });
+    document.querySelectorAll('#folders-subtab-bar button').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.folderSubtab === activeSubtab);
+    });
+    renderActiveView();
   }
 
-  let manualAddWsOpen = false;
+  function setPrimaryTab(tab, { refresh = true } = {}) {
+    if (tab === 'rules' || tab === 'sites' || tab === 'access' || tab === 'browsers') {
+      activeSubtab = tab;
+      tab = 'folders';
+    }
+    if (tab === 'health' && !__ENABLE_TELEMETRY__) tab = 'folders';
+    activeTab = tab;
+    document.querySelectorAll('.console-section').forEach((el) => {
+      el.classList.toggle('mobile-active', el.dataset.mobileSection === tab);
+    });
+    document.querySelectorAll('#mobile-bottom-nav button').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mobileTab === tab);
+    });
+    $('folders-subtab-bar')?.classList.toggle('hidden', tab !== 'folders');
+    if (tab === 'folders') {
+      document.querySelectorAll('.folder-subview').forEach((el) => {
+        el.classList.toggle('active', el.dataset.folderSubview === activeSubtab);
+      });
+      document.querySelectorAll('#folders-subtab-bar button').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.folderSubtab === activeSubtab);
+      });
+    }
+    if (tab === 'assistant') ensureAssistantLoaded();
+    else if (tab === 'activity') loadAuditPage();
+    else if (tab === 'health') healthApi?.render();
+    else renderActiveView();
+    if (refresh && Date.now() - lastSyncAt > 4000 && !isSyncing) reloadAll().catch(() => {});
+  }
 
-  function openAddWorkspacePanel({ manual = false } = {}) {
-    manualAddWsOpen = Boolean(manual);
-    const hasCurrent = isExt
-      ? Boolean(extState?.cloudRelay?.workspaceId || workspaceId)
-      : Boolean(workspaceId && (sessionToken || accountUser));
-    renderAccountUi();
-    renderSavedWorkspaceChips();
-    const adv = $('advanced-auth-details');
-    if (adv) adv.open = false;
-    $('auth-cancel-btn')?.classList.toggle('hidden', !hasCurrent);
-    if ($('auth-error')) $('auth-error').textContent = '';
+  function renderActiveView() {
+    renderPauseAllButton();
+    if (activeTab === 'folders') {
+      if (activeSubtab === 'rules') renderRulesAndFoldersView();
+      else if (activeSubtab === 'sites') renderSitesView();
+      else if (activeSubtab === 'access') renderAccessView();
+      else if (activeSubtab === 'browsers') renderBrowsersView();
+    } else if (activeTab === 'assistant') {
+      assistantApi?.render();
+    } else if (activeTab === 'activity') {
+      renderAuditList();
+    } else if (activeTab === 'health') {
+      healthApi?.render();
+    }
+  }
+
+  function closeMenuPopover() {
+    $('ui-menu-popover')?.classList.add('hidden');
+    $('ui-menu-btn')?.setAttribute('aria-expanded', 'false');
+  }
+
+  // --- Auth & Top-Level Shared Folder Switcher ---
+  function openAuthCard({ manual = false } = {}) {
+    closeMenuPopover();
+    manualAuthOpen = manual;
     $('auth-card')?.classList.remove('hidden');
     $('dash')?.classList.add('hidden');
     $('mobile-bottom-nav')?.classList.add('hidden');
-    renderWorkspaceSwitcher();
+    $('auth-cancel-btn')?.classList.toggle('hidden', !activeFolderRootId && !extState?.localOnlyMode);
+    renderAccountSection();
   }
 
-  function closeAddWorkspacePanel() {
-    manualAddWsOpen = false;
+  function closeAuthCard() {
+    manualAuthOpen = false;
     $('auth-card')?.classList.add('hidden');
-    $('auth-cancel-btn')?.classList.add('hidden');
     $('dash')?.classList.remove('hidden');
-    if (isExt || sessionToken || accountUser) $('mobile-bottom-nav')?.classList.remove('hidden');
-    renderWorkspaceSwitcher();
+    $('mobile-bottom-nav')?.classList.remove('hidden');
   }
 
-  async function switchToWorkspace(targetId) {
-    if (!targetId || targetId === '__add__') return;
-    const prevToken = sessionToken;
-    const prevWsId = workspaceId;
+  function renderFolderSwitcher() {
+    const sel = $('folder-switcher');
+    if (!sel) return;
+    const list = [];
+    const seen = new Set();
+    for (const f of accountFolders) {
+      if (f.workspaceId && !seen.has(f.workspaceId)) {
+        seen.add(f.workspaceId);
+        list.push({ id: f.workspaceId, name: f.workspaceName || f.workspaceId });
+      }
+    }
+    if (activeFolderRootId && !seen.has(activeFolderRootId)) {
+      list.unshift({ id: activeFolderRootId, name: latestData?.workspace?.name || extState?.cloudRelay?.workspaceName || 'Personal' });
+    }
+    if (list.length === 0) {
+      sel.classList.add('hidden');
+      return;
+    }
+    sel.classList.remove('hidden');
+    sel.innerHTML =
+      list.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('') +
+      `<option value="__manage__">+ New / Manage Folders</option>`;
+    if (activeFolderRootId) sel.value = activeFolderRootId;
+  }
+
+  function renderAccountSection() {
+    const signedIn = Boolean(accountUser || accountSessionToken);
+    $('pop-account-signedin')?.classList.toggle('hidden', !signedIn);
+    $('pop-account-signedout')?.classList.toggle('hidden', signedIn);
+    $('account-signin-box')?.classList.toggle('hidden', signedIn);
+    $('account-signedin-box')?.classList.toggle('hidden', !signedIn);
+
+    const displayName = accountUser?.name || accountUser?.email || 'AgentMine Account';
+    if ($('pop-account-name')) $('pop-account-name').textContent = displayName;
+    if ($('pop-account-email')) $('pop-account-email').textContent = accountUser?.email || '';
+    if ($('account-signedin-name')) $('account-signedin-name').textContent = displayName;
+    if ($('account-signedin-email')) $('account-signedin-email').textContent = accountUser?.email || '';
+    if ($('auth-card-title-text')) $('auth-card-title-text').textContent = signedIn ? 'Your Folders' : 'Sign In to Browser Bridge';
+    if ($('advanced-auth-summary')) $('advanced-auth-summary').textContent = signedIn ? 'Advanced: Join Folder via Key or Local Mode' : 'Advanced: Join Folder or Local Mode';
+    $('pop-disconnect-btn')?.classList.toggle('hidden', !activeFolderRootId);
+
+    // Extension connection mode segmented pills
     if (isExt) {
-      try {
-        const msgType = accountSessionToken ? 'abb_account_switch_workspace' : 'abb_cloud_switch_workspace';
-        const res = await sendBg({ type: msgType, workspaceId: targetId });
-        if (res && res.ok === false) throw new Error(res.error || 'Could not switch workspace.');
-        closeAddWorkspacePanel();
-        await reloadAll();
-        showBanner('ok', 'Switched workspace.', 3000);
-      } catch (err) {
-        renderWorkspaceSwitcher();
-        showBanner('err', 'Could not switch workspace: ' + err.message);
-      }
-      return;
+      const isLocal = Boolean(extState?.localOnlyMode);
+      if ($('pop-mode-badge')) $('pop-mode-badge').textContent = isLocal ? 'Local' : 'Cloud';
+      document.querySelectorAll('[data-set-mode]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.setMode === (isLocal ? 'local' : 'cloud'));
+      });
+      $('local-mode-banner')?.classList.toggle('hidden', !isLocal);
     }
-    const match = readSavedWorkspaces().find((w) => w.workspaceId === targetId);
-    if (!match) {
-      renderWorkspaceSwitcher();
-      return;
-    }
-    if (match.fromAccount && accountUser) {
-      sessionToken = '';
-      workspaceId = match.workspaceId;
-      try { localStorage.setItem(LAST_WS_KEY, workspaceId); } catch {}
-    } else if (match.token) {
-      sessionToken = match.token;
-      workspaceId = match.workspaceId;
-      saveWebSession(sessionToken);
-    } else {
-      renderWorkspaceSwitcher();
-      showBanner('err', 'Saved key for that workspace is unavailable. Sign in with its key.');
-      return;
-    }
-    try {
-      closeAddWorkspacePanel();
-      await reloadAll();
-      showBanner('ok', 'Switched to workspace "' + match.workspaceName + '".', 3000);
-    } catch (err) {
-      sessionToken = prevToken;
-      workspaceId = prevWsId;
-      if (prevToken) saveWebSession(prevToken);
-      renderWorkspaceSwitcher();
-      showBanner('err', 'Could not switch workspace: ' + err.message);
-    }
-  }
 
-  function saveWebSession(tok) {
-    if (isExt) return;
-    try {
-      if (tok) {
-        sessionStorage.setItem(STORAGE_KEY, tok);
-        if ($('remember-session-chk')?.checked) localStorage.setItem(STORAGE_KEY, tok);
+    // Honest Guest Folder banner when joined by Access Key without account sign-in
+    const isGuest = Boolean(!signedIn && activeFolderRootId && !extState?.localOnlyMode);
+    $('guest-folder-banner')?.classList.toggle('hidden', !isGuest);
+
+    // Saved local folders inside Join Folder drawer
+    const saved = extState?.savedWorkspaces || [];
+    $('saved-folders-section')?.classList.toggle('hidden', saved.length === 0);
+    if ($('saved-folders-list') && saved.length > 0) {
+      $('saved-folders-list').innerHTML = saved
+        .slice(0, 6)
+        .map((w) => `<button type="button" class="sm" data-switch-saved-folder="${esc(w.workspaceId)}">${esc(w.workspaceName || w.workspaceId)}</button>`)
+        .join('');
+    }
+
+    // Top-level Folders list when signed in
+    if (signedIn && $('root-folders-list')) {
+      if ($('root-folders-count')) $('root-folders-count').textContent = String(accountFolders.length);
+      if (accountFolders.length === 0) {
+        $('root-folders-list').innerHTML = `<div class="muted small">No folders yet. Create your first folder above.</div>`;
+        if ($('root-folders-pager')) $('root-folders-pager').innerHTML = '';
       } else {
-        sessionStorage.removeItem(STORAGE_KEY);
-        localStorage.removeItem(STORAGE_KEY);
-      }
-    } catch {}
-  }
-
-  function readWebSession() {
-    if (isExt) return '';
-    try { return sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; }
-  }
-
-  let activeRulesSubtab = 'folders';
-
-  function setRulesSubtab(sub) {
-    activeRulesSubtab = sub || 'folders';
-    document.querySelectorAll('.rules-subview').forEach((el) => {
-      el.classList.toggle('active', el.dataset.rulesSubview === activeRulesSubtab);
-    });
-    document.querySelectorAll('#rules-subtab-bar button').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.rulesSubtab === activeRulesSubtab);
-    });
-  }
-
-  function setMobileSection(sec, { refresh = true } = {}) {
-    if (sec === 'sites' || sec === 'access' || sec === 'browsers' || sec === 'folders') {
-      setRulesSubtab(sec);
-      sec = 'rules';
-    }
-    activeTab = sec;
-    document.body.classList.add('mobile-tabbed');
-    document.querySelectorAll('.console-section').forEach((el) => {
-      el.classList.toggle('mobile-active', el.dataset.mobileSection === sec);
-    });
-    document.querySelectorAll('#mobile-bottom-nav button').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.mobileTab === sec);
-    });
-    $('rules-subtab-bar')?.classList.toggle('hidden', sec !== 'rules');
-    if (refresh) refreshIfStale(2000);
-  }
-
-  function hasCloudAuth() {
-    return Boolean(sessionToken || accountUser || accountSessionToken);
-  }
-
-  function refreshIfStale(minAgeMs = 2000) {
-    if (document.hidden || isSyncing) return;
-    if (!hasCloudAuth() || !workspaceId) return;
-    if (Date.now() - lastSyncAt < minAgeMs) return;
-    reloadAll().catch(() => {});
-  }
-
-  function showTokenBanner(title, obj) {
-    $('new-token-title').textContent = title || 'Access Key Generated (save it now — shown only once)';
-    $('new-token-pre').textContent = JSON.stringify(obj, null, 2);
-
-    const quick = $('new-token-quick');
-    quick.textContent = '';
-    const entries = [];
-    if (obj.owner?.token) entries.push({ label: 'Owner Key (full workspace control)', value: obj.owner.token });
-    if (obj.member?.token) entries.push({ label: 'Access Key (' + displayRole(obj.member.role) + ')', value: obj.member.token });
-    if (obj.agent?.token) entries.push({ label: 'Access Key (' + displayRole(obj.agent.role) + ')', value: obj.agent.token });
-    if (obj.defaultAgent?.token) entries.push({ label: 'Default Viewer Key (' + displayRole(obj.defaultAgent.role) + ')', value: obj.defaultAgent.token });
-    if (obj.browser?.token) entries.push({ label: 'Browser Pairing Key (paste in extension)', value: obj.browser.token });
-    if (obj.mcpConfig) {
-      entries.push({ label: 'Ready-to-paste MCP JSON config', value: JSON.stringify({ mcpServers: { 'browser-bridge-cloud': obj.mcpConfig } }, null, 2), isBlock: true });
-    }
-
-    for (const item of entries) {
-      const wrap = document.createElement('div');
-      wrap.className = 'token-box';
-      const left = document.createElement('div');
-      left.style.cssText = 'flex:1;min-width:180px;';
-      const lbl = document.createElement('div');
-      lbl.className = 'muted small';
-      lbl.style.marginBottom = '4px';
-      lbl.textContent = item.label;
-      const val = document.createElement(item.isBlock ? 'pre' : 'div');
-      val.className = item.isBlock ? '' : 'token-val';
-      val.textContent = item.value;
-      left.append(lbl, val);
-
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'ok-btn sm';
-      const btnLabel = item.isBlock ? 'Copy MCP JSON' : 'Copy Key';
-      copyBtn.textContent = btnLabel;
-      copyBtn.addEventListener('click', () => copyWithButtonFeedback(item.value, copyBtn, btnLabel));
-      wrap.append(left, copyBtn);
-      quick.appendChild(wrap);
-    }
-
-    $('new-token-banner').classList.remove('hidden');
-    $('new-token-banner').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
-
-  function applyPermissionsUI(data) {
-    const authed = hasCloudAuth();
-    const role = displayRole(data?.viewer?.role || (isExt && !authed ? 'local' : 'viewer'));
-    const isAdmin = Boolean(data?.permissions?.isAdmin);
-    const canPairBrowser = Boolean(data?.permissions?.canPairBrowser);
-    currentPerms = { isAdmin, canPairBrowser };
-
-    const warnBanner = $('role-warning-banner');
-    if (warnBanner) {
-      if (!isAdmin && authed && data) {
-        $('role-warning-title').textContent = 'Read-Only Console Session (role: ' + role + ')';
-        $('role-warning-desc').textContent = 'You signed in with a ' + role + ' role. Creating keys, changing site rules, or managing workspace settings requires an Owner or Admin role.';
-        warnBanner.classList.remove('hidden');
-      } else {
-        warnBanner.classList.add('hidden');
-      }
-    }
-
-    $('ws-rename-toggle-btn')?.classList.toggle('hidden', !isAdmin);
-    $('pop-ws-rename-btn')?.classList.toggle('hidden', !isAdmin);
-
-    const hasCloudAdmin = Boolean(authed && data && isAdmin);
-    const adminNote = !authed && isExt
-      ? 'Sign in or switch to Cloud Mode to manage remote access keys.'
-      : 'Your current role (' + role + ') cannot edit workspace settings. Owner or Admin role required.';
-    const browserNote = !authed && isExt
-      ? 'Sign in or switch to Cloud Mode to add and manage remote browsers.'
-      : 'Your current role (' + role + ') cannot add browsers (Owner, Admin, or Operator required).';
-
-    const lockForm = (formId, badgeId, noteId, allowed, noteText) => {
-      const form = $(formId);
-      if (form) form.querySelectorAll('input,select,button').forEach((el) => { el.disabled = !allowed; });
-      $(badgeId)?.classList.toggle('hidden', allowed);
-      const noteEl = $(noteId);
-      if (noteEl) {
-        noteEl.textContent = noteText;
-        noteEl.classList.toggle('hidden', allowed);
-      }
-    };
-
-    lockForm('create-access-form', 'access-lock-badge', 'access-lock-note', hasCloudAdmin, adminNote);
-    lockForm('pair-browser-form', 'browsers-lock-badge', 'browsers-lock-note', Boolean(authed && data && canPairBrowser), browserNote);
-    // In Extension mode, local Site Rules are ALWAYS editable even offline!
-    const canEditSites = isExt ? true : hasCloudAdmin;
-    lockForm('policy-form', 'policies-lock-badge', 'policies-lock-note', canEditSites, adminNote);
-  }
-
-  function doLogout(focusLogin = false) {
-    sessionToken = '';
-    workspaceId = '';
-    latestData = null;
-    knownTokensById.clear();
-    editingState = { accessKey: null, browserId: null };
-    currentPerms = { isAdmin: false, canPairBrowser: false };
-    saveWebSession('');
-    document.body.classList.remove('has-session');
-    if (!isExt) {
-      $('dash')?.classList.add('hidden');
-      $('logout-btn')?.classList.add('hidden');
-      $('top-refresh-btn')?.classList.add('hidden');
-      $('mobile-bottom-nav')?.classList.add('hidden');
-      $('auth-card')?.classList.remove('hidden');
-    }
-    $('pop-ws-info')?.classList.add('hidden');
-    $('pop-logout-btn')?.classList.add('hidden');
-    $('ws-switcher')?.classList.add('hidden');
-    $('new-token-banner')?.classList.add('hidden');
-    $('role-warning-banner')?.classList.add('hidden');
-    $('ws-rename-form')?.classList.add('hidden');
-    $('auth-cancel-btn')?.classList.add('hidden');
-    if (typeof disconnectConsoleEvents === 'function') disconnectConsoleEvents();
-    const adv = $('advanced-auth-details');
-    if (adv) adv.open = Boolean(focusLogin);
-    renderAccountUi();
-    renderSavedWorkspaceChips();
-    hideBanner();
-    if (focusLogin && $('login-token')) {
-      $('login-token').value = '';
-      $('login-token').focus();
-    }
-  }
-
-  /* ==================== SHARED SQL TOOLBAR, BULK BAR & PAGINATION ==================== */
-  function paginateSlice(list, st) {
-    const total = list.length;
-    const totalPages = Math.max(1, Math.ceil(total / st.pageSize));
-    st.page = Math.min(totalPages, Math.max(1, st.page));
-    const start = total === 0 ? 0 : (st.page - 1) * st.pageSize;
-    const end = Math.min(total, start + st.pageSize);
-    return { total, totalPages, start, end, pageRows: list.slice(start, end) };
-  }
-
-  function renderPager(elId, { page, totalPages, start, end, total, totalUnfiltered, pageSize, pageSizes = [10, 25, 50, 100], onPage, onPageSize }) {
-    const host = $(elId);
-    if (!host) return;
-    host.textContent = '';
-    if (totalUnfiltered === 0 && total === 0) return;
-
-    const wrap = document.createElement('div');
-    wrap.className = 'dg-pager';
-    const info = document.createElement('span');
-    info.textContent = total === 0
-      ? '0 matching rows'
-      : (start + 1) + '–' + end + ' of ' + total + (totalUnfiltered !== undefined && totalUnfiltered !== total ? ' (' + totalUnfiltered + ' total)' : '');
-    wrap.appendChild(info);
-
-    const nav = document.createElement('div');
-    nav.className = 'dg-pager-nav';
-    const mkBtn = (label, target, disabled, title) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'sm';
-      b.textContent = label;
-      b.title = title;
-      b.disabled = disabled;
-      b.addEventListener('click', () => onPage(target));
-      return b;
-    };
-    nav.append(mkBtn('«', 1, page <= 1, 'First page'), mkBtn('‹', page - 1, page <= 1, 'Previous page'));
-
-    const inp = document.createElement('input');
-    inp.type = 'number';
-    inp.min = '1';
-    inp.max = String(totalPages);
-    inp.value = String(page);
-    inp.setAttribute('aria-label', 'Page number');
-    inp.addEventListener('change', () => onPage(Math.min(totalPages, Math.max(1, Math.floor(Number(inp.value) || 1)))));
-    const ofLbl = document.createElement('span');
-    ofLbl.textContent = '/ ' + totalPages;
-    nav.append(inp, ofLbl, mkBtn('›', page + 1, page >= totalPages, 'Next page'), mkBtn('»', totalPages, page >= totalPages, 'Last page'));
-
-    const sel = document.createElement('select');
-    sel.setAttribute('aria-label', 'Rows per page');
-    for (const sz of pageSizes) {
-      const o = document.createElement('option');
-      o.value = String(sz);
-      o.textContent = sz + '/pg';
-      if (sz === pageSize) o.selected = true;
-      sel.appendChild(o);
-    }
-    sel.addEventListener('change', () => onPageSize(Number(sel.value) || pageSizes[0]));
-    nav.appendChild(sel);
-    wrap.appendChild(nav);
-    host.appendChild(wrap);
-  }
-
-  function renderBulkBar(elId, { state, canEdit, selectedCount, totalMatching, allSelected, onToggleAll, onRedraw, actions }) {
-    const host = $(elId);
-    if (!host) return;
-    host.textContent = '';
-    if (!canEdit || totalMatching === 0) return;
-    if (selectedCount === 0 && state) state.confirmAct = null;
-
-    const bar = document.createElement('div');
-    bar.className = 'dg-bulk' + (selectedCount > 0 ? ' active' : '');
-
-    const left = document.createElement('div');
-    left.className = 'row';
-    const selBtn = document.createElement('button');
-    selBtn.type = 'button';
-    selBtn.className = 'sm';
-    selBtn.textContent = allSelected ? 'Clear selection' : 'Select all ' + totalMatching + ' matching';
-    selBtn.addEventListener('click', () => {
-      if (state) state.confirmAct = null;
-      onToggleAll(!allSelected);
-    });
-    const lbl = document.createElement('span');
-    lbl.className = 'muted small';
-    lbl.textContent = selectedCount > 0 ? (selectedCount + ' selected') : '';
-    left.append(selBtn, lbl);
-    bar.appendChild(left);
-
-    if (selectedCount > 0) {
-      const right = document.createElement('div');
-      right.className = 'row';
-      actions.forEach((act, idx) => {
-        const isDestructive = Boolean(act.confirm || (act.cls && (act.cls.includes('danger') || act.cls.includes('warn-btn'))));
-        const isConfirming = state && state.confirmAct === idx;
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = (act.cls || 'sm') + ' sm' + (isConfirming ? ' dg-confirm-btn' : '');
-        b.textContent = isConfirming ? ('Confirm ' + act.label + ' (' + selectedCount + ')?') : (act.label + ' (' + selectedCount + ')');
-        b.addEventListener('click', async () => {
-          if (isDestructive && !isConfirming && state) {
-            state.confirmAct = idx;
-            if (onRedraw) onRedraw();
-            return;
-          }
-          b.disabled = true;
-          try {
-            await act.onClick();
-            if (state) state.confirmAct = null;
-          } finally { b.disabled = false; }
+        const start = (pages.folders - 1) * PAGE_SIZE;
+        const slice = accountFolders.slice(start, start + PAGE_SIZE);
+        $('root-folders-list').innerHTML = slice
+          .map(
+            (f) => `
+            <div class="item-card">
+              <div class="item-head">
+                <strong>${esc(f.workspaceName || f.workspaceId)}</strong>
+                <span class="badge ${f.workspaceId === activeFolderRootId ? 'ok' : ''}">${f.workspaceId === activeFolderRootId ? 'Active' : esc(displayRole(f.role))}</span>
+              </div>
+              <div class="item-actions">
+                <div class="item-actions-safe">
+                  <button type="button" class="primary sm" data-open-root-folder="${esc(f.workspaceId)}">Open</button>
+                </div>
+                <button type="button" class="danger sm" data-del-root-folder="${esc(f.workspaceId)}">Delete</button>
+              </div>
+            </div>`
+          )
+          .join('');
+        renderPager($('root-folders-pager'), pages.folders, accountFolders.length, (p) => {
+          pages.folders = p;
+          renderAccountSection();
         });
-        right.appendChild(b);
-        if (isConfirming) {
-          const cBtn = document.createElement('button');
-          cBtn.type = 'button';
-          cBtn.className = 'sm';
-          cBtn.textContent = 'Cancel';
-          cBtn.addEventListener('click', () => { state.confirmAct = null; if (onRedraw) onRedraw(); });
-          right.appendChild(cBtn);
-        }
-      });
-      bar.appendChild(right);
-    }
-    host.appendChild(bar);
-  }
-
-  function renderTableToolbar(elId, { state, placeholder, pills = [], drawerFields = [], sortOptions = [], groupOptions = [], onUpdate, onExportCsv, onExportJson, onReset }) {
-    const host = $(elId);
-    if (!host) return;
-    const hadFocus = document.activeElement && host.contains(document.activeElement) && document.activeElement.classList.contains('dg-search');
-    const selStart = hadFocus ? document.activeElement.selectionStart : null;
-
-    host.textContent = '';
-    const bar = document.createElement('div');
-    bar.className = 'dg-bar ui-thumb-row';
-
-    const search = document.createElement('input');
-    search.type = 'search';
-    search.className = 'dg-search';
-    search.placeholder = placeholder;
-    search.value = state.search || '';
-    search.setAttribute('aria-label', placeholder);
-    search.addEventListener('input', () => {
-      state.search = search.value;
-      state.page = 1;
-      onUpdate('search');
-    });
-
-    const activeFilters = drawerFields.filter((f) => Boolean(state[f.key])).length + (state.groupBy ? 1 : 0);
-    const gear = document.createElement('button');
-    gear.type = 'button';
-    gear.className = 'sm' + (state.drawer || activeFilters > 0 ? ' primary' : '');
-    gear.textContent = activeFilters > 0 ? 'Filters (' + activeFilters + ')' : 'Filter';
-    gear.addEventListener('click', () => {
-      state.drawer = !state.drawer;
-      onUpdate('drawer');
-    });
-    bar.append(search, gear);
-    host.appendChild(bar);
-
-    if (pills.length > 0) {
-      const pillWrap = document.createElement('div');
-      pillWrap.className = 'dg-pills';
-      for (const p of pills) {
-        const isAct = String(state[p.key] || '') === String(p.value);
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'dg-pill' + (isAct ? ' active' : '');
-        btn.textContent = p.label;
-        btn.addEventListener('click', () => {
-          state[p.key] = isAct && p.value !== '' ? '' : p.value;
-          state.page = 1;
-          onUpdate('pill');
-        });
-        pillWrap.appendChild(btn);
       }
-      host.appendChild(pillWrap);
-    }
-
-    const chips = [];
-    for (const f of drawerFields) {
-      if (state[f.key]) {
-        const opt = f.options?.find((o) => String(o.value) === String(state[f.key]));
-        chips.push({ label: f.label + ': ' + (opt ? opt.label : state[f.key]), clear: () => { state[f.key] = ''; state.page = 1; onUpdate('chip'); } });
-      }
-    }
-    if (state.sortBy2) {
-      const opt2 = sortOptions.find((o) => o.value === state.sortBy2);
-      chips.push({ label: 'Then sort: ' + (opt2 ? opt2.label : state.sortBy2) + (state.sortDir2 === 'desc' ? ' ↓' : ' ↑'), clear: () => { state.sortBy2 = ''; onUpdate('chip'); } });
-    }
-    if (state.groupBy) {
-      const gopt = groupOptions.find((o) => o.value === state.groupBy);
-      chips.push({ label: 'Group: ' + (gopt ? gopt.label : state.groupBy), clear: () => { state.groupBy = ''; onUpdate('chip'); } });
-    }
-    if (chips.length > 0) {
-      const chipWrap = document.createElement('div');
-      chipWrap.className = 'dg-chips';
-      for (const c of chips) {
-        const cb = document.createElement('button');
-        cb.type = 'button';
-        cb.className = 'dg-chip';
-        cb.textContent = c.label + ' ×';
-        cb.addEventListener('click', c.clear);
-        chipWrap.appendChild(cb);
-      }
-      host.appendChild(chipWrap);
-    }
-
-    if (state.drawer) {
-      const drawer = document.createElement('div');
-      drawer.className = 'dg-drawer';
-      const grid = document.createElement('div');
-      grid.className = 'dg-drawer-grid';
-
-      for (const f of drawerFields) {
-        const lbl = document.createElement('label');
-        lbl.className = 'dg-field';
-        const sp = document.createElement('span');
-        sp.textContent = f.label;
-        lbl.appendChild(sp);
-        if (f.options) {
-          const sel = document.createElement('select');
-          for (const opt of f.options) {
-            const o = document.createElement('option');
-            o.value = opt.value;
-            o.textContent = opt.label;
-            if (String(state[f.key] || '') === String(opt.value)) o.selected = true;
-            sel.appendChild(o);
-          }
-          sel.addEventListener('change', () => { state[f.key] = sel.value; state.page = 1; onUpdate('filter'); });
-          lbl.appendChild(sel);
-        } else {
-          const inp = document.createElement('input');
-          inp.type = 'text';
-          inp.placeholder = f.placeholder || ('Filter ' + f.label + '…');
-          inp.value = state[f.key] || '';
-          inp.addEventListener('input', () => { state[f.key] = inp.value; state.page = 1; onUpdate('filter'); });
-          lbl.appendChild(inp);
-        }
-        grid.appendChild(lbl);
-      }
-
-      if (sortOptions.length > 0) {
-        const mkSort = (title, keyField, dirField, includeNone) => {
-          const lbl = document.createElement('label');
-          lbl.className = 'dg-field';
-          const sp = document.createElement('span');
-          sp.textContent = title;
-          const row = document.createElement('div');
-          row.className = 'row';
-          row.style.flexWrap = 'nowrap';
-          const sel = document.createElement('select');
-          sel.style.flex = '1';
-          if (includeNone) {
-            const no = document.createElement('option');
-            no.value = '';
-            no.textContent = 'None';
-            sel.appendChild(no);
-          }
-          for (const opt of sortOptions) {
-            if (includeNone && !opt.value) continue;
-            const o = document.createElement('option');
-            o.value = opt.value;
-            o.textContent = opt.label;
-            if (state[keyField] === opt.value) o.selected = true;
-            sel.appendChild(o);
-          }
-          sel.addEventListener('change', () => { state[keyField] = sel.value; state.page = 1; onUpdate('sort'); });
-          const dir = document.createElement('button');
-          dir.type = 'button';
-          dir.className = 'sm';
-          dir.textContent = state[dirField] === 'desc' ? 'Desc' : 'Asc';
-          dir.addEventListener('click', () => { state[dirField] = state[dirField] === 'desc' ? 'asc' : 'desc'; state.page = 1; onUpdate('sort'); });
-          row.append(sel, dir);
-          lbl.append(sp, row);
-          grid.appendChild(lbl);
-        };
-        mkSort('Sort By (ORDER BY)', 'sortBy', 'sortDir', false);
-        if ('sortBy2' in state && sortOptions.length > 2) mkSort('Then Sort By', 'sortBy2', 'sortDir2', true);
-      }
-
-      if (groupOptions.length > 0) {
-        const lbl = document.createElement('label');
-        lbl.className = 'dg-field';
-        const sp = document.createElement('span');
-        sp.textContent = 'Group By';
-        const sel = document.createElement('select');
-        for (const opt of groupOptions) {
-          const o = document.createElement('option');
-          o.value = opt.value;
-          o.textContent = opt.label;
-          if (state.groupBy === opt.value) o.selected = true;
-          sel.appendChild(o);
-        }
-        sel.addEventListener('change', () => { state.groupBy = sel.value; onUpdate('group'); });
-        lbl.append(sp, sel);
-        grid.appendChild(lbl);
-      }
-
-      drawer.appendChild(grid);
-      const foot = document.createElement('div');
-      foot.className = 'row';
-      const csvBtn = document.createElement('button');
-      csvBtn.type = 'button';
-      csvBtn.className = 'sm';
-      csvBtn.textContent = 'Export CSV';
-      csvBtn.addEventListener('click', onExportCsv);
-      const jsonBtn = document.createElement('button');
-      jsonBtn.type = 'button';
-      jsonBtn.className = 'sm';
-      jsonBtn.textContent = 'Export JSON';
-      jsonBtn.addEventListener('click', onExportJson);
-      const rstBtn = document.createElement('button');
-      rstBtn.type = 'button';
-      rstBtn.className = 'sm';
-      rstBtn.textContent = 'Reset';
-      rstBtn.addEventListener('click', onReset);
-      foot.append(csvBtn, jsonBtn, rstBtn);
-      drawer.appendChild(foot);
-      host.appendChild(drawer);
-    }
-
-    if (hadFocus) {
-      search.focus();
-      if (selStart != null) search.setSelectionRange(selStart, selStart);
     }
   }
 
-  /* ==================== SECTION 1: ACCESS & KEYS ==================== */
-  function buildUnifiedAccessList(data) {
-    const items = [];
-    for (const m of (data?.members || [])) {
-      items.push({ key: 'member:' + m.id, entity: 'member', id: m.id, name: m.name, role: m.role, tokenPrefix: m.token_prefix || '', allowedDomains: null, capabilities: null, revokedAt: m.revoked_at || null, createdAt: m.created_at || '' });
-    }
-    for (const a of (data?.agents || [])) {
-      items.push({ key: 'agent:' + a.id, entity: 'agent', id: a.id, name: a.name, role: a.role, tokenPrefix: a.tokenPrefix || '', allowedDomains: a.allowedDomains || null, capabilities: a.capabilities || null, revokedAt: a.revokedAt || null, createdAt: a.createdAt || '' });
-    }
-    const myId = data?.viewer?.agentId || '';
-    items.sort((a, b) => {
-      if (Boolean(a.revokedAt) !== Boolean(b.revokedAt)) return a.revokedAt ? 1 : -1;
-      if ((a.id === myId) !== (b.id === myId)) return a.id === myId ? -1 : 1;
-      const rr = roleRank(a.role) - roleRank(b.role);
-      if (rr !== 0) return rr;
-      return String(b.createdAt).localeCompare(String(a.createdAt));
-    });
-    return items;
+  // --- Sub-View 1: Folders & Permission Sentences ---
+  function renderPauseAllButton() {
+    const btn = $('v3-pause-all-btn');
+    if (!btn) return;
+    const paused = Boolean(graph.globalPaused || extState?.globalPaused);
+    btn.textContent = paused ? 'Resume All' : 'Pause All';
+    btn.classList.toggle('warn-btn', paused);
+    btn.setAttribute('aria-pressed', paused ? 'true' : 'false');
   }
 
-  function renderAccessTable(data, skipToolbar = false) {
-    const isAdmin = currentPerms.isAdmin;
-    const myId = data?.viewer?.agentId || '';
-    const st = tableStates.access;
-    const allItems = buildUnifiedAccessList(data);
-
-    const q = st.search.trim().toLowerCase();
-    let filtered = allItems.filter((item) => {
-      const normRole = displayRole(item.role);
-      const statusStr = item.revokedAt ? 'revoked' : 'active';
-      const domStr = (item.allowedDomains || []).join(', ');
-      if (st.role && normRole !== st.role) return false;
-      if (st.status && statusStr !== st.status) return false;
-      if (st.domain && !domStr.toLowerCase().includes(st.domain.trim().toLowerCase())) return false;
-      if (q) {
-        const corpus = (item.name + ' ' + normRole + ' ' + item.tokenPrefix + ' ' + domStr + ' ' + statusStr).toLowerCase();
-        for (const term of q.split(/\s+/).filter(Boolean)) if (!corpus.includes(term)) return false;
-      }
-      return true;
-    });
-
-    if (st.sortBy || st.sortBy2) {
-      const cmp = (a, b, f) => (f === 'name' ? String(a.name).localeCompare(String(b.name)) : f === 'role' ? roleRank(a.role) - roleRank(b.role) : 0);
-      filtered = [...filtered].sort((a, b) => {
-        if (st.sortBy) { const c1 = cmp(a, b, st.sortBy); if (c1 !== 0) return st.sortDir === 'desc' ? -c1 : c1; }
-        if (st.sortBy2) { const c2 = cmp(a, b, st.sortBy2); if (c2 !== 0) return st.sortDir2 === 'desc' ? -c2 : c2; }
-        return 0;
-      });
+  function populateFolderSelects() {
+    const folders = graph.folders || [];
+    for (const id of ['v3-rule-folder', 'v3-key-folder', 'v3-link-src-folder', 'v3-link-dst-folder']) {
+      const sel = $(id);
+      if (!sel) continue;
+      const prev = sel.value;
+      sel.innerHTML = folders.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}${f.shared ? ' (Shared)' : ''}</option>`).join('');
+      if (prev && folders.some((f) => f.id === prev)) sel.value = prev;
     }
-
-    const selectable = filtered.filter((item) => item.id !== myId);
-    const validSel = new Set(selectable.map((item) => item.key));
-    for (const k of [...st.selected]) if (!validSel.has(k)) st.selected.delete(k);
-
-    if (!skipToolbar) {
-      renderTableToolbar('access-dg-controls', {
-        state: st,
-        placeholder: 'Search keys by name, role, site, or prefix…',
-        pills: [
-          { key: 'role', value: '', label: 'All roles' },
-          { key: 'role', value: 'owner', label: 'Owner' },
-          { key: 'role', value: 'admin', label: 'Admin' },
-          { key: 'role', value: 'operator', label: 'Operator' },
-          { key: 'role', value: 'viewer', label: 'Viewer' },
-        ],
-        drawerFields: [
-          { key: 'status', label: 'Status', options: [{ value: '', label: 'Any' }, { value: 'active', label: 'Active' }, { value: 'revoked', label: 'Revoked' }] },
-          { key: 'domain', label: 'Allowed site', placeholder: 'e.g. flow.google.com' },
-        ],
-        sortOptions: [{ value: '', label: 'Default (role)' }, { value: 'name', label: 'Name' }, { value: 'role', label: 'Role' }],
-        groupOptions: [{ value: '', label: 'No grouping' }, { value: 'role', label: 'Role' }, { value: 'status', label: 'Status' }],
-        onUpdate: (src) => renderAccessTable(latestData, src === 'search' || src === 'filter'),
-        onExportCsv: () => {
-          const csv = ['Name,Role,Allowed Sites,Status,Key Prefix', ...filtered.map((x) => [x.name, displayRole(x.role), (x.allowedDomains || ['*']).join('; '), x.revokedAt ? 'revoked' : 'active', x.tokenPrefix].map(csvEscape).join(','))].join('\n');
-          downloadExport('workspace-access-keys.csv', csv, 'text/csv;charset=utf-8');
-        },
-        onExportJson: () => downloadExport('workspace-access-keys.json', JSON.stringify(filtered, null, 2), 'application/json;charset=utf-8'),
-        onReset: () => { Object.assign(st, { search: '', role: '', status: '', domain: '', sortBy: '', sortDir: 'asc', sortBy2: '', groupBy: '', page: 1 }); st.selected.clear(); renderAccessTable(latestData); },
-      });
+    const siteSel = $('v3-rule-site-folder');
+    if (siteSel) {
+      const prev = siteSel.value;
+      siteSel.innerHTML =
+        `<option value="">Direct site domain</option>` +
+        folders.filter((f) => f.id !== graph.rootFolderId).map((f) => `<option value="${esc(f.id)}">Link Folder: ${esc(f.name)}</option>`).join('');
+      if (prev) siteSel.value = prev;
     }
+  }
 
-    const selAllEl = $('access-sel-all');
-    if (selAllEl) {
-      selAllEl.disabled = !isAdmin || selectable.length === 0;
-      selAllEl.checked = selectable.length > 0 && st.selected.size === selectable.length;
-      selAllEl.onchange = () => { if (selAllEl.checked) selectable.forEach((x) => st.selected.add(x.key)); else st.selected.clear(); renderAccessTable(latestData, true); };
-    }
+  function renderTemplatesBanner() {
+    const slot = $('v3-template-suggest');
+    if (!slot) return;
+    const templates = getTemplatesForDomain(activeDomain);
+    const top = templates[0];
+    if (!top) { slot.classList.add('hidden'); return; }
+    slot.classList.remove('hidden');
+    const heading = top.recommended && activeDomain ? `Suggested for ${activeDomain}` : 'Quick Start Template';
+    slot.innerHTML = `
+      <div class="v3-tpl-banner">
+        <div style="min-width:0;flex:1;">
+          <div class="row" style="gap:6px;flex-wrap:wrap;"><span class="badge info">${esc(heading)}</span><strong>${esc(top.name)}</strong></div>
+          <div class="muted small" style="margin-top:3px;">${esc(top.tagline)}</div>
+        </div>
+        <div class="row" style="gap:6px;">
+          <button type="button" class="primary sm" data-v3-apply-tpl="${esc(top.id)}">Use Template</button>
+          <button type="button" class="sm" id="v3-toggle-templates-btn">${showAllTemplates ? 'Hide' : 'Templates'}</button>
+        </div>
+      </div>
+      ${showAllTemplates ? `<div class="v3-template-grid">
+        ${templates
+          .map(
+            (t) => `<div class="item-card"><div class="item-head"><strong>${esc(t.name)}</strong>${t.shared ? '<span class="badge warn">Shared</span>' : ''}</div><div class="muted small">${esc(t.tagline)}</div><div class="item-actions"><button type="button" class="primary sm" data-v3-apply-tpl="${esc(t.id)}">Use Template</button></div></div>`
+          )
+          .join('')}
+      </div>` : ''}`;
+  }
 
-    const endpointFor = (key) => {
-      const [entity, id] = key.split(':');
-      return { entity, id, url: '/api/v1/workspaces/' + encodeURIComponent(workspaceId) + (entity === 'member' ? '/members/' : '/agents/') + encodeURIComponent(id) };
-    };
+  function renderRulesAndFoldersView() {
+    populateFolderSelects();
+    renderTemplatesBanner();
+    if ($('v3-folders-count')) $('v3-folders-count').textContent = String((graph.folders || []).length);
+    document.querySelectorAll('[data-v3-view]').forEach((b) => b.classList.toggle('active', b.dataset.v3View === graphViewMode));
 
-    renderBulkBar('access-dg-bulk', {
-      state: st,
-      canEdit: isAdmin,
-      selectedCount: st.selected.size,
-      totalMatching: selectable.length,
-      allSelected: selectable.length > 0 && st.selected.size === selectable.length,
-      onToggleAll: (checked) => { if (checked) selectable.forEach((x) => st.selected.add(x.key)); else st.selected.clear(); renderAccessTable(latestData, true); },
-      onRedraw: () => renderAccessTable(latestData, true),
-      actions: [
-        { label: 'Revoke', cls: 'warn-btn', onClick: async () => { const keys = [...st.selected]; for (const k of keys) await api(endpointFor(k).url, { method: 'DELETE' }); st.selected.clear(); showBanner('ok', 'Revoked ' + keys.length + ' access key(s).', 4500); await reloadAll(); } },
-        { label: 'Delete', cls: 'danger', onClick: async () => { const keys = [...st.selected]; for (const k of keys) await api(endpointFor(k).url + '?permanent=1', { method: 'DELETE' }); st.selected.clear(); showBanner('ok', 'Deleted ' + keys.length + ' access key(s).', 4500); await reloadAll(); } },
-      ],
-    });
-
-    const pg = paginateSlice(filtered, st);
-    renderPager('access-dg-pager', {
-      page: st.page, totalPages: pg.totalPages, start: pg.start, end: pg.end, total: pg.total, totalUnfiltered: allItems.length, pageSize: st.pageSize,
-      onPage: (p) => { st.page = p; renderAccessTable(latestData, true); },
-      onPageSize: (sz) => { st.pageSize = sz; st.page = 1; renderAccessTable(latestData, true); },
-    });
-
-    if (pg.pageRows.length === 0) {
-      $('access-tbody').innerHTML = '<tr><td colspan="5" class="muted">' + (allItems.length === 0 ? 'No access keys yet.' : 'No access keys match your filters.') + '</td></tr>';
+    const container = $('v3-graph-list');
+    if (!container) return;
+    const buckets = projectView(graph, graphViewMode);
+    if (buckets.length === 0) {
+      container.innerHTML = `<div class="muted small">No rules yet. Apply a Template or click Allow above.</div>`;
       return;
     }
 
-    const rows = [];
-    let lastGroup = null;
-    for (const item of pg.pageRows) {
-      const isSelf = item.id === myId;
-      const isEditing = isAdmin && editingState.accessKey === item.key;
-      const normRole = displayRole(item.role);
-      if (st.groupBy) {
-        const grpVal = st.groupBy === 'status' ? (item.revokedAt ? 'revoked' : 'active') : normRole;
-        if (grpVal !== lastGroup) {
-          const grpCount = pg.pageRows.filter((x) => (st.groupBy === 'status' ? (x.revokedAt ? 'revoked' : 'active') : displayRole(x.role)) === grpVal).length;
-          rows.push('<tr class="dg-group-row"><td colspan="5">' + esc(grpVal.toUpperCase()) + ' (' + grpCount + ')</td></tr>');
-          lastGroup = grpVal;
-        }
-      }
-      const capInfo = item.capabilities?.length ? ' <span class="badge info">' + item.capabilities.length + ' custom</span>' : '';
-      const siteLabel = item.allowedDomains?.length ? item.allowedDomains.join(', ') : 'All allowed';
-      const hasChk = isAdmin && !isSelf;
-      const knownRaw = resolveKnownRawToken(item, isSelf);
+    if (graphViewMode === VIEW_MODES.BY_FOLDER) {
+      container.innerHTML = buckets
+        .map((b) => {
+          const f = b.folder;
+          const bl = getBacklinks(graph, f.id);
+          const prov = b.providers;
+          const provSummary = prov.providers.length
+            ? prov.providers.map((p) => `#${p.priority} ${p.label} [${p.layer}]`).join(' -> ')
+            : 'None';
+          const sites = b.items.filter((it) => it.type === NODE_TYPES.SITE);
+          const keys = b.items.filter((it) => it.type === NODE_TYPES.KEY).sort((a, c) => Number(a.sortOrder ?? 0) - Number(c.sortOrder ?? 0));
 
-      rows.push(
-        '<tr>' +
-        '<td class="' + (hasChk ? 'td-chk' : 'td-chk-empty') + '">' + (hasChk ? '<input type="checkbox" class="dg-chk" data-sel-access="' + esc(item.key) + '"' + (st.selected.has(item.key) ? ' checked' : '') + ' />' : '') + '</td>' +
-        '<td class="td-primary"><div class="cell-name">' + esc(item.name) + (isSelf ? ' <span class="badge ok">you</span>' : '') + (item.revokedAt ? ' <span class="badge err">revoked</span>' : '') + '</div>' +
-        '<div class="cell-sub"><code>' + esc(item.tokenPrefix) + '</code></div></td>' +
-        '<td data-label="Role"><span class="badge ' + roleBadgeClass(item.role) + '">' + esc(normRole) + '</span>' + capInfo + '</td>' +
-        '<td data-label="Allowed Sites">' + esc(siteLabel) + '</td>' +
-        '<td class="td-full"><div class="actions-bar">' +
-        '<div class="actions-safe">' +
-        (!isAdmin ? '' : '<button type="button" class="sm" data-edit-access="' + esc(item.key) + '">' + (isEditing ? 'Close' : 'Edit') + '</button>') +
-        (knownRaw
-          ? '<button type="button" class="sm ok-btn" data-copy-access-key="' + esc(item.id) + '" title="Copy access key">Copy Key</button>' +
-            '<button type="button" class="sm" data-copy-access-mcp="' + esc(item.id) + '" title="Copy MCP JSON snippet for this key">MCP JSON</button>'
-          : '') +
-        '</div>' +
-        '<div class="actions-danger">' +
-        (!isAdmin || isSelf ? '' : (item.revokedAt
-          ? '<button type="button" class="ok-btn sm" data-reactivate-access="' + esc(item.key) + '">Reactivate</button><button type="button" class="danger sm" data-delete-access="' + esc(item.key) + '">Delete</button>'
-          : '<button type="button" class="danger sm" data-revoke-access="' + esc(item.key) + '">Revoke</button>')) +
-        '</div></div></td></tr>'
-      );
-
-      if (isEditing) {
-        const isAgent = item.entity === 'agent';
-        const availableRoles = isAgent ? UNIFIED_ROLE_OPTIONS.filter((r) => r.value !== 'owner') : UNIFIED_ROLE_OPTIONS;
-        const curVal = availableRoles.some((r) => r.value === normRole) ? normRole : (isAgent ? 'operator' : 'admin');
-        const roleOpts = availableRoles.map((r) => '<option value="' + r.value + '"' + (curVal === r.value ? ' selected' : '') + '>' + esc(r.label) + '</option>').join('');
-        const customEnabled = isAgent && Boolean(item.capabilities?.length);
-        const capSet = new Set(item.capabilities || []);
-        const capBoxes = ALL_CAPS.map((c) => '<label class="cap-chk"><input type="checkbox" data-edit-cap="' + c.id + '"' + (capSet.has(c.id) ? ' checked' : '') + ' />' + esc(c.label) + '</label>').join('');
-
-        rows.push(
-          '<tr class="edit-row"><td colspan="5"><div class="edit-panel">' +
-          '<div class="edit-fields-grid">' +
-          '<input id="edit-access-name-' + esc(item.id) + '" value="' + esc(item.name) + '" placeholder="Name" />' +
-          '<select id="edit-access-role-' + esc(item.id) + '">' + roleOpts + '</select>' +
-          (isAgent ? '<input id="edit-access-domains-' + esc(item.id) + '" value="' + esc((item.allowedDomains || []).join(', ')) + '" placeholder="Allowed sites (blank = all)" />' : '') +
-          '</div>' +
-          (isAgent ? '<div><label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text);cursor:pointer;"><input type="checkbox" id="edit-access-custom-caps-' + esc(item.id) + '"' + (customEnabled ? ' checked' : '') + ' style="width:auto;" />Customize granular permissions (optional)</label><div id="edit-access-caps-box-' + esc(item.id) + '" class="caps-grid' + (customEnabled ? '' : ' hidden') + '">' + capBoxes + '</div></div>' : '') +
-          '<div class="row" style="justify-content:space-between;"><div class="row">' +
-          '<button type="button" class="primary sm" data-save-access="' + esc(item.key) + '">Save</button>' +
-          '<button type="button" class="warn-btn sm" data-rotate-access="' + esc(item.key) + '">Rotate Key</button>' +
-          '<button type="button" class="sm" data-cancel-access="' + esc(item.key) + '">Cancel</button>' +
-          '</div>' + (isSelf ? '' : '<button type="button" class="danger sm" data-delete-access="' + esc(item.key) + '">Delete Permanently</button>') +
-          '</div></div></td></tr>'
-        );
-      }
-    }
-
-    $('access-tbody').innerHTML = rows.join('');
-
-    document.querySelectorAll('[data-copy-access-key]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const item = allItems.find((x) => x.id === btn.dataset.copyAccessKey);
-        const tok = item ? resolveKnownRawToken(item, item.id === myId) : '';
-        if (!tok) return;
-        copyWithButtonFeedback(tok, btn, (item?.name || 'Access') + ' key');
-        setAdminStatus((item?.name || 'Access') + ' key copied.');
-      });
-    });
-    document.querySelectorAll('[data-copy-access-mcp]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const item = allItems.find((x) => x.id === btn.dataset.copyAccessMcp);
-        const tok = item ? resolveKnownRawToken(item, item.id === myId) : '';
-        if (!tok) return;
-        const snippet = JSON.stringify(
-          { mcpServers: { 'browser-bridge-cloud': { url: getApiOrigin() + '/mcp', headers: { Authorization: 'Bearer ' + tok } } } },
-          null,
-          2
-        );
-        copyWithButtonFeedback(snippet, btn, 'MCP JSON config');
-        setAdminStatus('MCP JSON config copied — ready to paste into Cursor, Claude, or Antigravity.');
-      });
-    });
-    document.querySelectorAll('[data-sel-access]').forEach((chk) => {
-      chk.addEventListener('change', () => {
-        if (chk.checked) st.selected.add(chk.dataset.selAccess); else st.selected.delete(chk.dataset.selAccess);
-        renderAccessTable(latestData, true);
-      });
-    });
-    document.querySelectorAll('[data-edit-access]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        editingState.accessKey = editingState.accessKey === btn.dataset.editAccess ? null : btn.dataset.editAccess;
-        renderAccessTable(latestData);
-      });
-    });
-    document.querySelectorAll('[data-cancel-access]').forEach((btn) => {
-      btn.addEventListener('click', () => { editingState.accessKey = null; renderAccessTable(latestData); });
-    });
-    document.querySelectorAll('[id^="edit-access-custom-caps-"]').forEach((chk) => {
-      chk.addEventListener('change', () => {
-        const id = chk.id.replace('edit-access-custom-caps-', '');
-        $('edit-access-caps-box-' + id)?.classList.toggle('hidden', !chk.checked);
-      });
-    });
-    document.querySelectorAll('[data-save-access]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const { entity, id, url } = endpointFor(btn.dataset.saveAccess);
-        const name = ($('edit-access-name-' + id)?.value || '').trim();
-        const role = $('edit-access-role-' + id)?.value || 'operator';
-        const payload = { name, role };
-        if (entity === 'agent') {
-          const domRaw = ($('edit-access-domains-' + id)?.value || '').trim();
-          payload.allowedDomains = domRaw ? domRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
-          if ($('edit-access-custom-caps-' + id)?.checked) {
-            const caps = [...document.querySelectorAll('#edit-access-caps-box-' + id + ' input[data-edit-cap]:checked')].map((i) => i.dataset.editCap);
-            if (!caps.length) { setFormMsg('access-form-msg', 'err', 'Select at least one custom permission or uncheck the option.'); return; }
-            payload.capabilities = caps;
-          } else {
-            payload.capabilities = [];
-          }
-        }
-        btn.disabled = true; btn.textContent = 'Saving…';
-        try {
-          await api(url, { method: 'PATCH', body: JSON.stringify(payload) });
-          editingState.accessKey = null;
-          setFormMsg('access-form-msg', 'ok', 'Access key "' + name + '" updated (' + displayRole(role) + ').');
-          showBanner('ok', 'Updated "' + name + '" (' + displayRole(role) + ').', 4000);
-          await reloadAll();
-        } catch (err) {
-          btn.disabled = false; btn.textContent = 'Save';
-          setFormMsg('access-form-msg', 'err', err.message);
-          showBanner('err', 'Error updating key: ' + err.message);
-        }
-      });
-    });
-    document.querySelectorAll('[data-rotate-access]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const { id, url } = endpointFor(btn.dataset.rotateAccess);
-        btn.disabled = true; btn.textContent = 'Rotating…';
-        try {
-          const res = await api(url, { method: 'PATCH', body: JSON.stringify({ rotateToken: true }) });
-          const rec = res.member || res.agent || {};
-          if (rec.token) rememberKnownRawToken(rec.id, rec.token);
-          if (id === myId && rec.token) { sessionToken = rec.token; saveWebSession(sessionToken); }
-          editingState.accessKey = null;
-          showTokenBanner('New Access Key (' + (rec.name || '') + ' · ' + displayRole(rec.role) + ')', res);
-          showBanner('ok', 'Access key rotated.', 4500);
-          await reloadAll();
-        } catch (err) {
-          btn.disabled = false; btn.textContent = 'Rotate Key';
-          showBanner('err', 'Error rotating key: ' + err.message);
-        }
-      });
-    });
-    document.querySelectorAll('[data-reactivate-access]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const { url } = endpointFor(btn.dataset.reactivateAccess);
-        btn.disabled = true;
-        try { await api(url, { method: 'PATCH', body: JSON.stringify({ reactivate: true }) }); showBanner('ok', 'Access key reactivated.', 3500); await reloadAll(); }
-        catch (err) { btn.disabled = false; showBanner('err', err.message); }
-      });
-    });
-    document.querySelectorAll('[data-revoke-access]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const { url } = endpointFor(btn.dataset.revokeAccess);
-        btn.disabled = true;
-        try { await api(url, { method: 'DELETE' }); editingState.accessKey = null; showBanner('ok', 'Access key revoked.', 3500); await reloadAll(); }
-        catch (err) { btn.disabled = false; showBanner('err', err.message); }
-      });
-    });
-    document.querySelectorAll('[data-delete-access]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const { url } = endpointFor(btn.dataset.deleteAccess);
-        btn.disabled = true;
-        try { await api(url + '?permanent=1', { method: 'DELETE' }); editingState.accessKey = null; showBanner('ok', 'Access key permanently deleted.', 3500); await reloadAll(); }
-        catch (err) { btn.disabled = false; showBanner('err', err.message); }
-      });
-    });
-  }
-
-  /* ==================== SECTION 2: CONNECTED BROWSERS ==================== */
-  function renderBrowsersTable(data, skipToolbar = false) {
-    const isAdmin = currentPerms.isAdmin;
-    const st = tableStates.browsers;
-    const allBrowsers = data?.browsers || [];
-    const thisBrowserId = isExt ? (extState?.cloudRelay?.browserId || '') : '';
-
-    const q = st.search.trim().toLowerCase();
-    let filtered = allBrowsers.filter((b) => {
-      const bStatus = b.revoked_at ? 'revoked' : b.online ? 'online' : 'offline';
-      if (st.status && bStatus !== st.status) return false;
-      if (q) {
-        const corpus = (b.name + ' ' + bStatus + ' ' + (b.token_prefix || '')).toLowerCase();
-        for (const term of q.split(/\s+/).filter(Boolean)) if (!corpus.includes(term)) return false;
-      }
-      return true;
-    });
-
-    if (st.sortBy || st.sortBy2) {
-      const cmp = (a, b, f) => (f === 'name' ? String(a.name).localeCompare(String(b.name)) : f === 'status' ? (a.online ? 1 : 0) - (b.online ? 1 : 0) : f === 'last_seen_at' ? String(a.last_seen_at || '').localeCompare(String(b.last_seen_at || '')) : 0);
-      filtered = [...filtered].sort((a, b) => {
-        if (st.sortBy) { const c1 = cmp(a, b, st.sortBy); if (c1 !== 0) return st.sortDir === 'desc' ? -c1 : c1; }
-        if (st.sortBy2) { const c2 = cmp(a, b, st.sortBy2); if (c2 !== 0) return st.sortDir2 === 'desc' ? -c2 : c2; }
-        return 0;
-      });
-    }
-
-    const validSel = new Set(filtered.map((b) => b.id));
-    for (const id of [...st.selected]) if (!validSel.has(id)) st.selected.delete(id);
-
-    if (!skipToolbar) {
-      renderTableToolbar('browsers-dg-controls', {
-        state: st,
-        placeholder: 'Search browsers…',
-        pills: [{ key: 'status', value: '', label: 'All' }, { key: 'status', value: 'online', label: 'Online' }, { key: 'status', value: 'offline', label: 'Offline' }, { key: 'status', value: 'revoked', label: 'Revoked' }],
-        sortOptions: [{ value: '', label: 'Default' }, { value: 'name', label: 'Name' }, { value: 'status', label: 'Status' }, { value: 'last_seen_at', label: 'Last Seen' }],
-        onUpdate: (src) => renderBrowsersTable(latestData, src === 'search'),
-        onExportCsv: () => {
-          const csv = ['Name,Status,Last Seen,Prefix', ...filtered.map((b) => [b.name, b.revoked_at ? 'revoked' : b.online ? 'online' : 'offline', b.last_seen_at || '', b.token_prefix || ''].map(csvEscape).join(','))].join('\n');
-          downloadExport('workspace-browsers.csv', csv, 'text/csv;charset=utf-8');
-        },
-        onExportJson: () => downloadExport('workspace-browsers.json', JSON.stringify(filtered, null, 2), 'application/json;charset=utf-8'),
-        onReset: () => { Object.assign(st, { search: '', status: '', sortBy: '', sortDir: 'desc', sortBy2: '', page: 1 }); st.selected.clear(); renderBrowsersTable(latestData); },
-      });
-    }
-
-    const selAllEl = $('browsers-sel-all');
-    if (selAllEl) {
-      selAllEl.disabled = !isAdmin || filtered.length === 0;
-      selAllEl.checked = filtered.length > 0 && st.selected.size === filtered.length;
-      selAllEl.onchange = () => { if (selAllEl.checked) filtered.forEach((b) => st.selected.add(b.id)); else st.selected.clear(); renderBrowsersTable(latestData, true); };
-    }
-
-    renderBulkBar('browsers-dg-bulk', {
-      state: st,
-      canEdit: isAdmin,
-      selectedCount: st.selected.size,
-      totalMatching: filtered.length,
-      allSelected: filtered.length > 0 && st.selected.size === filtered.length,
-      onToggleAll: (checked) => { if (checked) filtered.forEach((b) => st.selected.add(b.id)); else st.selected.clear(); renderBrowsersTable(latestData, true); },
-      onRedraw: () => renderBrowsersTable(latestData, true),
-      actions: [
-        { label: 'Revoke', cls: 'warn-btn', onClick: async () => { const ids = [...st.selected]; for (const id of ids) await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(id), { method: 'DELETE' }); st.selected.clear(); showBanner('ok', 'Revoked ' + ids.length + ' browser(s).', 4000); await reloadAll(); } },
-        { label: 'Delete', cls: 'danger', onClick: async () => { const ids = [...st.selected]; for (const id of ids) await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(id) + '?permanent=1', { method: 'DELETE' }); st.selected.clear(); showBanner('ok', 'Deleted ' + ids.length + ' browser(s).', 4000); await reloadAll(); } },
-      ],
-    });
-
-    const pg = paginateSlice(filtered, st);
-    renderPager('browsers-dg-pager', {
-      page: st.page, totalPages: pg.totalPages, start: pg.start, end: pg.end, total: pg.total, totalUnfiltered: allBrowsers.length, pageSize: st.pageSize,
-      onPage: (p) => { st.page = p; renderBrowsersTable(latestData, true); },
-      onPageSize: (sz) => { st.pageSize = sz; st.page = 1; renderBrowsersTable(latestData, true); },
-    });
-
-    if (pg.pageRows.length === 0) {
-      $('browsers-tbody').innerHTML = '<tr><td colspan="5" class="muted">' + (allBrowsers.length === 0 ? 'No paired browsers yet.' : 'No browsers match your filter.') + '</td></tr>';
+          return `
+            <article class="item-card ${b.paused ? 'is-paused' : ''}">
+              <div class="item-head">
+                <div style="min-width:0;flex:1;">
+                  <div class="row" style="gap:6px;flex-wrap:wrap;">
+                    <strong>${esc(f.name)}</strong>
+                    ${f.shared ? '<span class="badge warn">Shared</span>' : ''}
+                    <span class="badge ${b.paused ? 'err' : 'ok'}">${b.paused ? 'Paused' : 'Active'}</span>
+                    ${bl.totalCount > 0 ? `<span class="badge info">Used by ${bl.totalCount}</span>` : ''}
+                  </div>
+                  <div class="muted small">${esc(b.subtitle)}</div>
+                </div>
+              </div>
+              <div class="ag-kv-grid">
+                <div class="ag-kv-item"><span class="ag-kv-label">Provider Chain</span><span class="ag-kv-val">${esc(provSummary)}${prov.inherited ? ` (inherited)` : ''}</span></div>
+                <div class="ag-kv-item"><span class="ag-kv-label">Sites</span><span class="ag-kv-val">${sites.length ? esc(sites.map((s) => s.meta?.domain || s.name).join(', ')) : 'None'}</span></div>
+              </div>
+              ${keys.map((k, i) => `<div class="v3-kv-row"><span><strong>#${i + 1} ${esc(k.meta?.label || k.name)}</strong> <span class="badge">${esc(k.meta?.layer || 'L3')}</span></span><span class="row">${i > 0 ? `<button type="button" class="sm" data-v3-key-up="${esc(k.id)}">Up</button>` : ''}<button type="button" class="sm danger" data-v3-del-item="${esc(k.id)}">Remove</button></span></div>`).join('')}
+              ${b.links.map((l) => {
+                const tName = l.targetType === 'folder' ? getFolderById(graph, l.targetId)?.name || l.targetId : l.targetId;
+                return `<div class="v3-kv-row"><span>Link -> <strong>${esc(tName)}</strong></span><button type="button" class="sm" data-v3-del-link="${esc(l.id)}">Unlink</button></div>`;
+              }).join('')}
+              ${b.rules.length
+                ? b.rules.map((r) => {
+                    const fmt = formatRuleSentence(graph, r);
+                    return `<div class="v3-rule-row">
+                      <div class="v3-rule-sentence">${esc(fmt.text)}</div>
+                      <div class="item-actions">
+                        <div class="item-actions-safe">
+                          <button type="button" class="sm" data-v3-toggle-rule="${esc(r.id)}">${r.paused ? 'Resume' : 'Pause'}</button>
+                          <button type="button" class="sm ok-btn" data-v3-run-rule="${esc(r.id)}" data-v3-run-folder="${esc(f.id)}">Run</button>
+                        </div>
+                        <button type="button" class="sm danger" data-v3-del-rule="${esc(r.id)}">Delete</button>
+                      </div>
+                    </div>`;
+                  }).join('')
+                : `<div class="muted small">No rules in this folder yet.</div>`}
+              <div class="item-actions">
+                <div class="item-actions-safe">
+                  <button type="button" class="sm" data-v3-toggle-folder="${esc(f.id)}">${f.paused ? 'Resume' : 'Pause'}</button>
+                  <button type="button" class="sm" data-v3-share-folder="${esc(f.id)}">Share</button>
+                </div>
+                ${f.id !== graph.rootFolderId ? `<button type="button" class="sm danger" data-v3-del-folder="${esc(f.id)}">Delete</button>` : '<span></span>'}
+              </div>
+            </article>`;
+        })
+        .join('');
       return;
     }
 
-    const rows = [];
-    for (const b of pg.pageRows) {
-      const isEditing = isAdmin && editingState.browserId === b.id;
-      const isThis = thisBrowserId && b.id === thisBrowserId;
-      const devSummary = b.device?.summary
-        ? b.device.summary + (b.device.extVersion ? ' · v' + b.device.extVersion : '')
-        : '';
-      const wsIdText = latestData?.workspace?.id || workspaceId || '';
-      rows.push(
-        '<tr>' +
-        '<td class="' + (isAdmin ? 'td-chk' : 'td-chk-empty') + '">' + (isAdmin ? '<input type="checkbox" class="dg-chk" data-sel-browser="' + esc(b.id) + '"' + (st.selected.has(b.id) ? ' checked' : '') + ' />' : '') + '</td>' +
-        '<td class="td-primary"><div class="cell-name">' + esc(b.name) + (isThis ? ' <span class="badge info">this browser</span>' : '') + (b.revoked_at ? ' <span class="badge err">revoked</span>' : '') + '</div>' +
-        (devSummary ? '<div class="cell-sub">' + esc(devSummary) + '</div>' : '') +
-        '<div class="cell-sub">Browser ID: <code>' + esc(b.id || '') + '</code>' + (wsIdText ? ' · Workspace: <code>' + esc(wsIdText) + '</code>' : '') + '</div></td>' +
-        '<td data-label="Status"><span class="badge ' + (b.online ? 'ok' : '') + '">' + (b.online ? 'ONLINE' : 'offline') + '</span></td>' +
-        '<td data-label="Last Seen" title="' + esc(b.last_seen_at || '') + '">' + esc(fmtLocalDateTime(b.last_seen_at)) + '</td>' +
-        '<td class="td-full"><div class="actions-bar">' +
-        '<div class="actions-safe">' +
-        (!isAdmin ? '' : '<button type="button" class="sm" data-edit-browser="' + esc(b.id) + '">' + (isEditing ? 'Close' : 'Edit') + '</button>') +
-        (isThis ? '<button type="button" class="sm" data-reconnect-browser="1" title="Reconnect this browser to the relay">Reconnect</button>' : '') +
-        '</div>' +
-        '<div class="actions-danger">' +
-        (!isAdmin ? '' : (b.revoked_at
-          ? '<button type="button" class="ok-btn sm" data-reactivate-browser="' + esc(b.id) + '">Reactivate</button><button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">Delete</button>'
-          : '<button type="button" class="danger sm" data-revoke-browser="' + esc(b.id) + '">Revoke</button>')) +
-        '</div></div></td></tr>'
-      );
-      if (isEditing) {
-        rows.push(
-          '<tr class="edit-row"><td colspan="5"><div class="edit-panel">' +
-          '<div class="edit-fields-grid"><input id="edit-browser-name-' + esc(b.id) + '" value="' + esc(b.name) + '" placeholder="Browser name" /></div>' +
-          '<div class="row" style="justify-content:space-between;"><div class="row">' +
-          '<button type="button" class="primary sm" data-save-browser="' + esc(b.id) + '">Save</button>' +
-          '<button type="button" class="warn-btn sm" data-rotate-browser="' + esc(b.id) + '">Rotate Key</button>' +
-          '<button type="button" class="sm" data-cancel-browser="' + esc(b.id) + '">Cancel</button>' +
-          '</div><button type="button" class="danger sm" data-delete-browser="' + esc(b.id) + '">Delete Permanently</button></div>' +
-          '</div></td></tr>'
-        );
-      }
-    }
-    $('browsers-tbody').innerHTML = rows.join('');
-
-    document.querySelectorAll('[data-reconnect-browser]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        btn.textContent = 'Reconnecting…';
-        try {
-          await sendBg({ type: 'abb_reconnect_native' });
-          await reloadAll();
-          showBanner('ok', 'Browser relay reconnected.', 3000);
-        } catch (err) {
-          btn.disabled = false;
-          btn.textContent = 'Reconnect';
-          showBanner('err', err.message);
-        }
-      });
-    });
-    document.querySelectorAll('[data-sel-browser]').forEach((chk) => {
-      chk.addEventListener('change', () => {
-        if (chk.checked) st.selected.add(chk.dataset.selBrowser); else st.selected.delete(chk.dataset.selBrowser);
-        renderBrowsersTable(latestData, true);
-      });
-    });
-    document.querySelectorAll('[data-edit-browser]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        editingState.browserId = editingState.browserId === btn.dataset.editBrowser ? null : btn.dataset.editBrowser;
-        renderBrowsersTable(latestData);
-      });
-    });
-    document.querySelectorAll('[data-cancel-browser]').forEach((btn) => {
-      btn.addEventListener('click', () => { editingState.browserId = null; renderBrowsersTable(latestData); });
-    });
-    document.querySelectorAll('[data-save-browser]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.dataset.saveBrowser;
-        const name = ($('edit-browser-name-' + id)?.value || '').trim();
-        btn.disabled = true; btn.textContent = 'Saving…';
-        try {
-          await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ name }) });
-          editingState.browserId = null;
-          setFormMsg('browser-form-msg', 'ok', 'Browser renamed to "' + name + '".');
-          showBanner('ok', 'Browser renamed to "' + name + '".', 3500);
-          await reloadAll();
-        } catch (err) { btn.disabled = false; btn.textContent = 'Save'; setFormMsg('browser-form-msg', 'err', err.message); }
-      });
-    });
-    document.querySelectorAll('[data-rotate-browser]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.dataset.rotateBrowser;
-        btn.disabled = true;
-        try {
-          const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ rotateToken: true }) });
-          editingState.browserId = null;
-          showTokenBanner('New Browser Key (' + res.browser.name + ')', res);
-          await reloadAll();
-        } catch (err) { btn.disabled = false; showBanner('err', err.message); }
-      });
-    });
-    document.querySelectorAll('[data-reactivate-browser]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        try { await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(btn.dataset.reactivateBrowser), { method: 'PATCH', body: JSON.stringify({ reactivate: true }) }); await reloadAll(); }
-        catch (err) { btn.disabled = false; showBanner('err', err.message); }
-      });
-    });
-    document.querySelectorAll('[data-revoke-browser]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        try { await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(btn.dataset.revokeBrowser), { method: 'DELETE' }); editingState.browserId = null; await reloadAll(); }
-        catch (err) { btn.disabled = false; showBanner('err', err.message); }
-      });
-    });
-    document.querySelectorAll('[data-delete-browser]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        try { await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/' + encodeURIComponent(btn.dataset.deleteBrowser) + '?permanent=1', { method: 'DELETE' }); editingState.browserId = null; await reloadAll(); }
-        catch (err) { btn.disabled = false; showBanner('err', err.message); }
-      });
-    });
+    // Smart Views (By Site / By App / By Browser / Active)
+    container.innerHTML = buckets
+      .map(
+        (b) => `
+        <article class="item-card">
+          <div class="item-head"><strong>${esc(b.title)}</strong><span class="badge">${b.rules.length} rule${b.rules.length === 1 ? '' : 's'}</span></div>
+          ${b.rules
+            .map((r) => {
+              const fmt = formatRuleSentence(graph, r);
+              return `<div class="v3-rule-row">
+                <div class="v3-rule-sentence">${esc(fmt.text)}</div>
+                <div class="item-actions">
+                  <div class="item-actions-safe">
+                    <button type="button" class="sm" data-v3-toggle-rule="${esc(r.id)}">${r.paused ? 'Resume' : 'Pause'}</button>
+                    <button type="button" class="sm ok-btn" data-v3-run-rule="${esc(r.id)}" data-v3-run-folder="${esc(r.folderId)}">Run</button>
+                  </div>
+                </div>
+              </div>`;
+            })
+            .join('')}
+        </article>`
+      )
+      .join('');
   }
 
-  /* ==================== SECTION 3: SITES / ALLOWED SITES ==================== */
-  function getSiteEntries() {
+  // --- Sub-View 2: Sites (Bounded 6/page) ---
+  function renderSitesView() {
     if (isExt) {
-      const map = extState?.allowlist || {};
-      const cloudPolicies = latestData?.policies || {};
-      return Object.entries(map).map(([domain, p]) => ({
-        domain,
-        enabled: p.enabled !== false,
-        level: p.level || 'confirm',
-        updatedAt: cloudPolicies[domain]?.updatedAt || p.updatedAt || '',
-      }));
-    }
-    return Object.entries(latestData?.policies || {}).map(([domain, p]) => ({
-      domain,
-      enabled: p.enabled !== false,
-      level: p.level || 'confirm',
-      updatedAt: p.updatedAt || '',
-    }));
-  }
-
-  function renderPoliciesTable(skipToolbar = false) {
-    const canEdit = isExt ? true : currentPerms.isAdmin;
-    const st = tableStates.policies;
-    const allEntries = getSiteEntries();
-    if ($('allowlist-count')) $('allowlist-count').textContent = String(allEntries.length);
-
-    const q = st.search.trim().toLowerCase();
-    let filtered = allEntries.filter((row) => {
-      if (st.level && row.level !== st.level) return false;
-      if (q) {
-        const corpus = (row.domain + ' ' + row.level + ' ' + (row.addedBy || '') + ' ' + (row.updatedAt || '')).toLowerCase();
-        for (const term of q.split(/\s+/).filter(Boolean)) if (!corpus.includes(term)) return false;
+      const cur = extState?.currentTab;
+      const host = cur?.policy?.hostname || activeDomain || '';
+      if ($('cur-domain')) $('cur-domain').textContent = host || 'No web tab';
+      const allowed = Boolean(cur?.policy?.allowed);
+      if ($('cur-tab-badge')) {
+        $('cur-tab-badge').textContent = allowed ? (cur.policy.level === 'autonomous' ? 'Auto' : 'Ask First') : 'Inactive';
+        $('cur-tab-badge').className = `badge ${allowed ? 'ok' : ''}`;
       }
-      return true;
-    });
-
-    if (st.sortBy || st.sortBy2) {
-      filtered = [...filtered].sort((a, b) => {
-        if (st.sortBy) { const c1 = String(a[st.sortBy] || '').localeCompare(String(b[st.sortBy] || '')); if (c1 !== 0) return st.sortDir === 'desc' ? -c1 : c1; }
-        if (st.sortBy2) { const c2 = String(a[st.sortBy2] || '').localeCompare(String(b[st.sortBy2] || '')); if (c2 !== 0) return st.sortDir2 === 'desc' ? -c2 : c2; }
-        return 0;
-      });
+      if ($('cur-tab-status')) $('cur-tab-status').textContent = cur?.policy?.reason || (allowed ? 'Allowed' : 'Default-deny');
     }
 
-    const validSel = new Set(filtered.map((r) => r.domain));
-    for (const dom of [...st.selected]) if (!validSel.has(dom)) st.selected.delete(dom);
+    const source = isExt && !isCloudReady() ? (extState?.allowlist || {}) : (latestData?.policies || extState?.allowlist || {});
+    const q = search.sites.toLowerCase();
+    const rows = Object.entries(source)
+      .map(([domain, cfg]) => ({ domain, level: cfg?.level || 'confirm', enabled: cfg?.enabled !== false }))
+      .filter((r) => !q || r.domain.toLowerCase().includes(q))
+      .sort((a, b) => a.domain.localeCompare(b.domain));
 
-    if (!skipToolbar) {
-      renderTableToolbar('policies-dg-controls', {
-        state: st,
-        placeholder: 'Search sites (e.g. google, auto)…',
-        pills: [{ key: 'level', value: '', label: 'All' }, { key: 'level', value: 'autonomous', label: 'Auto' }, { key: 'level', value: 'confirm', label: 'Ask First' }, { key: 'level', value: 'blocked', label: 'Blocked' }],
-        sortOptions: [{ value: 'domain', label: 'Site (A–Z)' }, { value: 'level', label: 'Mode' }, { value: 'updatedAt', label: 'Updated' }],
-        groupOptions: [{ value: '', label: 'No grouping' }, { value: 'level', label: 'Mode' }],
-        onUpdate: (src) => renderPoliciesTable(src === 'search'),
-        onExportCsv: () => {
-          const csv = ['Site,Mode,Enabled,Updated', ...filtered.map((r) => [r.domain, r.level, r.enabled, r.updatedAt || ''].map(csvEscape).join(','))].join('\n');
-          downloadExport('workspace-site-rules.csv', csv, 'text/csv;charset=utf-8');
-        },
-        onExportJson: () => downloadExport('workspace-site-rules.json', JSON.stringify(filtered, null, 2), 'application/json;charset=utf-8'),
-        onReset: () => { Object.assign(st, { search: '', level: '', sortBy: 'domain', sortDir: 'asc', sortBy2: '', groupBy: '', page: 1 }); st.selected.clear(); renderPoliciesTable(); },
-      });
-    }
-
-    const selAllEl = $('policies-sel-all');
-    if (selAllEl) {
-      selAllEl.disabled = !canEdit || filtered.length === 0;
-      selAllEl.checked = filtered.length > 0 && st.selected.size === filtered.length;
-      selAllEl.onchange = () => { if (selAllEl.checked) filtered.forEach((r) => st.selected.add(r.domain)); else st.selected.clear(); renderPoliciesTable(true); };
-    }
-
-    const applyBulkPolicies = async (buildEntry, label) => {
-      const doms = [...st.selected];
-      if (isExt) {
-        for (const d of doms) {
-          const entry = buildEntry(d);
-          if (entry.remove) await sendBg({ type: 'abb_remove_domain', domain: d });
-          else await sendBg({ type: 'abb_set_domain', domain: d, enabled: entry.enabled, level: entry.level });
-        }
-      } else {
-        const policies = {};
-        for (const d of doms) policies[d] = buildEntry(d);
-        await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/policies', { method: 'PUT', body: JSON.stringify({ policies }) });
-      }
-      st.selected.clear();
-      setFormMsg('policy-form-msg', 'ok', label + ' (' + doms.length + ' site rule(s)).');
-      showBanner('ok', label + ' (' + doms.length + ' site rule(s)).', 4000);
-      await reloadAll();
-    };
-
-    renderBulkBar('policies-dg-bulk', {
-      state: st,
-      canEdit,
-      selectedCount: st.selected.size,
-      totalMatching: filtered.length,
-      allSelected: filtered.length > 0 && st.selected.size === filtered.length,
-      onToggleAll: (checked) => { if (checked) filtered.forEach((r) => st.selected.add(r.domain)); else st.selected.clear(); renderPoliciesTable(true); },
-      onRedraw: () => renderPoliciesTable(true),
-      actions: [
-        { label: 'Set Auto', cls: 'ok-btn', onClick: () => applyBulkPolicies(() => ({ enabled: true, level: 'autonomous' }), 'Updated to Auto') },
-        { label: 'Set Ask First', cls: 'warn-btn', onClick: () => applyBulkPolicies(() => ({ enabled: true, level: 'confirm' }), 'Updated to Ask First') },
-        { label: 'Delete', cls: 'danger', onClick: () => applyBulkPolicies(() => ({ remove: true }), 'Deleted') },
-      ],
-    });
-
-    const pg = paginateSlice(filtered, st);
-    renderPager('policies-dg-pager', {
-      page: st.page, totalPages: pg.totalPages, start: pg.start, end: pg.end, total: pg.total, totalUnfiltered: allEntries.length, pageSize: st.pageSize,
-      onPage: (p) => { st.page = p; renderPoliciesTable(true); },
-      onPageSize: (sz) => { st.pageSize = sz; st.page = 1; renderPoliciesTable(true); },
-    });
-
-    if (pg.pageRows.length === 0) {
-      $('policies-tbody').innerHTML = '<tr><td colspan="5" class="muted">' + (allEntries.length === 0 ? 'No site rules yet. Default-deny is active.' : 'No site rules match your filter.') + '</td></tr>';
+    if ($('sites-count')) $('sites-count').textContent = String(rows.length);
+    const listEl = $('sites-list');
+    if (!listEl) return;
+    if (rows.length === 0) {
+      listEl.innerHTML = `<div class="muted small">No sites allowed yet (default-deny).</div>`;
+      renderPager($('sites-pager'), 1, 0, () => {});
       return;
     }
-
-    const rows = [];
-    let lastGroup = null;
-    for (const p of pg.pageRows) {
-      const dom = p.domain;
-      if (st.groupBy) {
-        const gVal = String(p[st.groupBy] || 'Other');
-        if (gVal !== lastGroup) {
-          const cnt = pg.pageRows.filter((x) => String(x[st.groupBy] || 'Other') === gVal).length;
-          rows.push('<tr class="dg-group-row"><td colspan="5">' + esc(gVal.toUpperCase()) + ' (' + cnt + ')</td></tr>');
-          lastGroup = gVal;
-        }
-      }
-      const levelCell = canEdit
-        ? '<select class="inline-sel" data-update-policy-level="' + esc(dom) + '">' +
-          '<option value="confirm"' + (p.level === 'confirm' ? ' selected' : '') + '>Ask First</option>' +
-          '<option value="autonomous"' + (p.level === 'autonomous' ? ' selected' : '') + '>Auto</option>' +
-          '<option value="blocked"' + (p.level === 'blocked' ? ' selected' : '') + '>Blocked</option></select>'
-        : '<span class="badge ' + (p.level === 'autonomous' ? 'ok' : p.level === 'blocked' ? 'err' : 'warn') + '">' + esc(p.level) + '</span>';
-
-      rows.push(
-        '<tr>' +
-        '<td class="' + (canEdit ? 'td-chk' : 'td-chk-empty') + '">' + (canEdit ? '<input type="checkbox" class="dg-chk" data-sel-policy="' + esc(dom) + '"' + (st.selected.has(dom) ? ' checked' : '') + ' />' : '') + '</td>' +
-        '<td class="td-primary"><div class="cell-name"><code>' + esc(dom) + '</code></div></td>' +
-        '<td data-label="Mode">' + levelCell + '</td>' +
-        '<td data-label="Updated">' + esc(fmtLocalDateTime(p.updatedAt)) + '</td>' +
-        '<td class="td-full"><div class="actions-bar"><div class="actions-safe"></div><div class="actions-danger">' +
-        (!canEdit ? '' : '<button type="button" class="danger sm" data-delete-policy="' + esc(dom) + '">Delete</button>') +
-        '</div></div></td></tr>'
-      );
-    }
-    $('policies-tbody').innerHTML = rows.join('');
-
-    document.querySelectorAll('[data-sel-policy]').forEach((chk) => {
-      chk.addEventListener('change', () => {
-        if (chk.checked) st.selected.add(chk.dataset.selPolicy); else st.selected.delete(chk.dataset.selPolicy);
-        renderPoliciesTable(true);
-      });
-    });
-    document.querySelectorAll('[data-update-policy-level]').forEach((sel) => {
-      sel.addEventListener('change', async () => {
-        const dom = sel.dataset.updatePolicyLevel;
-        const level = sel.value;
-        sel.disabled = true;
-        try {
-          if (isExt) {
-            const res = await sendBg({ type: 'abb_set_domain', domain: dom, enabled: level !== 'blocked', level });
-            if (!res?.ok) throw new Error(res?.error || 'Could not update site rule');
-          } else {
-            await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/policies', { method: 'PUT', body: JSON.stringify({ policies: { [dom]: { enabled: level !== 'blocked', level } } }) });
-          }
-          setFormMsg('policy-form-msg', 'ok', 'Site rule for "' + dom + '" changed to ' + level + '.');
-          await reloadAll();
-        } catch (err) {
-          sel.disabled = false;
-          setFormMsg('policy-form-msg', 'err', err.message);
-          showBanner('err', 'Error updating site rule: ' + err.message);
-        }
-      });
-    });
-    document.querySelectorAll('[data-delete-policy]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const dom = btn.dataset.deletePolicy;
-        btn.disabled = true;
-        try {
-          if (isExt) await sendBg({ type: 'abb_remove_domain', domain: dom });
-          else await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/policies/' + encodeURIComponent(dom), { method: 'DELETE' });
-          setFormMsg('policy-form-msg', 'ok', 'Site rule for "' + dom + '" deleted.');
-          await reloadAll();
-        } catch (err) { btn.disabled = false; setFormMsg('policy-form-msg', 'err', err.message); }
-      });
-    });
+    const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    pages.sites = Math.min(pages.sites, totalPages);
+    const slice = rows.slice((pages.sites - 1) * PAGE_SIZE, pages.sites * PAGE_SIZE);
+    listEl.innerHTML = slice
+      .map(
+        (r) => `
+        <div class="item-card">
+          <div class="item-head">
+            <strong>${esc(r.domain)}</strong>
+            <span class="badge ${r.level === 'autonomous' ? 'ok' : r.level === 'blocked' ? 'err' : 'warn'}">${r.level === 'autonomous' ? 'Auto' : r.level === 'blocked' ? 'Blocked' : 'Ask First'}</span>
+          </div>
+          <div class="item-actions">
+            <div class="item-actions-safe">
+              <button type="button" class="sm" data-site-level="${esc(r.domain)}" data-next-level="${r.level === 'autonomous' ? 'confirm' : 'autonomous'}">${r.level === 'autonomous' ? 'Set Ask First' : 'Set Auto'}</button>
+            </div>
+            <button type="button" class="sm danger" data-site-remove="${esc(r.domain)}">Remove</button>
+          </div>
+        </div>`
+      )
+      .join('');
+    renderPager($('sites-pager'), pages.sites, rows.length, (p) => { pages.sites = p; renderSitesView(); });
   }
 
-  /* ==================== SECTION 4: ACTIVITY LOG (SERVER SQL + LOCAL FALLBACK) ==================== */
-  async function loadAuditPage(skipToolbar = false) {
-    const st = tableStates.audit;
-    if (hasCloudAuth() && workspaceId) {
-      const offset = (st.page - 1) * st.pageSize;
-      const qs = new URLSearchParams({ limit: String(st.pageSize), offset: String(offset), sortBy: st.sortBy || 'ts', sortDir: st.sortDir || 'desc' });
-      if (st.search.trim()) qs.set('search', st.search.trim());
-      if (st.status) qs.set('status', st.status);
-      if (st.role) qs.set('role', st.role);
-      if (st.domain.trim()) qs.set('domain', st.domain.trim());
-      if (st.lastMinutes) qs.set('lastMinutes', String(st.lastMinutes));
+  // --- Sub-View 3: Access Keys (Bounded 6/page) ---
+  function renderAccessView() {
+    const agents = (latestData?.agents || []).filter((a) => !a.revokedAt);
+    if ($('access-count')) $('access-count').textContent = String(agents.length);
+    const listEl = $('access-list');
+    if (!listEl) return;
+    if (!isCloudReady()) {
+      listEl.innerHTML = `<div class="muted small">Sign in to Cloud Sync to issue remote MCP / Direct RPC keys.</div>`;
+      renderPager($('access-pager'), 1, 0, () => {});
+      return;
+    }
+    if (agents.length === 0) {
+      listEl.innerHTML = `<div class="muted small">No active Access Keys yet.</div>`;
+      renderPager($('access-pager'), 1, 0, () => {});
+      return;
+    }
+    const slice = agents.slice((pages.access - 1) * PAGE_SIZE, pages.access * PAGE_SIZE);
+    listEl.innerHTML = slice
+      .map(
+        (a) => `
+        <div class="item-card">
+          <div class="item-head">
+            <strong>${esc(a.name)}</strong>
+            <span class="badge info">${esc(displayRole(a.role))}</span>
+          </div>
+          <div class="ag-kv-grid">
+            <div class="ag-kv-item"><span class="ag-kv-label">Key Prefix</span><span class="ag-kv-val">${esc(a.tokenPrefix || a.id)}</span></div>
+            <div class="ag-kv-item"><span class="ag-kv-label">Domains</span><span class="ag-kv-val">${a.allowedDomains?.length ? esc(a.allowedDomains.join(', ')) : 'All allowed sites'}</span></div>
+          </div>
+          <div class="item-actions">
+            <span></span>
+            <button type="button" class="sm danger" data-revoke-agent="${esc(a.id)}">Revoke</button>
+          </div>
+        </div>`
+      )
+      .join('');
+    renderPager($('access-pager'), pages.access, agents.length, (p) => { pages.access = p; renderAccessView(); });
+  }
+
+  // --- Sub-View 4: Connected Browsers (Bounded 6/page) ---
+  function renderBrowsersView() {
+    const browsers = (latestData?.browsers || []).filter((b) => !b.revoked_at);
+    if ($('browsers-count')) $('browsers-count').textContent = String(browsers.length);
+    const listEl = $('browsers-list');
+    if (!listEl) return;
+    if (!isCloudReady()) {
+      listEl.innerHTML = `<div class="muted small">Local Mode active — this browser runs locally with zero cloud relay.</div>`;
+      renderPager($('browsers-pager'), 1, 0, () => {});
+      return;
+    }
+    if (browsers.length === 0) {
+      listEl.innerHTML = `<div class="muted small">No browsers paired yet.</div>`;
+      renderPager($('browsers-pager'), 1, 0, () => {});
+      return;
+    }
+    const slice = browsers.slice((pages.browsers - 1) * PAGE_SIZE, pages.browsers * PAGE_SIZE);
+    listEl.innerHTML = slice
+      .map(
+        (b) => `
+        <div class="item-card">
+          <div class="item-head">
+            <strong>${esc(b.name)}</strong>
+            <span class="badge ${b.online ? 'ok' : ''}">${b.online ? 'Online' : 'Idle'}</span>
+          </div>
+          <div class="ag-kv-grid">
+            <div class="ag-kv-item"><span class="ag-kv-label">Device</span><span class="ag-kv-val">${esc(b.device?.summary || b.token_prefix || 'Browser')}</span></div>
+            <div class="ag-kv-item"><span class="ag-kv-label">Last Seen</span><span class="ag-kv-val">${esc((b.last_seen_at || '').slice(0, 16).replace('T', ' ') || '—')}</span></div>
+          </div>
+          <div class="item-actions">
+            <span></span>
+            <button type="button" class="sm danger" data-revoke-browser="${esc(b.id)}">Revoke</button>
+          </div>
+        </div>`
+      )
+      .join('');
+    renderPager($('browsers-pager'), pages.browsers, browsers.length, (p) => { pages.browsers = p; renderBrowsersView(); });
+  }
+
+  // --- Tab 3: Activity (Bounded 6/page, loaded only when Activity tab is active) ---
+  async function loadAuditPage() {
+    if (isCloudReady()) {
       try {
-        const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/audit?' + qs.toString());
-        st.total = Number(res.total ?? (res.events || []).length);
-        st.events = res.events || [];
+        const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((pages.audit - 1) * PAGE_SIZE) });
+        if (search.audit) qs.set('q', search.audit);
+        const res = await api(folderPath(`/audit?${qs.toString()}`));
+        auditRows = res.events || [];
+        auditTotal = Number(res.total ?? auditRows.length);
       } catch {
-        st.events = latestData?.audit || [];
-        st.total = Number(latestData?.auditTotal ?? st.events.length);
+        auditRows = latestData?.audit || [];
+        auditTotal = auditRows.length;
       }
-    } else if (isExt) {
-      let local = (extState?.auditLog || []).map((a) => ({
-        ts: a.ts, actor_name: a.source || 'local', actor_role: 'local', method: a.action || a.method || 'event', domain: a.host || a.domain || '', status: a.ok === false ? 'error' : 'ok', detail: a.detail || '',
-      }));
-      const q = st.search.trim().toLowerCase();
-      if (st.status) local = local.filter((e) => e.status === st.status);
-      if (st.domain.trim()) local = local.filter((e) => e.domain.toLowerCase().includes(st.domain.trim().toLowerCase()));
-      if (q) local = local.filter((e) => (e.method + ' ' + e.domain + ' ' + e.detail + ' ' + e.actor_name).toLowerCase().includes(q));
-      const pgLocal = paginateSlice(local, st);
-      st.total = pgLocal.total;
-      st.events = pgLocal.pageRows;
     } else {
-      st.total = 0; st.events = [];
+      const local = (extState?.auditLog || []).filter((e) => !search.audit || JSON.stringify(e).toLowerCase().includes(search.audit.toLowerCase()));
+      auditTotal = local.length;
+      auditRows = local.slice((pages.audit - 1) * PAGE_SIZE, pages.audit * PAGE_SIZE);
     }
+    renderAuditList();
+  }
 
-    if (!skipToolbar) {
-      renderTableToolbar('audit-dg-controls', {
-        state: st,
-        placeholder: 'Search activity by actor, action, site, or detail…',
-        pills: [{ key: 'status', value: '', label: 'All' }, { key: 'status', value: 'ok', label: 'OK' }, { key: 'status', value: 'denied_rbac', label: 'Denied' }, { key: 'status', value: 'error', label: 'Errors' }],
-        drawerFields: [
-          { key: 'lastMinutes', label: 'Time range', options: [{ value: '', label: 'All time' }, { value: '15', label: 'Last 15 min' }, { value: '60', label: 'Last hour' }, { value: '1440', label: 'Last 24 hours' }, { value: '10080', label: 'Last 7 days' }] },
-          { key: 'role', label: 'Actor role', options: [{ value: '', label: 'Any' }, { value: 'owner', label: 'Owner' }, { value: 'admin', label: 'Admin' }, { value: 'operator', label: 'Operator' }, { value: 'viewer', label: 'Viewer' }] },
-          { key: 'domain', label: 'Site', placeholder: 'e.g. flow.google.com' },
-        ],
-        sortOptions: [{ value: 'ts', label: 'Time' }, { value: 'actor_name', label: 'Actor' }, { value: 'method', label: 'Action' }, { value: 'domain', label: 'Site' }, { value: 'status', label: 'Status' }],
-        onUpdate: (src) => {
-          if (src === 'search' || src === 'filter') {
-            clearTimeout(auditDebounce);
-            auditDebounce = setTimeout(() => loadAuditPage(true), 160);
-          } else { loadAuditPage(false); }
-        },
-        onExportCsv: () => {
-          const csv = ['Time,Actor,Role,Action,Site,Status,Detail', ...st.events.map((e) => [e.ts, e.actor_name, displayRole(e.actor_role), e.method, e.domain || '', e.status, e.detail || ''].map(csvEscape).join(','))].join('\n');
-          downloadExport('workspace-activity-log.csv', csv, 'text/csv;charset=utf-8');
-        },
-        onExportJson: () => downloadExport('workspace-activity-log.json', JSON.stringify(st.events, null, 2), 'application/json;charset=utf-8'),
-        onReset: () => { Object.assign(st, { search: '', status: '', role: '', domain: '', lastMinutes: '', sortBy: 'ts', sortDir: 'desc', page: 1 }); loadAuditPage(false); },
-      });
-    }
-
-    const totalPages = Math.max(1, Math.ceil(st.total / st.pageSize));
-    const start = st.total === 0 ? 0 : (st.page - 1) * st.pageSize;
-    const end = Math.min(st.total, start + st.events.length);
-    renderPager('audit-dg-pager', {
-      page: st.page, totalPages, start, end, total: st.total, pageSize: st.pageSize, pageSizes: [15, 25, 50, 100],
-      onPage: (p) => { st.page = p; loadAuditPage(true); },
-      onPageSize: (sz) => { st.pageSize = sz; st.page = 1; loadAuditPage(true); },
-    });
-
-    if (st.events.length === 0) {
-      $('audit-tbody').innerHTML = '<tr><td colspan="7" class="muted">No activity matching your filters.</td></tr>';
+  function renderAuditList() {
+    if ($('audit-count')) $('audit-count').textContent = String(auditTotal);
+    const listEl = $('audit-list');
+    if (!listEl) return;
+    if (auditRows.length === 0) {
+      listEl.innerHTML = `<div class="muted small">No activity recorded yet.</div>`;
+      renderPager($('audit-pager'), 1, 0, () => {});
       return;
     }
-
-    $('audit-tbody').innerHTML = st.events.map((e) => (
-      '<tr>' +
-      '<td data-label="Time" title="' + esc(e.ts) + '"><code>' + esc(fmtLocalTime(e.ts)) + '</code></td>' +
-      '<td data-label="Actor">' + esc(e.actor_name) + '</td>' +
-      '<td data-label="Role"><span class="badge">' + esc(displayRole(e.actor_role)) + '</span></td>' +
-      '<td data-label="Action"><code>' + esc(e.method) + '</code></td>' +
-      '<td data-label="Site">' + esc(e.domain || '—') + '</td>' +
-      '<td data-label="Status"><span class="badge ' + (e.status === 'ok' ? 'ok' : 'err') + '">' + esc(e.status) + '</span></td>' +
-      '<td data-label="Detail">' + esc(e.detail || '') + '</td></tr>'
-    )).join('');
+    listEl.innerHTML = auditRows
+      .map(
+        (ev) => `
+        <div class="item-card">
+          <div class="item-head">
+            <strong>${esc(ev.method || 'event')}</strong>
+            <span class="badge ${ev.status === 'ok' ? 'ok' : ev.status === 'blocked' ? 'err' : 'warn'}">${esc(ev.status || 'ok')}</span>
+          </div>
+          <div class="ag-kv-grid">
+            <div class="ag-kv-item"><span class="ag-kv-label">Actor</span><span class="ag-kv-val">${esc(ev.agent_name || ev.agentName || 'System')}</span></div>
+            <div class="ag-kv-item"><span class="ag-kv-label">Site / Detail</span><span class="ag-kv-val">${esc(ev.domain || ev.detail || '—')}</span></div>
+          </div>
+          <div class="muted small">${esc((ev.ts || '').slice(0, 19).replace('T', ' '))}</div>
+        </div>`
+      )
+      .join('');
+    renderPager($('audit-pager'), pages.audit, auditTotal, (p) => { pages.audit = p; loadAuditPage(); });
   }
 
-  /* ==================== EXTENSION-ONLY LIVE BRIDGE CONTROLS ==================== */
-  async function loadCurrentTab() {
-    if (!isExt || !globalThis.chrome?.tabs?.query) return;
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.url) { currentTabInfo = null; return; }
-      const u = new URL(tab.url);
-      if (u.protocol === 'http:' || u.protocol === 'https:') {
-        currentTabInfo = { host: u.hostname, url: tab.url };
-      } else {
-        currentTabInfo = { host: '', url: tab.url };
-      }
-    } catch { currentTabInfo = null; }
-  }
-
-  function renderExtensionPanels() {
+  function renderExtensionPrompts() {
     if (!isExt || !extState) return;
-    const cloud = extState.cloudRelay || {};
-
-    // Pause / Stop All — auto-hidden when idle so extension & web stay 100% identical
-    const activeCount = Object.keys(extState.tabLocks || {}).length;
-    const ctrlBar = $('control-bar');
-    if (ctrlBar) {
-      const isIdle = activeCount === 0 && !extState.globalPaused;
-      ctrlBar.classList.toggle('hidden', isIdle);
-      ctrlBar.classList.toggle('idle', isIdle);
-      ctrlBar.classList.toggle('has-active', activeCount > 0);
-    }
-    if ($('global-pause-btn')) $('global-pause-btn').textContent = extState.globalPaused ? 'Resume Automation' : 'Pause';
-    if ($('stop-all-btn')) $('stop-all-btn').textContent = activeCount > 0 ? 'Stop All (' + activeCount + ' active)' : 'Stop All';
-
-    // 1-Click Approvals
     const approvals = extState.pendingApprovals || [];
     $('approvals-section')?.classList.toggle('hidden', approvals.length === 0);
     if ($('approvals-count')) $('approvals-count').textContent = String(approvals.length);
-    const appList = $('approvals-list');
-    if (appList) {
-      appList.textContent = '';
-      for (const ap of approvals) {
-        const card = document.createElement('div');
-        card.className = 'approval-item';
-        const t = document.createElement('div');
-        t.style.fontWeight = '700';
-        t.textContent = ap.title || ap.type || 'Action approval required';
-        const d = document.createElement('div');
-        d.className = 'muted small';
-        d.textContent = ap.summary || ap.description || '';
-        card.append(t, d);
-        if (ap.maskedPreview) {
-          const prev = document.createElement('div');
-          prev.className = 'approval-preview';
-          prev.textContent = ap.secretName ? (ap.secretName + ' = ' + ap.maskedPreview) : ap.maskedPreview;
-          card.appendChild(prev);
-        }
-        const acts = document.createElement('div');
-        acts.className = 'row';
-        acts.style.justifyContent = 'flex-end';
-        const okBtn = document.createElement('button');
-        okBtn.type = 'button';
-        okBtn.className = 'primary sm btn-approve';
-        okBtn.textContent = 'Approve';
-        okBtn.addEventListener('click', async () => { await sendBg({ type: 'abb_resolve_approval', approvalId: ap.id, approved: true }); await reloadAll(); });
-        const noBtn = document.createElement('button');
-        noBtn.type = 'button';
-        noBtn.className = 'danger sm';
-        noBtn.textContent = 'Deny';
-        noBtn.addEventListener('click', async () => { await sendBg({ type: 'abb_resolve_approval', approvalId: ap.id, approved: false }); await reloadAll(); });
-        acts.append(noBtn, okBtn);
-        card.appendChild(acts);
-        appList.appendChild(card);
-      }
+    if ($('approvals-list')) {
+      $('approvals-list').innerHTML = approvals
+        .map(
+          (a) =>
+            `<div class="item-card"><strong>${esc(a.title)}</strong>${a.secretName && a.maskedPreview ? `<div class="approval-preview small" style="font-family:monospace;">${esc(a.secretName)} = ${esc(a.maskedPreview)}</div>` : ''}<div class="muted small">${esc(a.summary)}</div><div class="item-actions"><button type="button" class="primary sm btn-approve" data-approve-id="${esc(a.id)}">Approve</button><button type="button" class="danger sm" data-deny-id="${esc(a.id)}">Deny</button></div></div>`
+        )
+        .join('');
     }
-
-    // Human Step Needed
     const humans = extState.pendingHumanSteps || [];
     $('human-section')?.classList.toggle('hidden', humans.length === 0);
     if ($('human-count')) $('human-count').textContent = String(humans.length);
-    const humList = $('human-list');
-    if (humList) {
-      humList.textContent = '';
-      for (const h of humans) {
-        const card = document.createElement('div');
-        card.className = 'approval-item';
-        const t = document.createElement('div');
-        t.style.fontWeight = '700';
-        t.textContent = h.reason || 'Human step required';
-        const d = document.createElement('div');
-        d.className = 'muted small';
-        d.textContent = h.instructions || '';
-        const acts = document.createElement('div');
-        acts.className = 'row';
-        const rBtn = document.createElement('button');
-        rBtn.type = 'button';
-        rBtn.className = 'primary sm';
-        rBtn.textContent = 'Resume Agent';
-        rBtn.addEventListener('click', async () => { await sendBg({ type: 'abb_resolve_human_step', stepId: h.id, resumed: true }); await reloadAll(); });
-        acts.appendChild(rBtn);
-        card.append(t, d, acts);
-        humList.appendChild(card);
-      }
+    if ($('human-list')) {
+      $('human-list').innerHTML = humans
+        .map((h) => `<div class="item-card"><strong>${esc(h.reason)}</strong><div class="muted small">${esc(h.instructions)}</div><div class="item-actions"><button type="button" class="primary sm" data-resume-human="${esc(h.id)}">Resume</button><button type="button" class="danger sm" data-cancel-human="${esc(h.id)}">Cancel</button></div></div>`)
+        .join('');
     }
-
-    // Connected Apps
-    const apps = extState.connectedApps || [];
-    $('connected-apps-section')?.classList.toggle('hidden', apps.length === 0);
-    if ($('connected-apps-count')) $('connected-apps-count').textContent = String(apps.length);
-    const capList = $('connected-apps-list');
-    if (capList) {
-      capList.textContent = '';
-      for (const app of apps) {
-        const card = document.createElement('div');
-        card.className = 'approval-item';
-        const row = document.createElement('div');
-        row.className = 'row';
-        row.style.justifyContent = 'space-between';
-        const info = document.createElement('div');
-        info.innerHTML = '<div style="font-weight:700;">' + esc(app.appName || app.origin) + '</div><div class="muted small">' + esc((app.allowedDomains || []).join(', ') || app.origin) + '</div>';
-        const revBtn = document.createElement('button');
-        revBtn.type = 'button';
-        revBtn.className = 'danger sm';
-        const nSites = (app.allowedDomains || []).length;
-        revBtn.textContent = nSites > 0 ? 'Revoke + ' + nSites + ' sites' : 'Revoke';
-        revBtn.addEventListener('click', async () => {
-          await sendBg({ type: 'abb_revoke_connected_app', origin: app.origin, removeDomains: nSites > 0 });
-          await reloadAll();
-        });
-        row.append(info, revBtn);
-        card.appendChild(row);
-        capList.appendChild(card);
-      }
-    }
-
-    // Extension workspace controls inside the unified top-bar Controls popover
-    const hasWs = Boolean(cloud.workspaceId || workspaceId);
-    const hasOwner = Boolean(cloud.ownerToken || accountSessionToken);
-    $('cloud-disconnected-box')?.classList.add('hidden');
-    $('admin-unlock-box')?.classList.toggle('hidden', !hasWs || hasOwner);
-    $('pop-ws-info')?.classList.toggle('hidden', !hasWs);
-    $('cloud-disconnect-btn')?.classList.toggle('hidden', !hasWs || Boolean(accountUser));
-    $('logout-btn')?.classList.toggle('hidden', !hasWs);
-    $('pop-logout-btn')?.classList.add('hidden');
-    if ($('cloud-ws-id')) $('cloud-ws-id').textContent = workspaceId || cloud.workspaceId || '—';
-    if ($('pop-ws-name')) $('pop-ws-name').textContent = latestData?.workspace?.name || cloud.workspaceName || 'Cloud Workspace';
-    if ($('pop-ws-role')) $('pop-ws-role').textContent = hasOwner ? displayRole(latestData?.viewer?.role || 'owner') : 'browser';
-    renderAccountUi();
   }
 
-  /* ==================== LOAD & SYNC ALL DATA ==================== */
-  async function loadDashboardOverview() {
-    if ((!sessionToken && !accountUser && !accountSessionToken) || !workspaceId) {
-      latestData = null;
-      applyPermissionsUI(null);
-      renderAccessTable(null);
-      renderBrowsersTable(null);
-      renderPoliciesTable();
-      await loadAuditPage(false);
-      return;
+  // --- Graph Mutation (Cloud DO or Local Storage) ---
+  async function mutateGraph(cloudPath, method, payload, localUpdater) {
+    if (isCloudReady()) {
+      const res = await api(folderPath(cloudPath), { method, body: payload ? JSON.stringify(payload) : undefined });
+      if (res?.graph) graph = ensureGraph(res.graph);
+      healthApi?.markFlowCompleted();
+      renderActiveView();
+      return res;
     }
+    const draft = ensureGraph(graph);
+    const out = (await localUpdater(draft)) || {};
+    graph = draft;
+    await saveLocalGraph(draft);
+    healthApi?.markFlowCompleted();
+    renderActiveView();
+    return { ok: true, graph: draft, ...out };
+  }
 
-    const data = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/overview');
-    latestData = data;
-    const role = displayRole(data.viewer?.role || 'viewer');
-    const wsName = data.workspace?.name || 'Workspace';
-    const wsIdStr = data.workspace?.id || workspaceId;
-
-    document.body.classList.add('has-session');
-    if (!isExt) {
-      $('auth-card')?.classList.add('hidden');
-      $('dash')?.classList.remove('hidden');
-      $('logout-btn')?.classList.remove('hidden');
-      $('top-refresh-btn')?.classList.remove('hidden');
-      $('mobile-bottom-nav')?.classList.remove('hidden');
-      $('pop-logout-btn')?.classList.remove('hidden');
-      $('cloud-disconnect-btn')?.classList.add('hidden');
-      if (window.innerWidth <= 780 && !document.body.classList.contains('mobile-tabbed')) {
-        setMobileSection('rules');
+  // --- Account & Overview Sync (Zero Redundant Fetches!) ---
+  async function fetchAccountMe() {
+    try {
+      const headers = {};
+      if (accountSessionToken) headers.Authorization = `Bearer ${accountSessionToken}`;
+      const res = await fetch(`${getApiOrigin()}/api/v1/me`, { headers, credentials: isExt ? 'omit' : 'include' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.authenticated) {
+        accountUser = data.user || null;
+        accountFolders = Array.isArray(data.workspaces) ? data.workspaces : [];
+        return 'ok';
       }
-      if (typeof connectConsoleEvents === 'function') connectConsoleEvents();
+      accountUser = null;
+      return 'unauthenticated';
+    } catch {
+      return 'error';
     }
-    $('pop-ws-info')?.classList.remove('hidden');
-    if ($('ws-title')) $('ws-title').textContent = wsName + ' (' + wsIdStr + ')';
-    if ($('ws-meta')) $('ws-meta').textContent = 'Signed in as: ' + (data.viewer?.name || 'User') + ' · role: ' + role;
-    if ($('pop-ws-name')) $('pop-ws-name').textContent = wsName;
-    if ($('pop-ws-role')) $('pop-ws-role').textContent = role;
-    if ($('cloud-ws-id')) $('cloud-ws-id').textContent = wsIdStr;
-    if (sessionToken) rememberWorkspace(wsIdStr, wsName, sessionToken);
-    renderAccountUi();
-    renderWorkspaceSwitcher();
-
-    applyPermissionsUI(data);
-    renderAccessTable(data);
-    renderBrowsersTable(data);
-    renderPoliciesTable();
-    if (data.graph && v3Ui) v3Ui.setGraph(data.graph);
-    await loadAuditPage(false);
   }
 
   async function reloadAll() {
+    if (isSyncing) return;
     isSyncing = true;
     try {
       if (isExt) {
-        await loadCurrentTab();
         const res = await sendBg({ type: 'abb_get_state' });
         extState = res?.state || res || {};
-        const cloud = extState.cloudRelay || {};
-        const acc = extState.account || {};
-        relayOrigin = cloud.relayOrigin || 'https://bridge.agentmine.org';
-        accountSessionToken = acc.sessionToken || '';
-        accountUser = acc.authenticated ? (acc.user || null) : null;
-        accountWorkspaces = Array.isArray(acc.workspaces) ? acc.workspaces : [];
-        if (accountSessionToken && (!accountWorkspaces.length || Date.now() - lastAccountSyncAt > 30_000)) {
-          const meStatus = await fetchAccountMe();
+        relayOrigin = extState.cloudRelay?.relayOrigin || DEFAULT_RELAY_ORIGIN;
+        activeDomain = extState.currentTab?.policy?.hostname || '';
+        activeTabId = extState.currentTab?.tabId || null;
+        if (activeDomain && $('v3-rule-domain') && !$('v3-rule-domain').value) $('v3-rule-domain').placeholder = activeDomain;
+
+        accountSessionToken = extState.account?.sessionToken || '';
+        accountUser = extState.account?.authenticated ? (extState.account.user || null) : null;
+        accountFolders = Array.isArray(extState.account?.workspaces) ? extState.account.workspaces : [];
+
+        if (accountSessionToken && (!accountFolders.length || Date.now() - lastAccountSyncAt > 45_000)) {
+          const st = await fetchAccountMe();
           lastAccountSyncAt = Date.now();
-          if (meStatus === 'unauthenticated') {
-            // Self-heal revoked/expired session cleanly instead of showing "Invalid token format"
+          if (st === 'unauthenticated') {
             await sendBg({ type: 'abb_account_logout' });
-            accountSessionToken = '';
-            accountUser = null;
-            accountWorkspaces = [];
-            workspaceId = '';
-            sessionToken = '';
-            renderAccountUi();
-            openAddWorkspacePanel({ manual: false });
-            showBanner('warn', 'Your session ended. Sign in again to continue.', 4500);
-            lastSyncAt = Date.now();
-            return;
-          }
-          // Self-heal if active cloud workspace was deleted on another device (e.g. Web Dashboard)
-          if (meStatus === 'ok' && cloud.workspaceId && !cloud.ownerToken) {
-            const stillMember = accountWorkspaces.some((w) => w.workspaceId === cloud.workspaceId);
-            if (!stillMember) {
-              await sendBg({ type: 'abb_cloud_disconnect', forget: true });
-              cloud.workspaceId = '';
-              if (accountWorkspaces[0]?.workspaceId) {
-                await sendBg({ type: 'abb_account_switch_workspace', workspaceId: accountWorkspaces[0].workspaceId });
-                cloud.workspaceId = accountWorkspaces[0].workspaceId;
-              }
-            }
+            accountSessionToken = ''; accountUser = null; accountFolders = []; activeFolderRootId = ''; sessionToken = '';
           }
         }
-        workspaceId = extState.localOnlyMode ? '' : (cloud.workspaceId || accountWorkspaces[0]?.workspaceId || '');
-        sessionToken = extState.localOnlyMode ? '' : (cloud.ownerToken || '');
-        if (workspaceId) document.body.classList.add('has-session');
-        else document.body.classList.remove('has-session');
-        renderAccountUi();
-        renderWorkspaceSwitcher();
-        renderExtensionPanels();
-        // Clean 3-state machine (Zero Ghost States):
-        // 1) Cloud Mode: active workspaceId -> Dashboard
-        // 2) Local Mode: explicit localOnlyMode or active Native Host -> Dashboard + honest Local Mode banner
-        // 3) Signed Out / Setup: neither Cloud workspace nor Local Mode -> calm 1-CTA Sign-In / Create Workspace screen
-        const isLocalMode = !workspaceId && Boolean(extState.localOnlyMode || extState.nativeConnected);
-        const needsSetupScreen = !workspaceId && !isLocalMode;
-        if (needsSetupScreen) {
-          openAddWorkspacePanel({ manual: false });
+
+        activeFolderRootId = extState.localOnlyMode ? '' : (extState.cloudRelay?.workspaceId || accountFolders[0]?.workspaceId || '');
+        sessionToken = extState.localOnlyMode ? '' : (extState.cloudRelay?.ownerToken || '');
+        renderExtensionPrompts();
+
+        const isLocal = !activeFolderRootId && Boolean(extState.localOnlyMode || extState.nativeConnected);
+        if (!activeFolderRootId && !isLocal) {
+          openAuthCard({ manual: false });
           lastSyncAt = Date.now();
           return;
         }
-        if (!manualAddWsOpen) {
-          closeAddWorkspacePanel();
-        }
-        if ((sessionToken || accountSessionToken) && workspaceId) {
-          try {
-            await loadDashboardOverview();
-          } catch (err) {
-            // Self-heal revoked session (401) or workspace deleted on Web (403) automatically!
-            if (accountSessionToken && (err.status === 401 || err.code === 'SESSION_EXPIRED')) {
-              await sendBg({ type: 'abb_account_logout' });
-              accountSessionToken = ''; accountUser = null; accountWorkspaces = []; workspaceId = ''; sessionToken = '';
-              renderAccountUi();
-              openAddWorkspacePanel({ manual: false });
-              showBanner('warn', 'Your session expired. Sign in again to continue.', 4500);
-              lastSyncAt = Date.now();
-              return;
-            }
-            if (accountSessionToken && err.status === 403 && workspaceId && !sessionToken) {
-              await sendBg({ type: 'abb_cloud_disconnect', forget: true });
-              await fetchAccountMe();
-              lastAccountSyncAt = Date.now();
-              if (accountWorkspaces[0]?.workspaceId) {
-                await sendBg({ type: 'abb_account_switch_workspace', workspaceId: accountWorkspaces[0].workspaceId });
-                workspaceId = accountWorkspaces[0].workspaceId;
-                await loadDashboardOverview();
-                showBanner('ok', 'Switched to "' + (accountWorkspaces[0].workspaceName || workspaceId) + '" (previous workspace was deleted).', 4500);
-              } else {
-                workspaceId = '';
-                renderAccountUi();
-                openAddWorkspacePanel({ manual: false });
-                showBanner('warn', 'That workspace was deleted. Create a new workspace below.', 4500);
-                lastSyncAt = Date.now();
-                return;
-              }
-            } else {
-              latestData = null;
-              setAdminStatus('Could not load workspace details: ' + err.message, true);
-              applyPermissionsUI(null);
-              renderAccessTable(null);
-              renderBrowsersTable(null);
-              renderPoliciesTable();
-              await loadAuditPage(false);
-            }
-          }
-        } else {
-          latestData = null;
-          applyPermissionsUI(null);
-          renderAccessTable(null);
-          renderBrowsersTable(null);
-          renderPoliciesTable();
-          await loadAuditPage(false);
-        }
-        renderExtensionPanels();
-        lastSyncAt = Date.now();
-        return;
+        if (!manualAuthOpen) closeAuthCard();
       }
-      await loadDashboardOverview();
+
+      if (isCloudReady()) {
+        const data = await api(folderPath('/overview'));
+        latestData = data;
+        graph = data.graph ? ensureGraph(data.graph) : await loadLocalGraph();
+        if (!isExt && !manualAuthOpen) closeAuthCard();
+        if (!isExt) connectConsoleEvents();
+      } else {
+        latestData = null;
+        graph = await loadLocalGraph();
+      }
+
+      renderFolderSwitcher();
+      renderAccountSection();
+      renderActiveView();
+      if (activeTab === 'activity') await loadAuditPage();
       lastSyncAt = Date.now();
+    } catch (err) {
+      showBanner('err', err?.message || 'Sync error.', 4000);
     } finally {
       isSyncing = false;
     }
   }
 
-  /* ==================== EVENT WIRING ==================== */
-  const v3Ui = initBridgeV3Ui({
-    isExt,
-    api,
-    getWorkspaceId: () => workspaceId,
-    isLocalOnly: () => Boolean(extState?.cloud?.localOnly),
-    showBanner,
-    switchTab: (tab) => setMobileSection(tab, { refresh: false }),
-    onGraphSynced: () => {
-      reloadAll().catch(() => {});
-    },
-  });
-
-  document.querySelectorAll('#mobile-bottom-nav button').forEach((btn) => {
-    btn.addEventListener('click', () => setMobileSection(btn.dataset.mobileTab));
-  });
-  document.querySelectorAll('#rules-subtab-bar button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      setRulesSubtab(btn.dataset.rulesSubtab);
-      setMobileSection('rules', { refresh: false });
-    });
-  });
-  if (isSidePanel) {
-    setMobileSection('assistant', { refresh: false });
-  } else {
-    setRulesSubtab('folders');
+  // --- Web Console Hibernatable WebSocket (Zero Polling!) ---
+  let consoleWs = null;
+  let consoleWsTimer = null;
+  function disconnectConsoleEvents() {
+    if (consoleWsTimer) { clearTimeout(consoleWsTimer); consoleWsTimer = null; }
+    if (consoleWs) { try { consoleWs.close(1000, 'cleanup'); } catch {} consoleWs = null; }
+  }
+  function connectConsoleEvents() {
+    if (isExt || document.hidden || !isCloudReady()) { disconnectConsoleEvents(); return; }
+    if (consoleWs && (consoleWs.readyState === WebSocket.OPEN || consoleWs.readyState === WebSocket.CONNECTING)) return;
+    try {
+      const origin = getApiOrigin();
+      const wsProto = origin.startsWith('https://') ? 'wss://' : 'ws://';
+      let wsUrl = `${wsProto}${origin.replace(/^https?:\/\//i, '')}/ws/console?workspaceId=${encodeURIComponent(activeFolderRootId)}`;
+      if (!accountUser && sessionToken) wsUrl += `&token=${encodeURIComponent(sessionToken)}`;
+      const ws = new WebSocket(wsUrl);
+      consoleWs = ws;
+      ws.addEventListener('message', (ev) => {
+        if (consoleWs !== ws || document.hidden) return;
+        try {
+          const msg = JSON.parse(String(ev.data || ''));
+          if (msg?.type === 'workspace_changed' && !consoleWsTimer) {
+            consoleWsTimer = setTimeout(() => { consoleWsTimer = null; if (!document.hidden) reloadAll().catch(() => {}); }, 280);
+          }
+        } catch {}
+      });
+      ws.addEventListener('close', () => { if (consoleWs === ws) consoleWs = null; });
+    } catch {}
   }
 
-  document.querySelectorAll('th.sortable[data-sort-table]').forEach((th) => {
-    th.addEventListener('click', () => {
-      const tbl = th.dataset.sortTable;
-      const key = th.dataset.sortKey;
-      const st = tableStates[tbl];
-      if (!st) return;
-      if (st.sortBy === key) st.sortDir = st.sortDir === 'asc' ? 'desc' : 'asc';
-      else { st.sortBy = key; st.sortDir = key === 'ts' || key === 'last_seen_at' ? 'desc' : 'asc'; }
-      st.page = 1;
-      if (tbl === 'workspaces') renderWorkspacesTable(true);
-      else if (tbl === 'access') renderAccessTable(latestData);
-      else if (tbl === 'browsers') renderBrowsersTable(latestData);
-      else if (tbl === 'policies') renderPoliciesTable();
-      else if (tbl === 'audit') loadAuditPage(false);
-    });
+  // --- Event Wiring ---
+  document.querySelectorAll('#mobile-bottom-nav button').forEach((btn) => {
+    btn.addEventListener('click', () => setPrimaryTab(btn.dataset.mobileTab));
+  });
+  document.querySelectorAll('#folders-subtab-bar button').forEach((btn) => {
+    btn.addEventListener('click', () => setSubtab(btn.dataset.folderSubtab));
+  });
+  document.querySelectorAll('[data-v3-view]').forEach((btn) => {
+    btn.addEventListener('click', () => { graphViewMode = btn.dataset.v3View || VIEW_MODES.BY_FOLDER; renderRulesAndFoldersView(); });
   });
 
-  $('status-banner-close')?.addEventListener('click', hideBanner);
-  $('close-token-banner-btn')?.addEventListener('click', () => $('new-token-banner')?.classList.add('hidden'));
-  $('refresh-btn')?.addEventListener('click', () => reloadAll().catch((e) => showBanner('err', e.message)));
-  $('top-refresh-btn')?.addEventListener('click', () => reloadAll().catch((e) => showBanner('err', e.message)));
-
-  $('copy-mcp-url-btn')?.addEventListener('click', (ev) => copyWithButtonFeedback(getApiOrigin() + '/mcp', ev.currentTarget, 'MCP URL'));
-  $('copy-rpc-url-btn')?.addEventListener('click', (ev) => {
-    const rpcUrl = workspaceId
-      ? `${getApiOrigin()}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/rpc`
-      : `${getApiOrigin()}/api/v1/workspaces/<workspaceId>/rpc`;
-    copyWithButtonFeedback(rpcUrl, ev.currentTarget, 'Direct RPC URL');
-  });
-
-  $('logout-btn')?.addEventListener('click', () => {
+  $('top-refresh-btn')?.addEventListener('click', () => reloadAll());
+  $('folder-switcher')?.addEventListener('change', async (e) => {
+    const val = e.target.value;
+    if (val === '__manage__') { openAuthCard({ manual: true }); return; }
     if (isExt) {
-      $('ui-menu-popover')?.classList.remove('hidden');
-      $('cloud-disconnect-btn')?.click();
+      await sendBg({ type: 'abb_account_switch_workspace', workspaceId: val });
     } else {
-      doLogout(false);
+      activeFolderRootId = val;
+      try { localStorage.setItem(LAST_FOLDER_KEY, val); } catch {}
+    }
+    await reloadAll();
+  });
+
+  $('v3-pause-all-btn')?.addEventListener('click', async () => {
+    const nextPaused = !Boolean(graph.globalPaused);
+    await mutateGraph('/graph/pause-all', 'POST', { paused: nextPaused }, (g) => { g.globalPaused = nextPaused; });
+    if (isExt) await sendBg({ type: 'abb_set_global_paused', paused: nextPaused });
+    showBanner('ok', nextPaused ? 'All rules paused.' : 'Rules resumed.', 2500);
+  });
+
+  $('v3-sentence-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const actor = $('v3-rule-actor')?.value || 'assistant';
+    const actorLabel = $('v3-rule-actor')?.selectedOptions?.[0]?.textContent || 'Assistant';
+    const [actionPart, oversightPart] = String($('v3-rule-action')?.value || 'draft:ask').split(':');
+    const linkedFolderId = $('v3-rule-site-folder')?.value || '';
+    const rawDomain = ($('v3-rule-domain')?.value || activeDomain || '').trim();
+    const folderId = $('v3-rule-folder')?.value || graph.rootFolderId;
+    const siteRefs = linkedFolderId
+      ? [{ kind: 'folder_link', id: linkedFolderId, label: getFolderById(graph, linkedFolderId)?.name || linkedFolderId }]
+      : rawDomain.split(',').map((s) => s.trim()).filter(Boolean);
+    if (!siteRefs.length) { showBanner('warn', 'Enter a site domain or link a Sites Folder.', 3200); return; }
+    const ttlHours = Number($('v3-rule-ttl')?.value || 0);
+    const payload = {
+      folderId,
+      actorRef: { kind: actor === 'assistant' ? 'assistant' : 'app', id: actor, label: actorLabel },
+      action: actionPart || RULE_ACTIONS.DRAFT,
+      oversight: oversightPart === OVERSIGHT_MODES.AUTO ? OVERSIGHT_MODES.AUTO : OVERSIGHT_MODES.ASK,
+      siteRefs,
+      preferredLayer: $('v3-rule-layer')?.value || null,
+      expiresAt: ttlHours > 0 ? new Date(Date.now() + ttlHours * 3600_000).toISOString() : null,
+    };
+    await mutateGraph('/graph/rules', 'POST', payload, (g) => ({ rule: createRule(g, payload) }));
+    if ($('v3-rule-domain')) $('v3-rule-domain').value = '';
+    showBanner('ok', 'Permission rule saved.', 2600);
+  });
+
+  $('v3-folder-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = ($('v3-folder-name')?.value || '').trim();
+    const shared = Boolean($('v3-folder-shared')?.checked);
+    if (!name) return;
+    await mutateGraph('/graph/folders', 'POST', { name, shared }, (g) => ({ folder: createFolder(g, { name, shared }) }));
+    if ($('v3-folder-name')) $('v3-folder-name').value = '';
+    showBanner('ok', `Folder "${name}" created.`, 2500);
+  });
+
+  $('v3-key-provider')?.addEventListener('change', () => {
+    const d = PROVIDER_DEFAULTS[$('v3-key-provider').value];
+    if (!d) return;
+    if ($('v3-key-url')) $('v3-key-url').value = d.baseUrl;
+    if ($('v3-key-model')) $('v3-key-model').value = d.model;
+    if ($('v3-key-layer')) $('v3-key-layer').value = d.layer;
+  });
+
+  $('v3-key-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const folderId = $('v3-key-folder')?.value || graph.rootFolderId;
+    const provider = $('v3-key-provider')?.value || 'gemini_decisions';
+    const label = ($('v3-key-label')?.value || '').trim() || PROVIDER_DEFAULTS[provider]?.label || provider;
+    const apiKey = ($('v3-key-secret')?.value || '').trim();
+    const payload = {
+      folderId,
+      type: NODE_TYPES.KEY,
+      name: label,
+      apiKey,
+      meta: {
+        label,
+        provider,
+        apiUrl: ($('v3-key-url')?.value || '').trim(),
+        modelId: ($('v3-key-model')?.value || '').trim(),
+        layer: $('v3-key-layer')?.value || 'L3',
+        requiresKey: provider !== 'ollama',
+        keyMasked: maskKey(apiKey),
+        hasSecret: Boolean(apiKey),
+      },
+    };
+    const res = await mutateGraph('/graph/items', 'POST', payload, (g) => ({ item: createItem(g, payload) }));
+    if (res?.item?.id && apiKey) await saveLocalSecret(res.item.id, apiKey);
+    if ($('v3-key-secret')) $('v3-key-secret').value = '';
+    if ($('v3-key-label')) $('v3-key-label').value = '';
+    showBanner('ok', `Provider Key "${label}" saved to Folder.`, 2800);
+  });
+
+  $('v3-link-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const folderId = $('v3-link-src-folder')?.value || graph.rootFolderId;
+    const targetId = $('v3-link-dst-folder')?.value || '';
+    if (!targetId) return;
+    try {
+      await mutateGraph('/graph/links', 'POST', { folderId, targetType: 'folder', targetId }, (g) => ({ link: createLink(g, { folderId, targetType: 'folder', targetId }) }));
+      showBanner('ok', 'Folder link created.', 2500);
+    } catch (err) {
+      showBanner('err', err?.message || String(err), 4000);
     }
   });
-  $('switch-admin-btn')?.addEventListener('click', () => doLogout(true));
-  $('pop-logout-btn')?.addEventListener('click', () => {
-    $('ui-menu-popover')?.classList.add('hidden');
-    $('ui-menu-btn')?.setAttribute('aria-expanded', 'false');
-    if (isExt) {
-      setMobileSection('access');
-      $('cloud-disconnect-btn')?.click();
-    } else {
-      doLogout(false);
-    }
+
+  // Sites / Access / Browsers / Audit forms
+  $('add-site-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const domain = ($('site-domain-input')?.value || '').trim();
+    const level = $('site-level-select')?.value || 'confirm';
+    if (!domain) return;
+    try {
+      if (isExt) {
+        const res = await sendBg({ type: 'abb_set_domain', domain, enabled: level !== 'blocked', level });
+        if (res && res.ok === false) throw new Error(res.error || 'Domain blocked.');
+      }
+      if (isCloudReady()) await api(folderPath(`/policies/${encodeURIComponent(domain)}`), { method: 'PUT', body: JSON.stringify({ enabled: level !== 'blocked', level }) });
+      if ($('site-domain-input')) $('site-domain-input').value = '';
+      await reloadAll();
+      showBanner('ok', `Site rule saved for ${domain}.`, 2500);
+    } catch (err) { showBanner('err', err?.message || String(err), 4500); }
+  });
+  $('sites-search')?.addEventListener('input', (e) => { search.sites = e.target.value || ''; pages.sites = 1; renderSitesView(); });
+  $('audit-search')?.addEventListener('input', (e) => { search.audit = e.target.value || ''; pages.audit = 1; loadAuditPage(); });
+
+  $('cur-allow-confirm-btn')?.addEventListener('click', async () => { if (!activeDomain) return; await sendBg({ type: 'abb_set_domain', domain: activeDomain, enabled: true, level: 'confirm' }); await reloadAll(); });
+  $('cur-allow-auto-btn')?.addEventListener('click', async () => { if (!activeDomain) return; await sendBg({ type: 'abb_set_domain', domain: activeDomain, enabled: true, level: 'autonomous' }); await reloadAll(); });
+  $('cur-block-btn')?.addEventListener('click', async () => { if (!activeDomain) return; await sendBg({ type: 'abb_set_domain', domain: activeDomain, enabled: false, level: 'blocked' }); await reloadAll(); });
+
+  $('copy-mcp-url-btn')?.addEventListener('click', async () => { await copyText(`${getApiOrigin()}/mcp`); showBanner('ok', 'MCP URL copied.', 2200); });
+  $('copy-rpc-url-btn')?.addEventListener('click', async () => {
+    const u = activeFolderRootId ? `${getApiOrigin()}${folderPath('/rpc')}` : `${getApiOrigin()}/api/v1/workspaces/<folderId>/rpc`;
+    await copyText(u);
+    showBanner('ok', 'Direct RPC URL copied.', 2200);
   });
 
-  $('account-signin-btn')?.addEventListener('click', () => startAccountSignIn({ method: 'google' }));
-  $('account-passkey-btn')?.addEventListener('click', () => startAccountSignIn({ method: 'passkey' }));
-  $('pop-account-signin-btn')?.addEventListener('click', () => {
-    $('ui-menu-popover')?.classList.add('hidden');
-    $('ui-menu-btn')?.setAttribute('aria-expanded', 'false');
-    openAddWorkspacePanel({ manual: true });
+  $('add-agent-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = ($('agent-name-input')?.value || '').trim();
+    const role = $('agent-role-select')?.value || 'operator';
+    if (!name || !isCloudReady()) return;
+    try {
+      const res = await api(folderPath('/agents'), { method: 'POST', body: JSON.stringify({ name, role }) });
+      if ($('agent-name-input')) $('agent-name-input').value = '';
+      if (res?.agent?.token) showTokenBanner(`Access Key for ${name}`, res.agent.token, 'Save this key now — shown once.');
+      await reloadAll();
+    } catch (err) { showBanner('err', err?.message || String(err), 4000); }
   });
-  $('local-mode-signin-btn')?.addEventListener('click', () => startAccountSignIn({ method: 'google' }));
 
-  let pendingInlineEmail = '';
+  $('add-browser-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = ($('browser-name-input')?.value || '').trim();
+    if (!name || !isCloudReady()) return;
+    try {
+      const res = await api(folderPath('/browsers'), { method: 'POST', body: JSON.stringify({ name }) });
+      if ($('browser-name-input')) $('browser-name-input').value = '';
+      if (res?.browser?.token) showTokenBanner(`Browser Key for ${name}`, res.browser.token, 'Paste this key in Advanced -> Join Folder on that browser.');
+      await reloadAll();
+    } catch (err) { showBanner('err', err?.message || String(err), 4000); }
+  });
+
+  // --- Auth & Account Actions ---
+  const openAuthUrl = (path) => {
+    const target = `${AUTH_ORIGIN}${path}`;
+    if (isExt && chrome.tabs?.create) chrome.tabs.create({ url: target });
+    else window.location.href = target;
+  };
+  $('account-signin-btn')?.addEventListener('click', () => openAuthUrl(isExt ? '/login?next=ext-bridge' : `/login?next=${encodeURIComponent(window.location.href)}`));
+  $('account-passkey-btn')?.addEventListener('click', () => openAuthUrl(isExt ? '/login?mode=passkey&next=ext-bridge' : `/login?mode=passkey&next=${encodeURIComponent(window.location.href)}`));
+  $('pop-account-signin-btn')?.addEventListener('click', () => openAuthCard({ manual: true }));
+  $('pop-account-manage-btn')?.addEventListener('click', () => openAuthUrl('/account'));
+  $('auth-cancel-btn')?.addEventListener('click', () => closeAuthCard());
+  $('guest-copy-key-btn')?.addEventListener('click', async () => { if (sessionToken) { await copyText(sessionToken); showBanner('ok', 'Folder Access Key copied.', 2400); } });
+  $('guest-claim-signin-btn')?.addEventListener('click', () => {
+    try { if (sessionToken) sessionStorage.setItem('abb_pending_claim_token', sessionToken); } catch {}
+    openAuthUrl(isExt ? '/login?next=ext-bridge' : `/login?next=${encodeURIComponent(window.location.href)}`);
+  });
+
   $('inline-email-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if ($('auth-error')) $('auth-error').textContent = '';
     const email = ($('inline-email-input')?.value || '').trim();
     if (!email) return;
-    const btn = $('inline-email-btn');
-    if (btn) { btn.disabled = true; btn.textContent = 'Sending code…'; }
     try {
-      const res = await fetch(AUTH_ORIGIN + '/api/v1/auth/email-code/send', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, client: isExt ? 'extension' : 'web', redirect: getApiOrigin() + '/console' }),
-      });
+      const res = await fetch(`${AUTH_ORIGIN}/api/auth/email/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }), credentials: isExt ? 'omit' : 'include' });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not send sign-in code.');
-      pendingInlineEmail = email;
-      if ($('inline-code-hint')) $('inline-code-hint').textContent = 'Enter the 6-digit code sent to ' + email;
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      pendingEmail = email;
+      if ($('inline-code-hint')) $('inline-code-hint').textContent = `Enter the 6-digit code sent to ${email}`;
       $('inline-email-form')?.classList.add('hidden');
       $('inline-code-form')?.classList.remove('hidden');
-      if ($('inline-code-input')) { $('inline-code-input').value = ''; $('inline-code-input').focus(); }
-    } catch (err) {
-      if ($('auth-error')) $('auth-error').textContent = err.message || 'Could not send sign-in code.';
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Send Sign-In Code'; }
-    }
+    } catch (err) { if ($('auth-error')) $('auth-error').textContent = err.message; }
   });
-
   $('inline-code-back-btn')?.addEventListener('click', () => {
     $('inline-code-form')?.classList.add('hidden');
     $('inline-email-form')?.classList.remove('hidden');
-    if ($('auth-error')) $('auth-error').textContent = '';
-    $('inline-email-input')?.focus();
   });
-
   $('inline-code-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if ($('auth-error')) $('auth-error').textContent = '';
-    const code = ($('inline-code-input')?.value || '').replace(/\D+/g, '').slice(0, 6);
-    if (!pendingInlineEmail || code.length !== 6) {
-      if ($('auth-error')) $('auth-error').textContent = 'Enter the 6-digit code from your email.';
-      return;
-    }
-    const btn = $('inline-code-btn');
-    if (btn) { btn.disabled = true; btn.textContent = 'Verifying…'; }
+    const code = ($('inline-code-input')?.value || '').trim();
+    if (!pendingEmail || !code) return;
     try {
-      const res = await fetch(AUTH_ORIGIN + '/api/v1/auth/email-code/verify', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: pendingInlineEmail, code, client: isExt ? 'extension' : 'web' }),
-      });
+      const res = await fetch(`${AUTH_ORIGIN}/api/auth/email/verify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: pendingEmail, code }), credentials: isExt ? 'omit' : 'include' });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok || !data.sessionToken) throw new Error(data.error || 'Invalid or expired code.');
-      $('inline-code-form')?.classList.add('hidden');
-      $('inline-email-form')?.classList.remove('hidden');
-      if ($('inline-email-input')) $('inline-email-input').value = '';
-      if ($('inline-code-input')) $('inline-code-input').value = '';
-      await completeInlineAuthSession(data);
-    } catch (err) {
-      if ($('auth-error')) $('auth-error').textContent = err.message || 'Could not verify code.';
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Verify & Sign In'; }
-    }
-  });
-  $('guest-claim-signin-btn')?.addEventListener('click', () => {
-    // Preserve current guest Owner Key across the auth redirect so Web auto-claims this workspace into the user's account!
-    if (!isExt && sessionToken && sessionToken.startsWith('abb_usr_')) {
-      try { sessionStorage.setItem('abb_pending_claim_token', sessionToken); } catch {}
-    }
-    startAccountSignIn();
-  });
-  $('guest-copy-key-btn')?.addEventListener('click', (ev) => {
-    const raw = sessionToken || (isExt ? extState?.cloudRelay?.ownerToken || '' : '');
-    if (raw) copyWithButtonFeedback(raw, ev.currentTarget, 'Copy Key');
-  });
-  $('pop-account-manage-btn')?.addEventListener('click', () => {
-    const uiParam = encodeURIComponent(buildUiQueryParam());
-    if (isExt) {
-      const inFullTab = new URLSearchParams(window.location.search).get('tab') === '1';
-      const target = AUTH_ORIGIN + '/account?ui=' + uiParam + '&from=extension' + (inFullTab ? '&inTab=1' : '');
-      if (inFullTab) {
-        // Already in a full browser tab (e.g. Android or detached Extension tab) -> stay in the SAME tab (0 extra tabs!)
-        window.location.href = target;
-      } else if (chrome.tabs?.create) {
-        chrome.tabs.create({ url: target });
-      } else {
-        window.location.href = target;
-      }
-    } else {
-      // On Web -> navigate cleanly in the SAME tab (0 extra tabs!)
-      window.location.href = AUTH_ORIGIN + '/account?ui=' + uiParam;
-    }
-  });
-  $('pop-account-logout-btn')?.addEventListener('click', async () => {
-    $('ui-menu-popover')?.classList.add('hidden');
-    $('ui-menu-btn')?.setAttribute('aria-expanded', 'false');
-    if (isExt) {
-      await sendBg({ type: 'abb_account_logout' });
-      accountUser = null; accountSessionToken = ''; accountWorkspaces = [];
+      if (!res.ok || !data?.sessionToken) throw new Error(data?.error || 'Invalid code');
+      if (isExt) await sendBg({ type: 'abb_account_set_session', sessionToken: data.sessionToken, user: data.user, workspaces: data.workspaces || [] });
+      else { accountSessionToken = data.sessionToken; await fetchAccountMe(); }
+      manualAuthOpen = false;
       await reloadAll();
-      showBanner('ok', 'Signed out of AgentMine account.', 3000);
-    } else {
-      await fetch(getApiOrigin() + '/api/v1/me/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
-      accountUser = null; accountSessionToken = ''; accountWorkspaces = [];
-      doLogout(false);
-      renderAccountUi();
-      showBanner('ok', 'Signed out of AgentMine account.', 3000);
-    }
+      showBanner('ok', 'Signed in.', 2600);
+    } catch (err) { if ($('auth-error')) $('auth-error').textContent = err.message; }
   });
 
-  $('auth-cancel-btn')?.addEventListener('click', () => closeAddWorkspacePanel());
-  $('local-only-btn')?.addEventListener('click', async () => {
-    await sendBg({ type: 'abb_set_local_only_mode', enabled: true });
-    closeAddWorkspacePanel();
-    await reloadAll();
-  });
-  $('local-mode-exit-btn')?.addEventListener('click', async () => {
-    await sendBg({ type: 'abb_set_local_only_mode', enabled: false, reconnectCloud: false });
-    manualAddWsOpen = false;
-    await reloadAll();
-  });
-  document.querySelectorAll('[data-set-mode]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const targetMode = btn.dataset.setMode;
-      $('ui-menu-popover')?.classList.add('hidden');
-      $('ui-menu-btn')?.setAttribute('aria-expanded', 'false');
-      if (targetMode === 'local') {
-        await sendBg({ type: 'abb_set_local_only_mode', enabled: true });
-        manualAddWsOpen = false;
-        await reloadAll();
-        showBanner('ok', 'Switched to Local Mode. Your Cloud account & workspaces stay saved.', 3500);
-      } else if (targetMode === 'cloud') {
-        const res = await sendBg({ type: 'abb_set_local_only_mode', enabled: false, reconnectCloud: true });
-        manualAddWsOpen = false;
-        await reloadAll();
-        if (res?.reconnected || workspaceId) {
-          showBanner('ok', 'Switched to Cloud Mode.', 3000);
-        }
-      }
-    });
-  });
-
-  $('ws-switcher')?.addEventListener('change', async (ev) => {
-    const target = ev.target.value;
-    if (target === '__add__') {
-      // Reset selector back to current workspace and open unified Add Workspace panel WITHOUT logging out!
-      if (workspaceId) ev.target.value = workspaceId;
-      openAddWorkspacePanel({ manual: true });
-      return;
-    }
-    await switchToWorkspace(target);
-  });
-
-  // Rename workspace (desktop summary bar + top-bar popover)
-  $('ws-rename-toggle-btn')?.addEventListener('click', () => {
-    const form = $('ws-rename-form');
-    const willShow = form.classList.contains('hidden');
-    form.classList.toggle('hidden', !willShow);
-    if (willShow) { $('ws-rename-input').value = latestData?.workspace?.name || ''; $('ws-rename-input').focus(); }
-  });
-  $('ws-rename-cancel-btn')?.addEventListener('click', () => $('ws-rename-form')?.classList.add('hidden'));
-  const handleRenameSubmit = async (inputEl, formEl, btnEl) => {
-    const name = (inputEl?.value || '').trim();
-    if (!name) return;
-    if (btnEl) btnEl.disabled = true;
-    try {
-      await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId), { method: 'PATCH', body: JSON.stringify({ name }) });
-      formEl?.classList.add('hidden');
-      showBanner('ok', 'Workspace renamed to "' + name + '".', 3500);
-      await reloadAll();
-    } catch (err) { showBanner('err', 'Could not rename workspace: ' + err.message); }
-    finally { if (btnEl) btnEl.disabled = false; }
-  };
-  $('ws-rename-form')?.addEventListener('submit', (e) => { e.preventDefault(); handleRenameSubmit($('ws-rename-input'), $('ws-rename-form'), $('ws-rename-save-btn')); });
-  $('pop-ws-rename-btn')?.addEventListener('click', () => {
-    const f = $('pop-ws-rename-form');
-    const show = f.classList.contains('hidden');
-    f.classList.toggle('hidden', !show);
-    if (show) { $('pop-ws-rename-input').value = latestData?.workspace?.name || ''; $('pop-ws-rename-input').focus(); }
-  });
-  $('pop-ws-rename-form')?.addEventListener('submit', (e) => { e.preventDefault(); handleRenameSubmit($('pop-ws-rename-input'), $('pop-ws-rename-form'), $('pop-ws-rename-save')); });
-
-  // Unified Add / Sign-In Workspace forms (identical on Web & Extension)
-  $('create-ws-form')?.addEventListener('submit', async (e) => {
+  $('create-folder-root-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    $('auth-error').textContent = '';
-    hideBanner();
-    const btn = $('create-ws-btn');
-    btn.disabled = true; btn.textContent = 'Creating…';
+    const name = ($('new-root-folder-name')?.value || '').trim();
+    const ownerName = ($('new-root-owner-name')?.value || '').trim();
+    if (!name) return;
     try {
-      const wsName = $('new-ws-name').value.trim();
-      const ownerName = $('new-owner-name').value.trim() || accountUser?.name || 'Owner';
       if (isExt) {
-        const res = await sendBg({
-          type: 'abb_cloud_create_workspace',
-          relayOrigin: getApiOrigin(),
-          workspaceName: wsName || 'Personal Workspace',
-          ownerName,
-          browserName: 'Chrome Browser',
-        });
-        if (!res?.ok) throw new Error(res?.error || 'Could not create workspace');
-        $('new-ws-name').value = '';
-        $('new-owner-name').value = '';
-        closeAddWorkspacePanel();
-        await reloadAll();
-        showBanner('ok', 'Workspace "' + (wsName || 'Personal Workspace') + '" created.', 4000);
-        return;
-      }
-      const res = await api('/api/v1/workspaces', { method: 'POST', body: JSON.stringify({ name: wsName, ownerName }) });
-      $('new-ws-name').value = '';
-      $('new-owner-name').value = '';
-      workspaceId = res.workspace.id;
-      if (accountUser) {
-        await fetchAccountMe();
-        try { localStorage.setItem(LAST_WS_KEY, workspaceId); } catch {}
+        const res = await sendBg({ type: 'abb_cloud_create_workspace', relayOrigin: getApiOrigin(), workspaceName: name, ownerName });
+        if (!res?.ok) throw new Error(res?.error || 'Could not create folder');
       } else {
-        sessionToken = res.owner.token;
-        saveWebSession(sessionToken);
+        const res = await api('/api/v1/workspaces', { method: 'POST', body: JSON.stringify({ name, ownerName }) });
+        activeFolderRootId = res.workspace.id;
+        try { localStorage.setItem(LAST_FOLDER_KEY, activeFolderRootId); } catch {}
+        await fetchAccountMe();
       }
-      rememberKnownRawToken(res.owner?.id, res.owner?.token);
-      if (res.defaultAgent?.token) rememberKnownRawToken(res.defaultAgent?.id, res.defaultAgent?.token);
-      closeAddWorkspacePanel();
-      showTokenBanner('Workspace Created — Save Your Keys Now', res);
-      showBanner('ok', 'Workspace "' + res.workspace.name + '" created. Signed in as Owner.', 4500);
+      if ($('new-root-folder-name')) $('new-root-folder-name').value = '';
+      manualAuthOpen = false;
       await reloadAll();
-    } catch (err) {
-      $('auth-error').textContent = err.message;
-      showBanner('err', 'Could not create workspace: ' + err.message);
-    } finally { btn.disabled = false; btn.textContent = 'Create Workspace'; }
+      showBanner('ok', `Folder "${name}" created.`, 2800);
+    } catch (err) { if ($('auth-error')) $('auth-error').textContent = err.message; }
   });
 
   $('login-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    $('auth-error').textContent = '';
-    hideBanner();
-    const rawVal = ($('login-token').value || '').trim();
-    const info = parseTokenInfo(rawVal);
-    if (!info) {
-      $('auth-error').textContent = isExt
-        ? 'Invalid key format. Expected abb_usr_ws_... or abb_ext_ws_...'
-        : 'Invalid key format. Expected abb_usr_ws_... or abb_agt_ws_...';
-      return;
-    }
+    const raw = ($('login-token')?.value || '').trim();
+    const info = parseTokenInfo(raw);
+    if (!info) { if ($('auth-error')) $('auth-error').textContent = 'Invalid Folder Access Key format.'; return; }
     if (!isExt && info.kind === 'ext') {
-      $('auth-error').textContent = 'That is a browser token (abb_ext_...). Paste it inside the Browser Bridge extension instead; use an Owner or Admin key here.';
+      if ($('auth-error')) $('auth-error').textContent = 'Browser Keys (abb_ext_...) are for linking the extension. Use a Folder Owner/Admin Key (abb_usr_...) here.';
       return;
     }
-    const btn = $('login-btn');
-    btn.disabled = true; btn.textContent = isExt ? 'Linking…' : 'Signing in…';
-    if (accountUser && info.kind === 'usr') {
-      try {
-        const claimRes = await api('/api/v1/me/claim-workspace', { method: 'POST', body: JSON.stringify({ ownerToken: rawVal }) });
-        accountWorkspaces = Array.isArray(claimRes.workspaces) ? claimRes.workspaces : accountWorkspaces;
-        workspaceId = info.workspaceId;
-        if (!isExt) {
-          sessionToken = '';
-          try { localStorage.setItem(LAST_WS_KEY, workspaceId); } catch {}
-        } else {
-          await sendBg({ type: 'abb_account_switch_workspace', workspaceId });
-        }
-        $('login-token').value = '';
-        closeAddWorkspacePanel();
-        await reloadAll();
-        showBanner('ok', 'Joined workspace ' + workspaceId + '.', 3500);
-      } catch (err) {
-        $('auth-error').textContent = err.message;
-        showBanner('err', 'Could not join workspace: ' + err.message);
-      } finally { btn.disabled = false; btn.textContent = 'Join Workspace'; }
-      return;
-    }
-    if (isExt) {
-      try {
-        const res = await sendBg({ type: 'abb_cloud_connect', relayOrigin: getApiOrigin(), browserToken: rawVal });
-        if (!res?.ok) throw new Error(res?.error || 'Could not join workspace');
-        $('login-token').value = '';
-        closeAddWorkspacePanel();
-        await reloadAll();
-        showBanner('ok', 'Joined workspace ' + info.workspaceId + '.', 3500);
-      } catch (err) {
-        $('auth-error').textContent = err.message;
-        showBanner('err', 'Could not join workspace: ' + err.message);
-      } finally { btn.disabled = false; btn.textContent = 'Join Workspace'; }
-      return;
-    }
-    const prevToken = sessionToken;
-    const prevWsId = workspaceId;
-    sessionToken = info.raw;
-    workspaceId = info.workspaceId;
-    try {
-      await reloadAll();
-      saveWebSession(sessionToken);
-      $('login-token').value = '';
-      closeAddWorkspacePanel();
-      showBanner('ok', 'Joined workspace ' + workspaceId + '.', 3500);
-    } catch (err) {
-      sessionToken = prevToken;
-      workspaceId = prevWsId;
-      $('auth-error').textContent = 'Could not join workspace: ' + err.message;
-      showBanner('err', 'Could not join workspace: ' + err.message);
-    } finally { btn.disabled = false; btn.textContent = 'Join Workspace'; }
-  });
-
-  // Create Access Key, Pair Browser, Add Site Rule
-  $('create-access-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    setFormMsg('access-form-msg', '', '');
-    const name = $('access-name').value.trim();
-    const role = $('access-role').value;
-    const doms = $('access-domains').value.trim().split(',').map((s) => s.trim()).filter(Boolean);
-    if (!name) { setFormMsg('access-form-msg', 'err', 'Enter a name for the access key.'); return; }
-    const btn = $('create-access-btn');
-    btn.disabled = true; btn.textContent = 'Creating…';
-    try {
-      const useMember = role === 'owner' || (role === 'admin' && doms.length === 0);
-      const res = useMember
-        ? await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/members', { method: 'POST', body: JSON.stringify({ name, role }) })
-        : await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/agents', { method: 'POST', body: JSON.stringify({ name, role, allowedDomains: doms }) });
-      const created = res.member || res.agent || { name, role };
-      if (created.token) rememberKnownRawToken(created.id, created.token);
-      $('access-name').value = ''; $('access-domains').value = '';
-      setFormMsg('access-form-msg', 'ok', 'Access key "' + created.name + '" (' + displayRole(created.role) + ') created.');
-      showTokenBanner('Access Key Generated (' + created.name + ' · ' + displayRole(created.role) + ')', res);
-      await reloadAll();
-    } catch (err) { setFormMsg('access-form-msg', 'err', err.message); showBanner('err', err.message); }
-    finally { btn.disabled = !currentPerms.isAdmin; btn.textContent = '+ Add Access Key'; }
-  });
-
-  $('pair-browser-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    setFormMsg('browser-form-msg', '', '');
-    const name = $('browser-name').value.trim();
-    if (!name) return;
-    const btn = $('pair-browser-btn');
-    btn.disabled = true; btn.textContent = 'Generating…';
-    try {
-      const res = await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/browsers/pairing', { method: 'POST', body: JSON.stringify({ name }) });
-      $('browser-name').value = '';
-      setFormMsg('browser-form-msg', 'ok', 'Browser key "' + res.browser.name + '" created.');
-      showTokenBanner('Browser Key Generated (' + res.browser.name + ')', res);
-      await reloadAll();
-    } catch (err) { setFormMsg('browser-form-msg', 'err', err.message); showBanner('err', err.message); }
-    finally { btn.disabled = !currentPerms.canPairBrowser; btn.textContent = 'Add Browser'; }
-  });
-
-  $('policy-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    setFormMsg('policy-form-msg', '', '');
-    const dom = $('policy-domain').value.trim();
-    const level = $('policy-level').value;
-    if (!dom) { setFormMsg('policy-form-msg', 'err', 'Enter a site (e.g. flow.google.com).'); return; }
-    const btn = $('policy-submit-btn');
-    btn.disabled = true; btn.textContent = 'Saving…';
     try {
       if (isExt) {
-        const res = await sendBg({ type: 'abb_set_domain', domain: dom, enabled: level !== 'blocked', level });
-        if (!res?.ok) throw new Error(res?.error || 'Could not add site rule.');
+        const res = await sendBg({ type: 'abb_cloud_connect', relayOrigin: getApiOrigin(), browserToken: raw });
+        if (!res?.ok) throw new Error(res?.error || 'Could not join folder');
       } else {
-        await api('/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/policies', { method: 'PUT', body: JSON.stringify({ policies: { [dom]: { enabled: level !== 'blocked', level } } }) });
+        sessionToken = info.raw;
+        activeFolderRootId = info.folderId;
+        await api(folderPath('/overview'));
+        try { sessionStorage.setItem(STORAGE_KEY, sessionToken); } catch {}
       }
-      $('policy-domain').value = '';
-      setFormMsg('policy-form-msg', 'ok', 'Site rule for "' + dom + '" saved.');
-      showBanner('ok', 'Site rule for "' + dom + '" saved.', 3500);
+      if ($('login-token')) $('login-token').value = '';
+      if ($('auth-error')) $('auth-error').textContent = '';
+      manualAuthOpen = false;
       await reloadAll();
     } catch (err) {
-      setFormMsg('policy-form-msg', 'err', err.message);
-      showBanner('err', 'Could not save site rule: ' + err.message);
-    } finally {
-      btn.disabled = isExt ? false : !currentPerms.isAdmin;
-      btn.textContent = 'Save';
+      if (!isExt) { sessionToken = ''; activeFolderRootId = ''; }
+      if ($('auth-error')) $('auth-error').textContent = err.message;
     }
   });
 
-  // Extension-only action handlers
-  if (isExt) {
-    const isFullTab = new URLSearchParams(window.location.search).get('tab') === '1';
-    if (isFullTab) $('popout-btn')?.classList.add('hidden');
-    $('popout-btn')?.addEventListener('click', () => {
-      chrome.tabs?.create?.({ url: chrome.runtime.getURL('popup/popup.html?tab=1') });
-    });
-    $('cloud-console-btn')?.addEventListener('click', () => {
-      const params = [];
-      if (sessionToken) params.push('token=' + encodeURIComponent(sessionToken));
-      if (extState?.cloudRelay?.defaultAgentToken) params.push('agent=' + encodeURIComponent(extState.cloudRelay.defaultAgentToken));
-      const hash = params.length ? '#' + params.join('&') : '';
-      const uiParam = '?ui=' + encodeURIComponent(buildUiQueryParam());
-      chrome.tabs?.create?.({ url: getApiOrigin() + '/console' + uiParam + hash });
-    });
-    $('global-pause-btn')?.addEventListener('click', async () => {
-      await sendBg({ type: 'abb_set_global_paused', paused: !extState?.globalPaused });
-      await reloadAll();
-    });
-    $('stop-all-btn')?.addEventListener('click', async () => {
-      await sendBg({ type: 'abb_stop_all' });
-      await reloadAll();
-    });
-
-    $('cloud-create-btn')?.addEventListener('click', async (ev) => {
-      const btn = ev.currentTarget;
-      btn.disabled = true; btn.textContent = 'Creating…';
-      try {
-        const res = await sendBg({ type: 'abb_cloud_create_workspace', relayOrigin: getApiOrigin(), workspaceName: 'My Browser Workspace', browserName: 'Chrome Browser' });
-        if (!res?.ok) throw new Error(res?.error || 'Could not create workspace');
-        await reloadAll();
-        setAdminStatus('Cloud workspace created & connected.');
-      } catch (err) {
-        if ($('cloud-error')) { $('cloud-error').textContent = err.message; $('cloud-error').classList.remove('hidden'); }
-      } finally { btn.disabled = false; btn.textContent = 'Create Cloud Workspace (1 Click)'; }
-    });
-    $('cloud-pair-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const tok = ($('cloud-token-input')?.value || '').trim();
-      if (!tok) return;
-      const res = await sendBg({ type: 'abb_cloud_connect', relayOrigin: getApiOrigin(), browserToken: tok });
-      if (!res?.ok) {
-        if ($('cloud-error')) { $('cloud-error').textContent = res?.error || 'Invalid token'; $('cloud-error').classList.remove('hidden'); }
-        return;
-      }
-      $('cloud-token-input').value = '';
-      $('cloud-error')?.classList.add('hidden');
-      await reloadAll();
-    });
-    $('admin-unlock-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      setAdminStatus('');
-      const tok = ($('admin-unlock-input')?.value || '').trim();
-      if (!tok) return;
-      const res = await sendBg({ type: 'abb_cloud_set_owner_token', ownerToken: tok });
-      if (!res?.ok) {
-        setAdminStatus(res?.error || 'Could not unlock workspace.', true);
-        return;
-      }
-      $('admin-unlock-input').value = '';
-      await reloadAll();
-      setAdminStatus('Workspace unlocked.');
-    });
-    $('cloud-disconnect-btn')?.addEventListener('click', async () => {
-      if (extState?.cloudRelay?.ownerToken) {
-        $('disconnect-guard-box')?.classList.remove('hidden');
-        return;
-      }
-      await sendBg({ type: 'abb_cloud_disconnect', forget: true });
-      await reloadAll();
-    });
-    $('disc-copy-owner-btn')?.addEventListener('click', async () => {
-      const tok = extState?.cloudRelay?.ownerToken || '';
-      if (tok) { await copyRaw(tok); setAdminStatus('Owner Key copied safely.'); }
-    });
-    $('disc-keep-btn')?.addEventListener('click', async () => {
-      $('disconnect-guard-box')?.classList.add('hidden');
-      await sendBg({ type: 'abb_cloud_disconnect', forget: false });
-      await reloadAll();
-    });
-    $('disc-forget-btn')?.addEventListener('click', async () => {
-      $('disconnect-guard-box')?.classList.add('hidden');
-      await sendBg({ type: 'abb_cloud_disconnect', forget: true });
-      await reloadAll();
-    });
-    $('disc-cancel-btn')?.addEventListener('click', () => $('disconnect-guard-box')?.classList.add('hidden'));
-
-    let pendingBgRefresh = false;
-    let bgRefreshTimer = null;
-    const scheduleBgRefresh = () => {
-      if (document.hidden) {
-        pendingBgRefresh = true;
-        return;
-      }
-      if (bgRefreshTimer) return;
-      bgRefreshTimer = setTimeout(() => {
-        bgRefreshTimer = null;
-        pendingBgRefresh = false;
-        reloadAll().catch(() => {});
-      }, 250);
-    };
-    chrome.runtime?.onMessage?.addListener((msg) => {
-      if (msg?.type === 'abb_state_changed') scheduleBgRefresh();
-    });
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && pendingBgRefresh) {
-        pendingBgRefresh = false;
-        reloadAll().catch(() => {});
-      }
-    });
-
-    setMobileSection(isSidePanel ? 'assistant' : 'rules', { refresh: false });
-    reloadAll().catch(() => {});
-  }
-
-  let consoleWs = null;
-  let consoleWsId = '';
-  let consoleWsReconnectTimer = null;
-  let consoleWsAttempts = 0;
-  let consoleWsRefreshTimer = null;
-
-  function disconnectConsoleEvents() {
-    if (consoleWsReconnectTimer) { clearTimeout(consoleWsReconnectTimer); consoleWsReconnectTimer = null; }
-    if (consoleWsRefreshTimer) { clearTimeout(consoleWsRefreshTimer); consoleWsRefreshTimer = null; }
-    const old = consoleWs;
-    consoleWs = null;
-    consoleWsId = '';
-    if (old) {
-      try { old.close(1000, 'cleanup'); } catch {}
-    }
-  }
-
-  function connectConsoleEvents() {
-    if (isExt || document.hidden || !workspaceId || (!accountUser && !sessionToken)) {
+  const handleSignOut = async () => {
+    if (isExt) {
+      await sendBg({ type: 'abb_account_logout' });
+    } else {
+      fetch(`${getApiOrigin()}/api/v1/me/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
+      try { sessionStorage.removeItem(STORAGE_KEY); localStorage.removeItem(STORAGE_KEY); } catch {}
       disconnectConsoleEvents();
-      return;
     }
-    if (consoleWs && consoleWsId === workspaceId && (consoleWs.readyState === WebSocket.OPEN || consoleWs.readyState === WebSocket.CONNECTING)) {
-      return;
-    }
-    disconnectConsoleEvents();
-    const targetWsId = workspaceId;
-    try {
-      const origin = getApiOrigin();
-      const wsProto = origin.startsWith('https://') ? 'wss://' : 'ws://';
-      const host = origin.replace(/^https?:\/\//i, '');
-      let wsUrl = wsProto + host + '/ws/console?workspaceId=' + encodeURIComponent(targetWsId);
-      if (!accountUser && sessionToken) {
-        wsUrl += '&token=' + encodeURIComponent(sessionToken);
-      }
-      const ws = new WebSocket(wsUrl);
-      consoleWs = ws;
-      consoleWsId = targetWsId;
-      ws.addEventListener('open', () => {
-        if (consoleWs !== ws) { try { ws.close(1000, 'superseded'); } catch {} return; }
-        consoleWsAttempts = 0;
-      });
-      ws.addEventListener('message', (ev) => {
-        if (consoleWs !== ws || document.hidden) return;
-        let msg;
-        try { msg = JSON.parse(String(ev.data || '')); } catch { return; }
-        if (msg?.type === 'workspace_changed') {
-          if (consoleWsRefreshTimer) return;
-          consoleWsRefreshTimer = setTimeout(() => {
-            consoleWsRefreshTimer = null;
-            if (!document.hidden && workspaceId === targetWsId) {
-              reloadAll().catch(() => {});
-            }
-          }, 220);
+    accountUser = null; accountSessionToken = ''; accountFolders = []; sessionToken = ''; activeFolderRootId = ''; latestData = null;
+    openAuthCard({ manual: false });
+  };
+  $('pop-account-logout-btn')?.addEventListener('click', handleSignOut);
+  $('pop-disconnect-btn')?.addEventListener('click', handleSignOut);
+
+  // Extension mode switches & popout / sidepanel
+  if (isExt) {
+    if (isFullTab) $('popout-btn')?.classList.add('hidden');
+    $('popout-btn')?.addEventListener('click', () => chrome.tabs?.create?.({ url: chrome.runtime.getURL('popup/popup.html?tab=1') }));
+    $('cloud-console-btn')?.addEventListener('click', () => {
+      const ui = `?ui=${encodeURIComponent(buildUiQueryParam())}`;
+      chrome.tabs?.create?.({ url: `${getApiOrigin()}/console${ui}` });
+    });
+    $('sidepanel-btn')?.addEventListener('click', async () => {
+      try {
+        if (chrome.sidePanel?.open) {
+          const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+          if (tab?.windowId) { await chrome.sidePanel.open({ windowId: tab.windowId }); window.close(); return; }
         }
-      });
-      ws.addEventListener('close', () => {
-        if (consoleWs !== ws) return;
-        consoleWs = null;
-        consoleWsId = '';
-        if (!document.hidden && workspaceId === targetWsId && (accountUser || sessionToken)) {
-          const delay = Math.min(30_000, 3_000 * Math.pow(2, Math.min(consoleWsAttempts, 3)));
-          consoleWsAttempts += 1;
-          consoleWsReconnectTimer = setTimeout(() => {
-            consoleWsReconnectTimer = null;
-            connectConsoleEvents();
-          }, delay);
-        }
-      });
-      ws.addEventListener('error', () => {
-        // Close event handles clean backoff reconnect
-      });
-    } catch {}
+        showBanner('warn', 'Side Panel requires Chrome 116+.', 3000);
+      } catch (err) { showBanner('err', err?.message || String(err), 3000); }
+    });
+    const setLocalMode = async (enabled) => {
+      closeMenuPopover();
+      await sendBg({ type: 'abb_set_local_only_mode', enabled, reconnectCloud: !enabled });
+      manualAuthOpen = false;
+      await reloadAll();
+    };
+    $('local-only-btn')?.addEventListener('click', () => setLocalMode(true));
+    $('local-mode-exit-btn')?.addEventListener('click', () => openAuthCard({ manual: true }));
+    $('local-mode-signin-btn')?.addEventListener('click', () => openAuthCard({ manual: true }));
+    document.querySelectorAll('[data-set-mode]').forEach((b) => {
+      b.addEventListener('click', () => setLocalMode(b.dataset.setMode === 'local'));
+    });
+
+    // Pause refreshes while hidden (Android Quetta low-RAM guard!)
+    let pendingBgRefresh = false;
+    let bgTimer = null;
+    chrome.runtime?.onMessage?.addListener((msg) => {
+      if (msg?.type !== 'abb_state_changed') return;
+      if (document.hidden) { pendingBgRefresh = true; return; }
+      if (bgTimer) return;
+      bgTimer = setTimeout(() => { bgTimer = null; pendingBgRefresh = false; reloadAll().catch(() => {}); }, 300);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && pendingBgRefresh) { pendingBgRefresh = false; reloadAll().catch(() => {}); }
+    });
+  } else {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) disconnectConsoleEvents();
+      else { connectConsoleEvents(); if (Date.now() - lastSyncAt > 3000) reloadAll().catch(() => {}); }
+    });
   }
 
-  // Web live-sync: 100% pure event-driven via Hibernatable WebSocket (/ws/console) — ZERO polling intervals!
-  if (!isExt) {
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        disconnectConsoleEvents();
-      } else {
-        connectConsoleEvents();
-        refreshIfStale(1200);
-      }
-    });
-    window.addEventListener('focus', () => {
-      connectConsoleEvents();
-      refreshIfStale(2500);
-    });
+  // Delegated click handlers for dynamic lists
+  document.addEventListener('click', async (e) => {
+    const t = e.target;
+    if (t.closest?.('#v3-toggle-templates-btn')) { showAllTemplates = !showAllTemplates; renderTemplatesBanner(); return; }
 
-    // Web auto-login: 1) Shared AgentMine Account (.agentmine.org SSO cookie), 2) #token=... handoff, 3) saved legacy key
-    (async () => {
-      const rawHash = window.location.hash || '';
-      const hashMatch = /token=([^&]+)/.exec(rawHash);
-      const agentMatch = /agent=([^&]+)/.exec(rawHash);
-      if (agentMatch) {
-        rememberKnownRawToken('', decodeURIComponent(agentMatch[1]));
+    const tpl = t.closest?.('[data-v3-apply-tpl]')?.dataset.v3ApplyTpl;
+    if (tpl) {
+      await mutateGraph('/graph/templates/apply', 'POST', { templateId: tpl, activeDomain }, (g) => applyTemplate(g, tpl, { activeDomain }));
+      showBanner('ok', 'Template applied.', 2500);
+      return;
+    }
+
+    const togF = t.closest?.('[data-v3-toggle-folder]')?.dataset.v3ToggleFolder;
+    if (togF) {
+      const f = getFolderById(graph, togF);
+      if (f) await mutateGraph('/graph/folders', 'POST', { id: togF, paused: !f.paused }, (g) => { const x = getFolderById(g, togF); if (x) x.paused = !x.paused; });
+      return;
+    }
+
+    const shareF = t.closest?.('[data-v3-share-folder]')?.dataset.v3ShareFolder;
+    if (shareF) {
+      const name = window.prompt('Enter teammate name or email to share this folder with:');
+      if (!name) return;
+      const role = window.prompt('Role (owner / operator / viewer):', 'operator') || 'operator';
+      await mutateGraph(`/graph/folders/${encodeURIComponent(shareF)}/members`, 'POST', { name, email: name, role }, (g) => {
+        const x = getFolderById(g, shareF);
+        if (x) { x.shared = true; x.members = [...(x.members || []), { id: `fm_${Date.now()}`, name, email: name, role }]; }
+      });
+      showBanner('ok', `Shared folder with ${name}.`, 2600);
+      return;
+    }
+
+    const delF = t.closest?.('[data-v3-del-folder]')?.dataset.v3DelFolder;
+    if (delF) {
+      await mutateGraph(`/graph/folders/${encodeURIComponent(delF)}?force=1`, 'DELETE', null, (g) => {
+        g.folders = g.folders.filter((x) => x.id !== delF);
+        g.items = g.items.filter((x) => x.folderId !== delF);
+        g.links = g.links.filter((x) => x.folderId !== delF && x.targetId !== delF);
+        g.rules = g.rules.filter((x) => x.folderId !== delF);
+      });
+      return;
+    }
+
+    const togR = t.closest?.('[data-v3-toggle-rule]')?.dataset.v3ToggleRule;
+    if (togR) {
+      const r = graph.rules.find((x) => x.id === togR);
+      if (r) await mutateGraph('/graph/rules', 'POST', { id: togR, paused: !r.paused }, (g) => { const x = g.rules.find((y) => y.id === togR); if (x) x.paused = !x.paused; });
+      return;
+    }
+
+    const delR = t.closest?.('[data-v3-del-rule]')?.dataset.v3DelRule;
+    if (delR) { await mutateGraph(`/graph/rules/${encodeURIComponent(delR)}`, 'DELETE', null, (g) => { g.rules = g.rules.filter((x) => x.id !== delR); }); return; }
+
+    const runBtn = t.closest?.('[data-v3-run-rule]');
+    if (runBtn) {
+      const folderId = runBtn.dataset.v3RunFolder || graph.rootFolderId;
+      setPrimaryTab('assistant', { refresh: false });
+      const apiAsst = await ensureAssistantLoaded();
+      apiAsst?.selectFolder(folderId);
+      return;
+    }
+
+    const delItem = t.closest?.('[data-v3-del-item]')?.dataset.v3DelItem;
+    if (delItem) { await mutateGraph(`/graph/items/${encodeURIComponent(delItem)}`, 'DELETE', null, (g) => { g.items = g.items.filter((x) => x.id !== delItem); }); return; }
+
+    const keyUp = t.closest?.('[data-v3-key-up]')?.dataset.v3KeyUp;
+    if (keyUp) {
+      const item = graph.items.find((x) => x.id === keyUp);
+      if (item) {
+        const nextOrder = Math.max(0, Number(item.sortOrder || 1) - 1.5);
+        await mutateGraph('/graph/items', 'POST', { id: keyUp, sortOrder: nextOrder }, (g) => { const x = g.items.find((y) => y.id === keyUp); if (x) x.sortOrder = nextOrder; });
       }
+      return;
+    }
+
+    const delLink = t.closest?.('[data-v3-del-link]')?.dataset.v3DelLink;
+    if (delLink) { await mutateGraph(`/graph/links/${encodeURIComponent(delLink)}`, 'DELETE', null, (g) => { g.links = g.links.filter((x) => x.id !== delLink); }); return; }
+
+    const siteLvlBtn = t.closest?.('[data-site-level]');
+    if (siteLvlBtn) {
+      const domain = siteLvlBtn.dataset.siteLevel;
+      const level = siteLvlBtn.dataset.nextLevel;
+      if (isExt) await sendBg({ type: 'abb_set_domain', domain, enabled: true, level });
+      if (isCloudReady()) await api(folderPath(`/policies/${encodeURIComponent(domain)}`), { method: 'PUT', body: JSON.stringify({ enabled: true, level }) });
+      await reloadAll();
+      return;
+    }
+    const siteRem = t.closest?.('[data-site-remove]')?.dataset.siteRemove;
+    if (siteRem) {
+      if (isExt) await sendBg({ type: 'abb_remove_domain', domain: siteRem });
+      if (isCloudReady()) await api(folderPath(`/policies/${encodeURIComponent(siteRem)}`), { method: 'DELETE' });
+      await reloadAll();
+      return;
+    }
+    const revAgent = t.closest?.('[data-revoke-agent]')?.dataset.revokeAgent;
+    if (revAgent && isCloudReady()) { await api(folderPath(`/agents/${encodeURIComponent(revAgent)}`), { method: 'DELETE' }); await reloadAll(); return; }
+    const revBr = t.closest?.('[data-revoke-browser]')?.dataset.revokeBrowser;
+    if (revBr && isCloudReady()) { await api(folderPath(`/browsers/${encodeURIComponent(revBr)}`), { method: 'DELETE' }); await reloadAll(); return; }
+
+    const openRoot = t.closest?.('[data-open-root-folder]')?.dataset.openRootFolder;
+    if (openRoot) {
+      if (isExt) await sendBg({ type: 'abb_account_switch_workspace', workspaceId: openRoot });
+      else { activeFolderRootId = openRoot; try { localStorage.setItem(LAST_FOLDER_KEY, openRoot); } catch {} }
+      manualAuthOpen = false;
+      await reloadAll();
+      return;
+    }
+    const delRoot = t.closest?.('[data-del-root-folder]')?.dataset.delRootFolder;
+    if (delRoot) {
+      try {
+        await api(`/api/v1/workspaces/${encodeURIComponent(delRoot)}`, { method: 'DELETE' });
+        await fetchAccountMe();
+        if (activeFolderRootId === delRoot) activeFolderRootId = accountFolders[0]?.workspaceId || '';
+        renderAccountSection();
+        renderFolderSwitcher();
+        showBanner('ok', 'Folder deleted.', 2400);
+      } catch (err) { showBanner('err', err.message, 3500); }
+      return;
+    }
+    const savedSwitch = t.closest?.('[data-switch-saved-folder]')?.dataset.switchSavedFolder;
+    if (savedSwitch && isExt) { await sendBg({ type: 'abb_cloud_switch_workspace', workspaceId: savedSwitch }); manualAuthOpen = false; await reloadAll(); return; }
+
+    const approveId = t.closest?.('[data-approve-id]')?.dataset.approveId;
+    if (approveId) { await sendBg({ type: 'abb_resolve_approval', approvalId: approveId, approved: true }); await reloadAll(); return; }
+    const denyId = t.closest?.('[data-deny-id]')?.dataset.denyId;
+    if (denyId) { await sendBg({ type: 'abb_resolve_approval', approvalId: denyId, approved: false }); await reloadAll(); return; }
+    const resHuman = t.closest?.('[data-resume-human]')?.dataset.resumeHuman;
+    if (resHuman) { await sendBg({ type: 'abb_resolve_human_step', stepId: resHuman, resumed: true }); await reloadAll(); return; }
+    const canHuman = t.closest?.('[data-cancel-human]')?.dataset.cancelHuman;
+    if (canHuman) { await sendBg({ type: 'abb_resolve_human_step', stepId: canHuman, resumed: false }); await reloadAll(); return; }
+  });
+
+  // --- Initial Bootstrap (Single Clean Path!) ---
+  setPrimaryTab(isSidePanel ? 'assistant' : 'folders', { refresh: false });
+  if (isExt) {
+    reloadAll();
+  } else {
+    (async () => {
+      const hashMatch = /token=([^&]+)/.exec(window.location.hash || '');
       if (hashMatch) {
-        const candidate = decodeURIComponent(hashMatch[1]);
+        const info = parseTokenInfo(decodeURIComponent(hashMatch[1]));
         history.replaceState(null, '', '/console');
-        const info = parseTokenInfo(candidate);
         if (info && info.kind !== 'ext') {
           sessionToken = info.raw;
-          workspaceId = info.workspaceId;
-          try {
-            await fetchAccountMe();
-            await reloadAll();
-            saveWebSession(sessionToken);
-            return;
-          } catch (err) {
-            sessionToken = ''; workspaceId = ''; saveWebSession('');
-            if ($('auth-error')) $('auth-error').textContent = 'Could not restore session: ' + err.message;
-          }
-        }
-      }
-
-      const signedInAccount = (await fetchAccountMe()) === 'ok';
-      renderAccountUi();
-      if (signedInAccount) {
-        // If returning from "Sign in & Save" on a Guest Workspace, automatically claim it into the AgentMine Account!
-        let pendingClaim = '';
-        try {
-          pendingClaim = sessionStorage.getItem('abb_pending_claim_token') || '';
-          if (pendingClaim) sessionStorage.removeItem('abb_pending_claim_token');
-        } catch {}
-        if (pendingClaim && pendingClaim.startsWith('abb_usr_')) {
-          try {
-            const claimed = await api('/api/v1/me/claim-workspace', {
-              method: 'POST',
-              body: JSON.stringify({ ownerToken: pendingClaim }),
-            });
-            if (claimed?.workspaceId) {
-              try { localStorage.setItem(LAST_WS_KEY, claimed.workspaceId); } catch {}
-              saveWebSession('');
-              await fetchAccountMe();
-              showBanner('ok', 'Workspace saved permanently to your AgentMine Account.', 4500);
-            }
-          } catch {}
-        }
-        let preferred = '';
-        try { preferred = localStorage.getItem(LAST_WS_KEY) || ''; } catch {}
-        const targetWs =
-          accountWorkspaces.find((w) => w.workspaceId === preferred)?.workspaceId ||
-          accountWorkspaces[0]?.workspaceId ||
-          '';
-        if (targetWs) {
-          workspaceId = targetWs;
-          try {
-            await reloadAll();
-            return;
-          } catch (err) {
-            if ($('auth-error')) $('auth-error').textContent = 'Could not load workspace: ' + err.message;
-          }
-        } else {
-          // Signed in with 0 workspaces yet: show explicit 1-tap Create Workspace screen (no silent background mutations, no dummy pre-filled values!)
-          openAddWorkspacePanel();
+          activeFolderRootId = info.folderId;
+          try { sessionStorage.setItem(STORAGE_KEY, sessionToken); } catch {}
+          await reloadAll();
           return;
         }
       }
-
-      const candidate = readWebSession();
-      const info = parseTokenInfo(candidate);
+      if ((await fetchAccountMe()) === 'ok') {
+        let pref = '';
+        try { pref = localStorage.getItem(LAST_FOLDER_KEY) || ''; } catch {}
+        activeFolderRootId = accountFolders.find((f) => f.workspaceId === pref)?.workspaceId || accountFolders[0]?.workspaceId || '';
+        if (activeFolderRootId) { await reloadAll(); return; }
+        openAuthCard({ manual: false });
+        return;
+      }
+      const savedTok = (() => { try { return sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; } })();
+      const info = parseTokenInfo(savedTok);
       if (info && info.kind !== 'ext') {
         sessionToken = info.raw;
-        workspaceId = info.workspaceId;
-        try {
-          await reloadAll();
-          saveWebSession(sessionToken);
-        } catch (err) {
-          sessionToken = ''; workspaceId = ''; saveWebSession('');
-          renderSavedWorkspaceChips();
-          if ($('auth-error')) $('auth-error').textContent = 'Could not restore session: ' + err.message;
-        }
+        activeFolderRootId = info.folderId;
+        await reloadAll();
       } else {
-        renderSavedWorkspaceChips();
+        openAuthCard({ manual: false });
       }
     })();
   }

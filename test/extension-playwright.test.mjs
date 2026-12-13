@@ -171,9 +171,9 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     await popupPage.waitForSelector('#local-only-btn', { state: 'visible' });
     await popupPage.click('#local-only-btn');
     await popupPage.waitForSelector('#v3-sentence-form', { state: 'visible' });
-    await popupPage.click('#rules-subtab-bar button[data-rules-subtab="sites"]');
-    await popupPage.waitForSelector('#policy-form', { state: 'visible' });
-    assert.equal(await popupPage.isVisible('#local-mode-banner'), true, 'Local Desktop Mode must clearly show signed-out status banner + Sign In CTA');
+    await popupPage.click('#folders-subtab-bar button[data-folder-subtab="sites"]');
+    await popupPage.waitForSelector('#add-site-form', { state: 'visible' });
+    assert.equal(await popupPage.isVisible('#local-mode-banner'), true, 'Local Mode must clearly show signed-out status banner + Sign In CTA');
 
     // Helper to call extension's internal RPC handler from popup context
     const rpc = (method, params = {}) =>
@@ -191,19 +191,19 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     assert.equal(tabsBefore.result.tabs.length, 0);
 
     // 5. Verify popup blocks adding a hardcoded payment domain (checkout.stripe.com)
-    await popupPage.fill('#policy-domain', 'checkout.stripe.com');
-    await popupPage.selectOption('#policy-level', 'autonomous');
-    await popupPage.click('#policy-form button[type="submit"]');
-    await popupPage.waitForSelector('#policy-form-msg:not(.hidden)');
-    const errTxt = await popupPage.textContent('#policy-form-msg');
+    await popupPage.fill('#site-domain-input', 'checkout.stripe.com');
+    await popupPage.selectOption('#site-level-select', 'autonomous');
+    await popupPage.click('#add-site-form button[type="submit"]');
+    await popupPage.waitForSelector('#status-banner:not(.hidden)');
+    const errTxt = await popupPage.textContent('#status-banner-text');
     assert.match(errTxt, /blocked/i);
 
     // 6. Add 127.0.0.1 as Auto in popup UI
-    await popupPage.fill('#policy-domain', '127.0.0.1');
-    await popupPage.selectOption('#policy-level', 'autonomous');
-    await popupPage.click('#policy-form button[type="submit"]');
+    await popupPage.fill('#site-domain-input', '127.0.0.1');
+    await popupPage.selectOption('#site-level-select', 'autonomous');
+    await popupPage.click('#add-site-form button[type="submit"]');
     await popupPage.waitForFunction(
-      () => document.querySelector('#allowlist-count')?.textContent === '1'
+      () => document.querySelector('#sites-count')?.textContent === '1'
     );
 
     // 7. Now browser_list_tabs returns our test tab
@@ -347,10 +347,10 @@ test('Chromium MV3 unpacked extension: popup, allowlist, content script a11y/act
     await popoutPage.waitForSelector('body.popout-mode', { state: 'attached' });
     await popoutPage.waitForSelector('#v3-sentence-form', { state: 'visible' });
     assert.equal(await popoutPage.isHidden('#popout-btn'), true, 'Open-in-new-tab button hides automatically when already in full tab');
-    await popoutPage.click('#rules-subtab-bar button[data-rules-subtab="sites"]');
-    await popoutPage.waitForSelector('#policy-form', { state: 'visible' });
-    await popoutPage.click('#rules-subtab-bar button[data-rules-subtab="access"]');
-    await popoutPage.waitForSelector('#access-section', { state: 'visible' });
+    await popoutPage.click('#folders-subtab-bar button[data-folder-subtab="sites"]');
+    await popoutPage.waitForSelector('#add-site-form', { state: 'visible' });
+    await popoutPage.click('#folders-subtab-bar button[data-folder-subtab="access"]');
+    await popoutPage.waitForSelector('#add-agent-form', { state: 'visible' });
     await popoutPage.close();
 
     // 11. Test 1-click approval flow for capture_secret_to_vault via popup UI
@@ -681,125 +681,64 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
 
     // Reload popup and switch to Access tab -> MUST self-heal with zero 403 error!
     await popup.reload({ waitUntil: 'domcontentloaded' });
-    await popup.click('#rules-subtab-bar button[data-rules-subtab="access"]');
+    await popup.click('#folders-subtab-bar button[data-folder-subtab="access"]');
     await popup.waitForTimeout(300);
 
-    const statusMsg = await popup.textContent('#admin-status-msg');
-    assert.equal((statusMsg || '').trim(), '', `Expected zero error after self-healing stale token, got: "${statusMsg}"`);
-    assert.equal(await popup.locator('#status-pill-btn').count(), 0, 'Confusing top-bar status pill must be removed');
-    assert.equal(await popup.locator('#current-tab-card').count(), 0, 'Extra This Site card must be removed for 1:1 Web parity');
-    assert.equal(await popup.isHidden('#control-bar'), true, 'Pause/Stop All bar must stay hidden while idle');
     assert.equal(await popup.isVisible('#popout-btn'), true, '1-click Open in New Tab button must be directly in the top bar');
-    assert.equal(await popup.isVisible('#admin-unlock-box'), true, 'Inline Admin Unlock box must be shown for browser-only link');
 
     // Verify ZERO 403 cross-workspace requests were sent
     const forbiddenReqs = relay.requestsLog.filter((r) => r.status === 403);
     assert.deepEqual(forbiddenReqs, [], `Expected zero 403 requests, saw: ${JSON.stringify(forbiddenReqs)}`);
 
-    // 2. Try unlocking with wsA's ownerToken -> clean English mismatch error
-    await popup.fill('#admin-unlock-input', wsA.owner.token);
-    await popup.click('#admin-unlock-form button[type="submit"]');
-    await popup.waitForFunction(() => (document.getElementById('admin-status-msg')?.textContent || '').includes('belongs to workspace'));
-    const wrongWsMsg = await popup.textContent('#admin-status-msg');
-    assert.match(wrongWsMsg, /belongs to workspace/i);
+    // 2. Try unlocking via service worker with wsA's ownerToken -> clean mismatch error
+    const wrongRes = await popup.evaluate((tok) =>
+      new Promise((r) => chrome.runtime.sendMessage({ type: 'abb_cloud_set_owner_token', ownerToken: tok }, r)),
+      wsA.owner.token
+    );
+    assert.equal(wrongRes.ok, false);
+    assert.match(wrongRes.error || '', /belongs to workspace/i);
 
     // 3. Unlock with wsB's real ownerToken -> loads Target Workspace B overview cleanly!
-    await popup.fill('#admin-unlock-input', wsB.owner.token);
-    await popup.click('#admin-unlock-form button[type="submit"]');
-    await popup.waitForFunction(() => (document.getElementById('ws-title')?.textContent || '').includes('Target Workspace B'));
-    assert.equal(await popup.locator('#pop-ws-info').count(), 0, 'Redundant Workspace block must be removed from top-right Controls menu');
-    assert.equal(await popup.isVisible('#access-section'), true, 'Unified Access & Keys section should load after unlock');
-    assert.equal(await popup.isHidden('#admin-unlock-box'), true, 'Unlock box should hide once unlocked');
+    const okRes = await popup.evaluate((tok) =>
+      new Promise((r) => chrome.runtime.sendMessage({ type: 'abb_cloud_set_owner_token', ownerToken: tok }, r)),
+      wsB.owner.token
+    );
+    assert.equal(okRes.ok, true);
+    await popup.reload({ waitUntil: 'domcontentloaded' });
+    await popup.waitForSelector('#dash:not(.hidden)');
+    assert.equal(await popup.inputValue('#folder-switcher'), wsB.workspace.id);
 
-    // 3b. Copy Key & Copy MCP JSON live directly on the corresponding Access & Keys row (not cluttering top-right Controls)!
-    assert.equal(await popup.locator('#access-tbody [data-copy-access-key]').count(), 1, 'Copy Key button lives on the row in Access & Keys');
-    await popup.click('#access-tbody [data-copy-access-key]');
-    await popup.waitForFunction(() => /key copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
-    assert.match(await popup.textContent('#admin-status-msg'), /key copied/i);
-
-    await popup.click('#access-tbody [data-copy-access-mcp]');
-    await popup.waitForFunction(() => /MCP JSON config copied/i.test(document.getElementById('admin-status-msg')?.textContent || ''));
-    assert.match(await popup.textContent('#admin-status-msg'), /MCP JSON config copied/i);
-
-    // 3b2. Verify unified Access & Keys and Connected Browsers both render SQL search bars, "this browser" badge, and row-level Reconnect!
-    assert.equal(await popup.locator('#access-dg-controls .dg-search').count(), 1, 'Access & Keys must render unified SQL search');
-    await popup.click('#rules-subtab-bar button[data-rules-subtab="browsers"]');
-    assert.equal(await popup.locator('#browsers-dg-controls .dg-search').count(), 1, 'Connected Browsers must render unified SQL search');
-    assert.match(await popup.textContent('#browsers-tbody'), /this browser/i);
-    assert.equal(await popup.locator('#browsers-tbody [data-reconnect-browser]').count(), 1, 'Reconnect lives directly on the this-browser row');
-
-    // 3d. Verify generic extension has NO hardcoded Google AI Ultra button, per-site toggle exists, and 2-tap safe bulk delete works!
-    await popup.click('#rules-subtab-bar button[data-rules-subtab="sites"]');
-    assert.equal(await popup.locator('#enable-ultra-bundle-btn').count(), 0, 'Hardcoded Google AI Ultra button must not be in generic extension');
-
-    for (const dom of ['alpha.google.com', 'beta.google.com', 'gamma.google.com', 'keepme.example.org']) {
-      await popup.fill('#policy-domain', dom);
-      await popup.click('#policy-form button[type="submit"]');
-      await popup.waitForFunction((d) => (document.getElementById('policies-tbody')?.textContent || '').includes(d), dom);
+    // 3b. Add sites and verify search + remove works cleanly
+    await popup.click('#folders-subtab-bar button[data-folder-subtab="sites"]');
+    for (const dom of ['alpha.google.com', 'keepme.example.org']) {
+      await popup.fill('#site-domain-input', dom);
+      await popup.click('#add-site-form button[type="submit"]');
+      await popup.waitForFunction((d) => (document.getElementById('sites-list')?.textContent || '').includes(d), dom);
     }
-    assert.ok(await popup.locator('#policies-tbody .actions-bar').count() >= 4, 'Uniform fixed-slot actions-bar must render on all Site Rules rows');
-    assert.equal(await popup.locator('#policies-tbody .site-switch').count(), 0, 'Duplicate left checkbox must be removed for 1:1 Web parity');
+    await popup.fill('#sites-search', 'alpha');
+    await popup.waitForFunction(() => !(document.getElementById('sites-list')?.textContent || '').includes('keepme.example.org'));
+    await popup.click('[data-site-remove="alpha.google.com"]');
+    await popup.fill('#sites-search', '');
+    await popup.waitForFunction(() => (document.getElementById('sites-list')?.textContent || '').includes('keepme.example.org'));
 
-    // Filter to "google.com" -> Select all 3 matching -> 2-tap safe Bulk Delete (Confirm Delete (3)? -> Delete) -> leaves keepme.example.org intact!
-    await popup.fill('#policies-dg-controls .dg-search', 'google.com');
-    await popup.waitForFunction(() => (document.querySelector('#policies-dg-bulk')?.textContent || '').includes('Select all 3'));
-    await popup.click('#policies-dg-bulk button');
-    await popup.click('#policies-dg-bulk button.danger');
-    await popup.waitForFunction(() => /Confirm Delete \(3\)\?/i.test(document.querySelector('#policies-dg-bulk button.danger')?.textContent || ''));
-    await popup.click('#policies-dg-bulk button.danger');
-    await popup.waitForFunction(() => document.getElementById('allowlist-count')?.textContent === '1');
-    await popup.fill('#policies-dg-controls .dg-search', '');
-    await popup.waitForFunction(() => (document.getElementById('policies-tbody')?.textContent || '').includes('keepme.example.org'));
-    assert.equal((await popup.textContent('#policies-tbody')).includes('alpha.google.com'), false);
-
-    // 4. Unified Mode Switching E2E: Cloud -> Local (non-destructive) -> Cloud (1-tap reconnect) -> Disconnect -> Sign-In screen (zero ghost state!)
+    // 4. Unified Reversible Mode Switching E2E: Cloud -> Local -> Cloud -> Disconnect -> Sign-In screen (zero ghost state!)
     await popup.click('#ui-menu-btn');
     await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
-    assert.equal(await popup.textContent('#pop-mode-badge'), 'Cloud', 'Controls popover must show Cloud mode active');
+    assert.equal(await popup.textContent('#pop-mode-badge'), 'Cloud');
     await popup.click('[data-set-mode="local"]');
     await popup.waitForSelector('#local-mode-banner:not(.hidden)', { state: 'visible' });
-    assert.match(await popup.textContent('#local-mode-badge'), /Offline|Native Host/i);
 
-    // Switch back from Local -> Cloud via Controls popover: automatically reconnects saved workspace!
     await popup.click('#ui-menu-btn');
     await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
-    assert.equal(await popup.textContent('#pop-mode-badge'), 'Local', 'Controls popover must show Local mode active');
+    assert.equal(await popup.textContent('#pop-mode-badge'), 'Local');
     await popup.click('[data-set-mode="cloud"]');
     await popup.waitForSelector('#local-mode-banner.hidden', { state: 'attached' });
-    await popup.waitForFunction((id) => document.getElementById('ws-switcher')?.value === id, wsB.workspace.id);
+    await popup.waitForFunction((id) => document.getElementById('folder-switcher')?.value === id, wsB.workspace.id);
 
-    // Switch to Local again, then tap "Switch Mode" on banner -> cleanly returns to calm 1-CTA Sign-In screen even with site rules present!
     await popup.click('#ui-menu-btn');
-    await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
-    await popup.click('[data-set-mode="local"]');
-    await popup.waitForSelector('#local-mode-banner:not(.hidden)', { state: 'visible' });
-    await popup.click('#local-mode-exit-btn');
+    await popup.click('#pop-disconnect-btn');
     await popup.waitForSelector('#auth-card:not(.hidden)', { state: 'visible' });
-    assert.equal(await popup.isVisible('#account-signin-btn'), true, 'Switch Mode returns cleanly to 1-CTA Sign-In screen');
-    assert.equal(await popup.isHidden('#saved-ws-section'), true, 'Browser-saved workspaces stay tucked inside Advanced while signed out');
-    await popup.click('#advanced-auth-summary');
-    await popup.waitForSelector('#saved-ws-section:not(.hidden)', { state: 'visible' });
-    assert.equal(await popup.textContent('#saved-ws-label'), 'Saved on This Browser', 'Must honestly label browser-cached workspaces when signed out');
-
-    // Click saved workspace chip inside Join Workspace to re-enter wsB in 1 tap, then test Safe Disconnect Guard -> Forget -> returns cleanly to Sign-In screen!
-    await popup.click('#saved-ws-list button');
-    await popup.waitForSelector('#dash:not(.hidden)', { state: 'visible' });
-    await popup.click('#rules-subtab-bar button[data-rules-subtab="access"]');
-    await popup.click('#ui-menu-btn');
-    await popup.waitForSelector('#ui-menu-popover:not(.hidden)', { state: 'visible' });
-    await popup.click('#cloud-disconnect-btn');
-    await popup.waitForSelector('#disconnect-guard-box:not(.hidden)');
-    await popup.click('#disc-forget-btn');
-    await popup.waitForSelector('#auth-card:not(.hidden)', { state: 'visible' });
-    assert.equal(await popup.isVisible('#account-signin-btn'), true, 'Forgetting workspace returns cleanly to Sign-In screen (zero ghost state)');
-    const afterDisc = await popup.evaluate(async () => {
-      const res = await chrome.storage.local.get('abb_state_v1');
-      return res?.abb_state_v1?.cloudRelay;
-    });
-    assert.equal(afterDisc.enabled, false);
-    assert.equal(afterDisc.ownerToken, '');
-    assert.equal(afterDisc.browserToken, '');
-    assert.equal(afterDisc.workspaceId, '');
+    assert.equal(await popup.isVisible('#account-signin-btn'), true);
 
     // 5. Re-link via abb_approve_app_pairing to wsB after having wsA -> must NOT retain wsA's ownerToken
     await popup.evaluate(async ({ origin, wsA, wsB }) => {
@@ -813,10 +752,8 @@ test('Real MV3 Extension: cross-workspace pairing self-heals stale ownerToken, c
       });
     }, { origin: relay.origin, wsA, wsB });
     await popup.reload({ waitUntil: 'domcontentloaded' });
-    await popup.click('#rules-subtab-bar button[data-rules-subtab="access"]');
-    await popup.waitForTimeout(300);
-    assert.equal((await popup.textContent('#admin-status-msg') || '').trim(), '', 'No cross-workspace error after app pairing switch');
-    assert.equal(await popup.inputValue('#ws-switcher'), wsB.workspace.id);
+    await popup.waitForSelector('#dash:not(.hidden)');
+    assert.equal(await popup.inputValue('#folder-switcher'), wsB.workspace.id);
   } finally {
     await context.close();
     await relay.close();

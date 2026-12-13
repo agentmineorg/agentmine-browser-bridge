@@ -193,14 +193,14 @@ export async function launchManagedBridgeBrowser({
     await popupPage.click('#local-only-btn').catch(() => {});
   }
   if (allowDomains.length > 0) {
-    await popupPage.click('#rules-subtab-bar button[data-rules-subtab="sites"]').catch(() => {});
+    await popupPage.click('#folders-subtab-bar button[data-folder-subtab="sites"]').catch(() => {});
   }
   for (const entry of allowDomains) {
     const domain = typeof entry === 'string' ? entry : entry.domain;
     const level = typeof entry === 'string' ? 'autonomous' : (entry.level || 'autonomous');
-    await popupPage.fill('#policy-domain', domain);
-    await popupPage.selectOption('#policy-level', level);
-    await popupPage.click('#policy-submit-btn');
+    await popupPage.fill('#site-domain-input', domain);
+    await popupPage.selectOption('#site-level-select', level);
+    await popupPage.click('#add-site-form button[type="submit"]');
     await new Promise((r) => setTimeout(r, 150));
   }
 

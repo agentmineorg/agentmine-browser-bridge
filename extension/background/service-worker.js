@@ -21,7 +21,7 @@ const TAB_LOCK_TTL_MS = 45_000;
 const RELAY_ALARM_NAME = 'abb_cloud_relay_keepalive';
 
 // In-memory runtime state
-const IS_MOBILE_RUNTIME = /android|iphone|ipad|ipod|mobile/i.test(globalThis.navigator?.userAgent || '');
+const IS_MOBILE_RUNTIME = /android|iphone|ipad|ipod|mobile|quetta|kiwi|lemur|mises/i.test(globalThis.navigator?.userAgent || '');
 let nativePort = null;
 let nativeConnected = false;
 let nativeLastError = null;
@@ -35,12 +35,38 @@ let cloudLastError = null;
 let cloudReconnectTimer = null;
 let cloudReconnectAttempts = 0;
 let cloudHeartbeatTimer = null;
+let cloudIdleDisconnectTimer = null;
+
+// Service Worker live resource & keepalive telemetry (in-memory, zero overhead)
+const swTelemetry = {
+  swStartedAt: new Date().toISOString(),
+  wsConnectCount: 0,
+  wsPingCount: 0,
+  wsReconnectCount: 0,
+  lastPingAt: null,
+  lastDisconnectReason: '',
+  recentErrors: [],
+};
+
+function recordSwError(context, err) {
+  const message = String(err?.message || err || 'Unknown error').slice(0, 220);
+  swTelemetry.recentErrors.unshift({
+    ts: new Date().toISOString(),
+    context: String(context || 'service-worker').slice(0, 48),
+    message,
+  });
+  if (swTelemetry.recentErrors.length > 25) swTelemetry.recentErrors.length = 25;
+}
 
 // Persisted state mirrors
 let state = {
   allowlist: {}, // Default empty -> inactive on all domains!
   globalPaused: false,
   localOnlyMode: false,
+  keepalive: {
+    mode: 'auto', // 'auto' (Android -> on_demand, Desktop -> always_on) | 'on_demand' | 'always_on'
+    pingIntervalSec: 25, // 0 = off, or 15..120
+  },
   activeTabs: {}, // tabId -> { status: 'active'|'paused'|'human_step', actionLabel, agentName, agentRole, updatedAt }
   cloudRelay: {
     enabled: false,
@@ -171,6 +197,14 @@ async function loadState(force = false) {
       state.allowlist = saved.allowlist && typeof saved.allowlist === 'object' ? saved.allowlist : {};
       state.globalPaused = Boolean(saved.globalPaused);
       state.localOnlyMode = Boolean(saved.localOnlyMode);
+      if (saved.keepalive && typeof saved.keepalive === 'object') {
+        const m = ['auto', 'on_demand', 'always_on'].includes(saved.keepalive.mode) ? saved.keepalive.mode : 'auto';
+        const sec = Number(saved.keepalive.pingIntervalSec);
+        state.keepalive = {
+          mode: m,
+          pingIntervalSec: Number.isFinite(sec) ? Math.max(0, Math.min(120, Math.round(sec))) : 25,
+        };
+      }
       if (Array.isArray(saved.savedWorkspaces)) {
         state.savedWorkspaces = saved.savedWorkspaces.slice(0, 15);
       }
@@ -216,6 +250,7 @@ async function saveState() {
         allowlist: state.allowlist,
         globalPaused: state.globalPaused,
         localOnlyMode: Boolean(state.localOnlyMode),
+        keepalive: state.keepalive,
         cloudRelay: state.cloudRelay,
         account: state.account,
         savedWorkspaces: (state.savedWorkspaces || []).slice(0, 15),
@@ -1258,15 +1293,22 @@ async function detectDeviceProfile() {
     else os = String(uad?.platform || 'Unknown OS');
   }
   const arch = String(plat.arch || '').replace(/_/g, '-');
-  const isMobile = Boolean(uad?.mobile) || /Android|Mobile|iPhone|iPad/i.test(ua);
+  const isAndroid = String(plat.os || '').toLowerCase() === 'android' || /Android/i.test(ua);
+  const isMobile = isAndroid || Boolean(uad?.mobile) || /Mobile|iPhone|iPad|Quetta|Kiwi|Lemur|Mises/i.test(ua);
   const formFactor = isMobile ? 'Mobile' : 'Desktop';
 
   let browser = 'Chrome';
+  const quetta = /Quetta\/(\d+)/i.exec(ua);
+  const kiwi = /Kiwi\/(\d+)/i.exec(ua);
   const edg = /Edg(?:A|iOS)?\/(\d+)/.exec(ua);
   const fx = /Firefox\/(\d+)/.exec(ua);
   const opr = /OPR\/(\d+)/.exec(ua);
   const chr = /Chrome\/(\d+)/.exec(ua);
-  if (edg) browser = `Edge ${edg[1]}`;
+  if (quetta || /Quetta/i.test(ua)) browser = quetta ? `Quetta ${quetta[1]}` : 'Quetta';
+  else if (kiwi || /Kiwi/i.test(ua)) browser = kiwi ? `Kiwi ${kiwi[1]}` : 'Kiwi';
+  else if (/Lemur/i.test(ua)) browser = 'Lemur';
+  else if (/Mises/i.test(ua)) browser = 'Mises';
+  else if (edg) browser = `Edge ${edg[1]}`;
   else if (fx) browser = `Firefox ${fx[1]}`;
   else if (opr) browser = `Opera ${opr[1]}`;
   else if (chr) browser = `Chrome ${chr[1]}`;
@@ -1293,6 +1335,8 @@ async function detectDeviceProfile() {
     os,
     arch,
     formFactor,
+    isAndroid,
+    isMobile,
     browser,
     deviceModel,
     extVersion,
@@ -1301,6 +1345,71 @@ async function detectDeviceProfile() {
     suggestedName,
   };
   return cachedDeviceProfile;
+}
+
+function resolveEffectiveKeepalive(deviceProfile = cachedDeviceProfile) {
+  const mode = state.keepalive?.mode || 'auto';
+  const pingIntervalSec = Number.isFinite(Number(state.keepalive?.pingIntervalSec))
+    ? Math.max(0, Math.min(120, Math.round(Number(state.keepalive.pingIntervalSec))))
+    : 25;
+  const isMobile = Boolean(deviceProfile?.isMobile ?? IS_MOBILE_RUNTIME);
+  const label = deviceProfile ? `${deviceProfile.os} ${deviceProfile.browser}` : (isMobile ? 'Mobile Browser' : 'Desktop Browser');
+
+  if (mode === 'on_demand') {
+    return {
+      mode,
+      effectiveMode: 'on_demand',
+      pingIntervalSec: 0,
+      reason: `Manual Low-RAM On-Demand (${label} — zero background pings)`,
+    };
+  }
+  if (mode === 'always_on') {
+    return {
+      mode,
+      effectiveMode: 'always_on',
+      pingIntervalSec,
+      reason: `Manual Always-On (${label}${pingIntervalSec > 0 ? ` · ping every ${pingIntervalSec}s` : ' · ping timer off'})`,
+    };
+  }
+  // mode === 'auto': default mobile/Android (e.g., Quetta) to Low-RAM On-Demand so background tabs never reload!
+  if (isMobile) {
+    return {
+      mode: 'auto',
+      effectiveMode: 'on_demand',
+      pingIntervalSec: 0,
+      reason: `Auto: Low-RAM On-Demand on ${label} (prevents background tab reloads)`,
+    };
+  }
+  return {
+    mode: 'auto',
+    effectiveMode: 'always_on',
+    pingIntervalSec,
+    reason: `Auto: Always-On on ${label} (ping every ${pingIntervalSec}s)`,
+  };
+}
+
+function scheduleOnDemandIdleDisconnect() {
+  if (cloudIdleDisconnectTimer) {
+    clearTimeout(cloudIdleDisconnectTimer);
+    cloudIdleDisconnectTimer = null;
+  }
+  const eff = resolveEffectiveKeepalive(cachedDeviceProfile);
+  if (eff.effectiveMode !== 'on_demand') return;
+  cloudIdleDisconnectTimer = setTimeout(() => {
+    cloudIdleDisconnectTimer = null;
+    const stillActive =
+      Object.keys(state.activeTabs || {}).length > 0 ||
+      pendingApprovals.size > 0 ||
+      pendingHumanSteps.size > 0;
+    if (stillActive) {
+      scheduleOnDemandIdleDisconnect();
+      return;
+    }
+    if (cloudWs) {
+      swTelemetry.lastDisconnectReason = 'idle_low_ram_sleep';
+      disconnectCloudRelay({ reason: 'idle_low_ram_sleep' });
+    }
+  }, 90_000);
 }
 
 function buildRelayWsUrl(deviceProfile = cachedDeviceProfile) {
@@ -1347,11 +1456,15 @@ async function applySyncedAdminPolicies(policies = {}) {
   }
 }
 
-function disconnectCloudRelay() {
+function disconnectCloudRelay({ reason = 'user_disconnect' } = {}) {
   const wasActive = Boolean(cloudConnected || cloudWs);
   if (cloudHeartbeatTimer) {
     clearInterval(cloudHeartbeatTimer);
     cloudHeartbeatTimer = null;
+  }
+  if (cloudIdleDisconnectTimer) {
+    clearTimeout(cloudIdleDisconnectTimer);
+    cloudIdleDisconnectTimer = null;
   }
   if (cloudReconnectTimer) {
     clearTimeout(cloudReconnectTimer);
@@ -1365,7 +1478,7 @@ function disconnectCloudRelay() {
   }
   if (cloudWs) {
     try {
-      cloudWs.close(1000, 'user_disconnect');
+      cloudWs.close(1000, reason);
     } catch {
       // ignore
     }
@@ -1376,22 +1489,27 @@ function disconnectCloudRelay() {
   if (wasActive) broadcastPopupUpdate();
 }
 
-async function connectCloudRelay() {
+async function connectCloudRelay({ onDemandWake = false } = {}) {
   if (!state.cloudRelay?.enabled || !state.cloudRelay?.browserToken) {
     disconnectCloudRelay();
     return;
   }
-  if (cloudWs && (cloudWs.readyState === WebSocket.OPEN || cloudWs.readyState === WebSocket.CONNECTING)) {
+  const deviceProfile = await detectDeviceProfile().catch(() => null);
+  const effKeepalive = resolveEffectiveKeepalive(deviceProfile);
+  // On mobile/Android Quetta in Low-RAM On-Demand mode, never auto-connect in background on cold boot
+  if (effKeepalive.effectiveMode === 'on_demand' && !onDemandWake) {
+    disconnectCloudRelay({ reason: 'on_demand_idle' });
     return;
   }
-  const deviceProfile = await detectDeviceProfile().catch(() => null);
   if (cloudWs && (cloudWs.readyState === WebSocket.OPEN || cloudWs.readyState === WebSocket.CONNECTING)) {
+    if (effKeepalive.effectiveMode === 'on_demand') scheduleOnDemandIdleDisconnect();
     return;
   }
   try {
     const ws = new WebSocket(buildRelayWsUrl(deviceProfile));
     cloudWs = ws;
     cloudLastError = null;
+    swTelemetry.wsConnectCount += 1;
 
     ws.addEventListener('open', () => {
       if (cloudWs !== ws) {
@@ -1403,22 +1521,33 @@ async function connectCloudRelay() {
       cloudReconnectAttempts = 0;
       updateBadge();
       broadcastPopupUpdate();
-      // Keep WebSocket warm while minimizing wakeups on Android (fewer CPU/RAM spikes -> fewer background tab evictions).
-      const isMobileUa = /Android|Mobile|iPhone|iPad/i.test(globalThis.navigator?.userAgent || '');
-      if (cloudHeartbeatTimer) clearInterval(cloudHeartbeatTimer);
-      cloudHeartbeatTimer = setInterval(() => {
-        if (cloudWs === ws && ws.readyState === WebSocket.OPEN) {
-          try {
-            ws.send('ping');
-          } catch {
-            // Close handler will reconnect
+
+      const liveKeepalive = resolveEffectiveKeepalive(deviceProfile);
+      if (cloudHeartbeatTimer) {
+        clearInterval(cloudHeartbeatTimer);
+        cloudHeartbeatTimer = null;
+      }
+      if (liveKeepalive.effectiveMode === 'always_on' && liveKeepalive.pingIntervalSec > 0) {
+        cloudHeartbeatTimer = setInterval(() => {
+          if (cloudWs === ws && ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send('ping');
+              swTelemetry.wsPingCount += 1;
+              swTelemetry.lastPingAt = new Date().toISOString();
+            } catch {
+              // Close handler will reconnect
+            }
           }
+        }, liveKeepalive.pingIntervalSec * 1000);
+        try {
+          chrome.alarms?.create(RELAY_ALARM_NAME, { periodInMinutes: deviceProfile?.isMobile ? 3 : 1 });
+        } catch {
+          // ignore
         }
-      }, isMobileUa ? 26_000 : 20_000);
-      try {
-        chrome.alarms?.create(RELAY_ALARM_NAME, { periodInMinutes: isMobileUa ? 3 : 1 });
-      } catch {
-        // ignore
+      } else {
+        // Low-RAM On-Demand mode: zero periodic pings, zero alarms -> MV3 worker sleeps cleanly!
+        try { chrome.alarms?.clear(RELAY_ALARM_NAME)?.catch?.(() => {}); } catch {}
+        scheduleOnDemandIdleDisconnect();
       }
     });
 
@@ -1482,17 +1611,20 @@ async function connectCloudRelay() {
       cloudWs = null;
       cloudConnected = false;
       const replaced = ev?.reason === 'replaced_by_new_connection';
+      swTelemetry.lastDisconnectReason = ev?.reason || `code_${ev?.code || 0}`;
       if (replaced) {
         cloudLastError = 'Another browser or extension instance is using this same browser key.';
       }
       updateBadge();
       if (wasConnected || replaced) broadcastPopupUpdate();
-      if (state.cloudRelay?.enabled && state.cloudRelay?.browserToken) {
+      const eff = resolveEffectiveKeepalive(cachedDeviceProfile);
+      if (state.cloudRelay?.enabled && state.cloudRelay?.browserToken && eff.effectiveMode === 'always_on') {
         if (cloudReconnectTimer) clearTimeout(cloudReconnectTimer);
         const delayMs = replaced
           ? 120_000
           : Math.min(60_000, 8_000 * Math.pow(2, Math.min(cloudReconnectAttempts, 3)));
         cloudReconnectAttempts += 1;
+        swTelemetry.wsReconnectCount += 1;
         cloudReconnectTimer = setTimeout(() => {
           cloudReconnectTimer = null;
           connectCloudRelay();
@@ -1503,6 +1635,7 @@ async function connectCloudRelay() {
     ws.addEventListener('error', () => {
       if (cloudWs !== ws) return;
       const nextErr = 'Could not connect to Cloud Relay.';
+      recordSwError('cloud_ws', nextErr);
       if (cloudLastError !== nextErr) {
         cloudLastError = nextErr;
         broadcastPopupUpdate();
@@ -1511,6 +1644,7 @@ async function connectCloudRelay() {
   } catch (err) {
     cloudConnected = false;
     cloudLastError = err?.message || 'Error connecting to Cloud Relay.';
+    recordSwError('cloud_connect', err);
     broadcastPopupUpdate();
   }
 }
@@ -1521,13 +1655,16 @@ chrome.alarms?.onAlarm.addListener(async (alarm) => {
   if (!state.cloudRelay?.browserToken) {
     await loadState();
   }
-  if (!state.cloudRelay?.enabled || !state.cloudRelay?.browserToken) {
+  const eff = resolveEffectiveKeepalive(cachedDeviceProfile);
+  if (!state.cloudRelay?.enabled || !state.cloudRelay?.browserToken || eff.effectiveMode !== 'always_on') {
     chrome.alarms?.clear(RELAY_ALARM_NAME)?.catch?.(() => {});
     return;
   }
   if (cloudWs && cloudWs.readyState === WebSocket.OPEN) {
     try {
       cloudWs.send('ping');
+      swTelemetry.wsPingCount += 1;
+      swTelemetry.lastPingAt = new Date().toISOString();
     } catch {
       connectCloudRelay();
     }
@@ -1665,6 +1802,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             tabScriptVersion = null;
           }
         }
+        const deviceProfile = await detectDeviceProfile().catch(() => null);
+        const effKeepalive = resolveEffectiveKeepalive(deviceProfile);
         sendResponse({
           ok: true,
           state: {
@@ -1672,6 +1811,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             allowlist: state.allowlist,
             globalPaused: state.globalPaused,
             localOnlyMode: Boolean(state.localOnlyMode),
+            keepalive: effKeepalive,
+            platform: deviceProfile,
+            telemetry: {
+              ...swTelemetry,
+              activeTabsCount: Object.keys(state.activeTabs || {}).length,
+              cloudConnected,
+            },
             activeTabs: state.activeTabs,
             tabLocks: Object.fromEntries(tabLocks.entries()),
             nativeConnected,
@@ -1816,6 +1962,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      case 'abb_set_global_pause':
       case 'abb_set_global_paused': {
         state.globalPaused = Boolean(msg.paused);
         await saveState();
@@ -1826,6 +1973,50 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         updateBadge();
         broadcastPopupUpdate();
         sendResponse({ ok: true, globalPaused: state.globalPaused });
+        return;
+      }
+
+      case 'abb_get_telemetry': {
+        const deviceProfile = await detectDeviceProfile().catch(() => null);
+        sendResponse({
+          ok: true,
+          telemetry: {
+            ...swTelemetry,
+            activeTabsCount: Object.keys(state.activeTabs || {}).length,
+            cloudConnected,
+            nativeConnected,
+            platform: deviceProfile,
+            keepalive: resolveEffectiveKeepalive(deviceProfile),
+          },
+        });
+        return;
+      }
+
+      case 'abb_set_keepalive': {
+        const nextMode = ['auto', 'on_demand', 'always_on'].includes(msg.mode) ? msg.mode : state.keepalive.mode;
+        const nextSec = msg.pingIntervalSec !== undefined
+          ? Math.max(0, Math.min(120, Math.round(Number(msg.pingIntervalSec) || 0)))
+          : state.keepalive.pingIntervalSec;
+        state.keepalive = { mode: nextMode, pingIntervalSec: nextSec };
+        await saveState();
+        const deviceProfile = await detectDeviceProfile().catch(() => null);
+        const eff = resolveEffectiveKeepalive(deviceProfile);
+        if (state.cloudRelay?.enabled && state.cloudRelay?.browserToken) {
+          disconnectCloudRelay({ reason: 'keepalive_changed' });
+          if (eff.effectiveMode === 'always_on' || msg.wakeNow === true) {
+            await connectCloudRelay({ onDemandWake: true });
+          }
+        }
+        broadcastPopupUpdate();
+        sendResponse({ ok: true, keepalive: eff });
+        return;
+      }
+
+      case 'abb_wake_relay': {
+        if (state.cloudRelay?.enabled && state.cloudRelay?.browserToken) {
+          await connectCloudRelay({ onDemandWake: true });
+        }
+        sendResponse({ ok: true, cloudConnected });
         return;
       }
 
@@ -1881,10 +2072,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       case 'abb_rpc_local': {
+        const extOrigin = chrome.runtime.getURL('');
+        if (sender.id !== chrome.runtime.id || !String(sender.url || '').startsWith(extOrigin)) {
+          sendResponse({ ok: false, error: 'Unauthorized caller' });
+          return;
+        }
         try {
           const result = await handleRpc(String(msg.method || ''), msg.params || {});
           sendResponse({ ok: true, ...result });
         } catch (err) {
+          recordSwError(`rpc:${msg.method}`, err);
           sendResponse({ ok: false, code: err?.code || 'ERROR', error: err?.message || String(err) });
         }
         return;
@@ -2026,7 +2223,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         upsertSavedWorkspace(state.cloudRelay);
         await saveState();
         disconnectCloudRelay();
-        connectCloudRelay();
+        connectCloudRelay({ onDemandWake: true });
         sendResponse({ ok: true, created: data });
         return;
       }
@@ -2108,7 +2305,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         upsertSavedWorkspace(state.cloudRelay);
         await saveState();
         disconnectCloudRelay();
-        connectCloudRelay();
+        connectCloudRelay({ onDemandWake: true });
         broadcastPopupUpdate();
         sendResponse({ ok: true, workspaceId: wsId });
         return;
@@ -2172,7 +2369,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         upsertSavedWorkspace(state.cloudRelay);
         await saveState();
         disconnectCloudRelay();
-        connectCloudRelay();
+        connectCloudRelay({ onDemandWake: true });
         broadcastPopupUpdate();
         sendResponse({ ok: true, workspaceId: entry.workspaceId });
         return;
@@ -2391,7 +2588,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         await saveState();
         disconnectCloudRelay();
-        connectCloudRelay();
+        connectCloudRelay({ onDemandWake: true });
 
         let openedTabId = null;
         const openUrl = String(msg.openUrl || '').trim();
@@ -2527,7 +2724,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         upsertSavedWorkspace(state.cloudRelay);
         await saveState();
         disconnectCloudRelay();
-        connectCloudRelay();
+        connectCloudRelay({ onDemandWake: true });
 
         let openedTabId = null;
         const openUrl = String(msg.openUrl || '').trim();
@@ -2784,7 +2981,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         await saveState();
         disconnectCloudRelay();
-        connectCloudRelay();
+        connectCloudRelay({ onDemandWake: true });
         broadcastPopupUpdate();
         sendResponse({ ok: true, workspaceId: targetWsId });
         return;
