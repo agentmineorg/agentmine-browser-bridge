@@ -197,6 +197,11 @@ async function bootstrap() {
 
     if (state.signedIn) {
       await loadAllFolders();
+      // Principle: automate first. Installing + signing in should connect this browser with zero extra taps.
+      if (IS_EXTENSION && !state.extStatus?.paired) {
+        await handlePairThisBrowser({ silent: true });
+        state.extStatus = await chrome.runtime.sendMessage({ type: 'GET_STATUS' }).catch(() => state.extStatus);
+      }
       await loadTabData();
     }
   } catch (err) {
@@ -322,8 +327,9 @@ async function handleSignOut() {
   showToast('Signed out');
 }
 
-async function handlePairThisBrowser() {
+async function handlePairThisBrowser(opts = {}) {
   if (!IS_EXTENSION) return;
+  const silent = opts && opts.silent === true;
   try {
     const info = await chrome.runtime.sendMessage({ type: 'GET_DEVICE_INFO' });
     const res = await apiFetch('/api/v4/browsers', {
@@ -347,9 +353,9 @@ async function handlePairThisBrowser() {
     await loadAllFolders();
     await loadTabData();
     render();
-    showToast(`Paired "${res.item.name}" to ${state.effective?.folder?.path || '/'}`);
+    showToast(silent ? 'This browser is connected' : `Paired "${res.item.name}" to ${state.effective?.folder?.path || '/'}`);
   } catch (err) {
-    showToast(err.message);
+    showToast(silent ? `Could not connect this browser: ${err.message}` : err.message);
   }
 }
 
@@ -528,12 +534,12 @@ function renderSignedOut() {
             <div class="ag-kv-label">Safety</div>
             <div class="ag-kv-val">Default-deny with permanent payment and banking blocks</div>
             <div class="ag-kv-label">Version</div>
-            <div class="ag-kv-val">4.1.0</div>
+            <div class="ag-kv-val">${esc(IS_EXTENSION ? chrome.runtime.getManifest().version : '4.1.1')}</div>
           </div>
 
           <div class="action-group">
-            <a class="btn" href="${BRIDGE_ORIGIN}/downloads/agentmine-browser-bridge.zip" download>Extension (.zip)</a>
-            <a class="btn" href="${BRIDGE_ORIGIN}/downloads/agentmine-browser-bridge.crx" download>Signed (.crx)</a>
+            ${IS_EXTENSION ? '' : `<a class="btn" href="${BRIDGE_ORIGIN}/downloads/agentmine-browser-bridge.zip" download>Extension (.zip)</a>
+            <a class="btn" href="${BRIDGE_ORIGIN}/downloads/agentmine-browser-bridge.crx" download>Signed (.crx)</a>`}
             <a class="btn" href="${BRIDGE_ORIGIN}/privacy" target="_blank" rel="noreferrer">Privacy</a>
           </div>
         </section>
@@ -1399,7 +1405,7 @@ function bindShellEvents() {
     showToast('Folder resumed');
   });
 
-  document.querySelector('[data-action="pair-browser"]')?.addEventListener('click', handlePairThisBrowser);
+  document.querySelector('[data-action="pair-browser"]')?.addEventListener('click', () => handlePairThisBrowser());
   document.querySelector('[data-action="allow-active-site"]')?.addEventListener('click', handleAllowActiveSite);
   document.querySelector('[data-action="toggle-filters"]')?.addEventListener('click', () => {
     state.showFilters = !state.showFilters;
