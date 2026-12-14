@@ -1,6 +1,6 @@
 {
   "name": "agentmine-browser-bridge",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "AgentMine Browser Bridge v4: Default-deny, event-driven Chrome MV3 browser API bridge with folder-scoped Users, Browsers, and Permissions",
   "license": "MIT",
   "author": "AgentMine",

@@ -22,19 +22,20 @@ export function isTrustedWebOrigin(origin) {
 
 export function buildBridgeCors(request) {
   const origin = request?.headers?.get('Origin') || '';
+  const allowHeaders = 'Content-Type,Authorization,X-Bridge-Token,X-Bridge-Tenant';
   if (isTrustedWebOrigin(origin)) {
     return {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Credentials': 'true',
       'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Bridge-Token,X-Workspace-Id,Mcp-Session-Id',
+      'Access-Control-Allow-Headers': allowHeaders,
       Vary: 'Origin',
     };
   }
   return {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Bridge-Token,X-Workspace-Id,Mcp-Session-Id',
+    'Access-Control-Allow-Headers': allowHeaders,
   };
 }
 
@@ -81,7 +82,7 @@ export async function resolveAuthenticatedUser(env, request) {
             u.email, u.name, u.avatar_url
      FROM user_sessions s
      JOIN users u ON u.id = s.user_id
-     WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`
+     WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`,
   )
     .bind(hash, nowIso)
     .first();
@@ -92,86 +93,11 @@ export async function resolveAuthenticatedUser(env, request) {
     clientKind: row.client_kind,
     user: {
       id: row.user_id,
-      email: row.email,
-      name: row.name,
+      email: String(row.email || '').toLowerCase(),
+      name: row.name || row.email || 'User',
       avatarUrl: row.avatar_url || '',
     },
   };
-}
-
-export async function listUserWorkspaces(env, userId) {
-  if (!env?.AUTH_DB || !userId) return [];
-  const res = await env.AUTH_DB.prepare(
-    `SELECT workspace_id, workspace_name, role, member_id, created_at, updated_at
-     FROM workspace_memberships
-     WHERE user_id = ?
-     ORDER BY updated_at DESC`
-  )
-    .bind(userId)
-    .all();
-  return (res?.results || []).map((r) => ({
-    workspaceId: r.workspace_id,
-    workspaceName: r.workspace_name || r.workspace_id,
-    role: r.role,
-    memberId: r.member_id || '',
-    updatedAt: r.updated_at,
-  }));
-}
-
-export async function getUserWorkspaceMembership(env, workspaceId, userId) {
-  if (!env?.AUTH_DB || !workspaceId || !userId) return null;
-  return env.AUTH_DB.prepare(
-    `SELECT workspace_id, workspace_name, role, member_id
-     FROM workspace_memberships
-     WHERE workspace_id = ? AND user_id = ?`
-  )
-    .bind(String(workspaceId).toLowerCase(), userId)
-    .first();
-}
-
-export async function upsertWorkspaceMembership(env, { workspaceId, workspaceName = '', userId, role = 'owner', memberId = '' }) {
-  if (!env?.AUTH_DB || !workspaceId || !userId) return;
-  const now = new Date().toISOString();
-  await env.AUTH_DB.prepare(
-    `INSERT INTO workspace_memberships (workspace_id, workspace_name, user_id, role, member_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(workspace_id, user_id) DO UPDATE SET
-       workspace_name = CASE WHEN excluded.workspace_name != '' THEN excluded.workspace_name ELSE workspace_memberships.workspace_name END,
-       role = excluded.role,
-       updated_at = excluded.updated_at`
-  )
-    .bind(String(workspaceId).toLowerCase(), String(workspaceName || '').slice(0, 80), userId, role, memberId, now, now)
-    .run();
-}
-
-export async function updateWorkspaceNameInDirectory(env, workspaceId, workspaceName) {
-  if (!env?.AUTH_DB || !workspaceId || !workspaceName) return;
-  await env.AUTH_DB.prepare(
-    'UPDATE workspace_memberships SET workspace_name = ?, updated_at = ? WHERE workspace_id = ?'
-  )
-    .bind(String(workspaceName).slice(0, 80), new Date().toISOString(), String(workspaceId).toLowerCase())
-    .run();
-}
-
-export async function deleteWorkspaceMembership(env, workspaceId, userId) {
-  if (!env?.AUTH_DB || !workspaceId || !userId) return 0;
-  const res = await env.AUTH_DB.prepare(
-    'DELETE FROM workspace_memberships WHERE workspace_id = ? AND user_id = ?'
-  )
-    .bind(String(workspaceId).toLowerCase(), userId)
-    .run();
-  return Number(res?.meta?.changes || 0);
-}
-
-export async function bulkDeleteWorkspaceMemberships(env, workspaceIds, userId) {
-  if (!env?.AUTH_DB || !userId || !Array.isArray(workspaceIds) || workspaceIds.length === 0) return 0;
-  let deleted = 0;
-  for (const rawId of workspaceIds.slice(0, 100)) {
-    const wsId = String(rawId || '').trim().toLowerCase();
-    if (!wsId) continue;
-    deleted += await deleteWorkspaceMembership(env, wsId, userId);
-  }
-  return deleted;
 }
 
 export async function revokeUserSession(env, request) {
@@ -182,4 +108,94 @@ export async function revokeUserSession(env, request) {
   await env.AUTH_DB.prepare('UPDATE user_sessions SET revoked_at = ? WHERE token_hash = ?')
     .bind(new Date().toISOString(), hash)
     .run();
+}
+
+// ---------- Real Multi-User Shared Folder Directory (AUTH_DB) ----------
+
+let sharesTableReady = false;
+async function ensureFolderSharesTable(env) {
+  if (!env?.AUTH_DB || sharesTableReady) return;
+  await env.AUTH_DB.prepare(
+    `CREATE TABLE IF NOT EXISTS bridge_folder_shares (
+      owner_tenant TEXT NOT NULL,
+      owner_name TEXT NOT NULL,
+      owner_email TEXT NOT NULL,
+      member_email TEXT NOT NULL,
+      user_record_id TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (owner_tenant, member_email)
+    )`,
+  ).run();
+  sharesTableReady = true;
+}
+
+export async function upsertFolderShare(env, { ownerTenant, ownerName, ownerEmail, memberEmail, userRecordId }) {
+  const email = String(memberEmail || '').trim().toLowerCase();
+  if (!env?.AUTH_DB || !ownerTenant || !email) return;
+  await ensureFolderSharesTable(env);
+  await env.AUTH_DB.prepare(
+    `INSERT INTO bridge_folder_shares (owner_tenant, owner_name, owner_email, member_email, user_record_id, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(owner_tenant, member_email) DO UPDATE SET
+       owner_name = excluded.owner_name,
+       user_record_id = excluded.user_record_id,
+       updated_at = excluded.updated_at`,
+  )
+    .bind(ownerTenant, String(ownerName || 'Owner').slice(0, 80), String(ownerEmail || '').toLowerCase(), email, userRecordId, new Date().toISOString())
+    .run();
+}
+
+export async function removeFolderShare(env, { ownerTenant, memberEmail, userRecordId }) {
+  if (!env?.AUTH_DB || !ownerTenant) return;
+  await ensureFolderSharesTable(env);
+  if (memberEmail) {
+    await env.AUTH_DB.prepare('DELETE FROM bridge_folder_shares WHERE owner_tenant = ? AND member_email = ?')
+      .bind(ownerTenant, String(memberEmail).trim().toLowerCase())
+      .run();
+  } else if (userRecordId) {
+    await env.AUTH_DB.prepare('DELETE FROM bridge_folder_shares WHERE owner_tenant = ? AND user_record_id = ?')
+      .bind(ownerTenant, userRecordId)
+      .run();
+  }
+}
+
+export async function listSharedTenantsForEmail(env, email) {
+  const clean = String(email || '').trim().toLowerCase();
+  if (!env?.AUTH_DB || !clean) return [];
+  await ensureFolderSharesTable(env);
+  const res = await env.AUTH_DB.prepare(
+    `SELECT owner_tenant, owner_name, owner_email, user_record_id, updated_at
+     FROM bridge_folder_shares
+     WHERE member_email = ?
+     ORDER BY updated_at DESC`,
+  )
+    .bind(clean)
+    .all();
+  return (res?.results || []).map((r) => ({
+    tenant: r.owner_tenant,
+    ownerName: r.owner_name,
+    ownerEmail: r.owner_email,
+    userRecordId: r.user_record_id,
+    updatedAt: r.updated_at,
+  }));
+}
+
+export async function getSharedTenantAccess(env, ownerTenant, email) {
+  const clean = String(email || '').trim().toLowerCase();
+  if (!env?.AUTH_DB || !ownerTenant || !clean) return null;
+  await ensureFolderSharesTable(env);
+  const row = await env.AUTH_DB.prepare(
+    `SELECT owner_tenant, owner_name, owner_email, user_record_id
+     FROM bridge_folder_shares
+     WHERE owner_tenant = ? AND member_email = ?`,
+  )
+    .bind(ownerTenant, clean)
+    .first();
+  if (!row) return null;
+  return {
+    tenant: row.owner_tenant,
+    ownerName: row.owner_name,
+    ownerEmail: row.owner_email,
+    userRecordId: row.user_record_id,
+  };
 }

@@ -846,9 +846,17 @@ export class BridgeCoreEngine {
     }
 
     const current = chain[chain.length - 1];
+    const directChildren = this.sql
+      .exec('SELECT * FROM folders WHERE parent_id = ? ORDER BY name ASC', current.id)
+      .toArray()
+      .map((r) => {
+        const f = this._mapFolder(r);
+        return { ...f, path: this.getFolderPath(f.id) };
+      });
     return {
       folder: { ...current, path: this.getFolderPath(current.id) },
       ancestors: chain.map((f) => ({ id: f.id, name: f.name, path: this.getFolderPath(f.id), paused: f.paused })),
+      children: directChildren,
       isPaused,
       pausedBy: pausedBy ? { id: pausedBy.id, path: this.getFolderPath(pausedBy.id) } : null,
       users: Array.from(usersMap.values()),
