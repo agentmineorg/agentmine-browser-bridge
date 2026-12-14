@@ -1,4 +1,4 @@
-import { sha256Hex } from './relay-core.js';
+import { sha256Hex } from '../../core/engine.mjs';
 
 export const SESSION_COOKIE_NAME = 'am_session';
 export const AUTH_ORIGIN = 'https://auth.agentmine.org';

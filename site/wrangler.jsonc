@@ -25,6 +25,10 @@
       {
         "name": "WORKSPACE_RELAY",
         "class_name": "WorkspaceRelayDO"
+      },
+      {
+        "name": "BRIDGE_CORE",
+        "class_name": "BridgeCoreDO"
       }
     ]
   },
@@ -33,6 +37,12 @@
       "tag": "v1",
       "new_sqlite_classes": [
         "WorkspaceRelayDO"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "BridgeCoreDO"
       ]
     }
   ],
