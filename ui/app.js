@@ -93,6 +93,7 @@ const state = {
   selectedIds: new Set(),
 
   // Drawers & live outputs
+  showFilters: false,
   showCreate: false,
   editingItem: null, // { entity, item }
   linkingItem: null, // { type, id, name }
@@ -248,6 +249,7 @@ function setTab(nextTab) {
   state.groupBy = '';
   state.page = 1;
   state.listData = { items: [], total: 0, groups: null };
+  state.showFilters = false;
   state.showCreate = false;
   state.editingItem = null;
   state.linkingItem = null;
@@ -603,44 +605,31 @@ function renderFolderBrowserCard() {
       (a, idx) => `
       ${idx > 0 ? '<span class="crumb-sep">/</span>' : ''}
       <button type="button" class="crumb-btn ${a.id === eff.folder.id ? 'active' : ''}" data-open-folder="${esc(a.id)}">
-        ${a.id === 'root' ? 'root (/)' : esc(a.name)}
+        ${a.id === 'root' ? '/' : esc(a.name)}
       </button>`,
-    )
-    .join('');
-
-  const subfolders = (eff.children || [])
-    .map(
-      (c) => `
-      <button type="button" class="btn" data-open-folder="${esc(c.id)}">${ICONS.folder} ${esc(c.name)}</button>`,
     )
     .join('');
 
   return `
     <section class="card">
       <div class="card-head">
-        <div>
-          <h2 class="card-title">Current Folder</h2>
-          <div class="breadcrumbs" style="margin-top:6px;">${crumbs}</div>
-        </div>
+        <div class="breadcrumbs">${crumbs}</div>
         <span class="badge ${eff.isPaused ? 'danger' : 'ok'}">${eff.isPaused ? 'Paused' : 'Active'}</span>
       </div>
 
-      ${
-        subfolders
-          ? `<div class="form-box">
-               <span class="ag-kv-label">Subfolders Here</span>
-               <div class="action-group">${subfolders}</div>
-             </div>`
-          : ''
-      }
-
-      <div class="ag-kv-grid">
-        <div class="ag-kv-label">Users</div>
-        <div class="ag-kv-val">${eff.users.length} active (${eff.users.filter((u) => u.inherited).length} inherited)</div>
-        <div class="ag-kv-label">Browsers</div>
-        <div class="ag-kv-val">${eff.browsers.length} paired (${eff.browsers.filter((b) => b.status === 'online').length} online)</div>
-        <div class="ag-kv-label">Permissions</div>
-        <div class="ag-kv-val">${eff.permissions.length} ${eff.permissions.length === 1 ? 'rule' : 'rules'} (${eff.permissions.filter((p) => p.inherited).length} inherited)</div>
+      <div class="stat-strip">
+        <button type="button" class="stat-tile" data-nav="users">
+          <span class="stat-num">${eff.users.length}</span>
+          <span class="stat-lbl">Users</span>
+        </button>
+        <button type="button" class="stat-tile" data-nav="browsers">
+          <span class="stat-num">${eff.browsers.length}</span>
+          <span class="stat-lbl">Browsers</span>
+        </button>
+        <button type="button" class="stat-tile" data-nav="permissions">
+          <span class="stat-num">${eff.permissions.length}</span>
+          <span class="stat-lbl">Permissions</span>
+        </button>
       </div>
     </section>
   `;
@@ -872,30 +861,40 @@ function renderToolbar() {
 
       ${renderCreateOrEditForm()}
 
-      <input class="input" id="searchInput" type="search" value="${esc(state.q)}" placeholder="Search ${esc(state.tab)}..." />
-
-      <div class="toolbar-grid cols-4">
-        <select class="select" id="filterSelect" aria-label="Filter items">
-          ${filterOptions[state.tab] || ''}
-        </select>
-        <select class="select" id="sortSelect" aria-label="Sort items">
-          <option value="updated_desc" ${state.sort === 'updated_desc' ? 'selected' : ''}>Sort: Newest</option>
-          <option value="name_asc" ${state.sort === 'name_asc' ? 'selected' : ''}>Sort: Name A-Z</option>
-          <option value="updated_asc" ${state.sort === 'updated_asc' ? 'selected' : ''}>Sort: Oldest</option>
-        </select>
-        ${
-          state.tab !== 'folders' && state.tab !== 'activity'
-            ? `<select class="select" id="scopeSelect" aria-label="Folder scope">
-                <option value="effective" ${state.scope === 'effective' ? 'selected' : ''}>Scope: Effective Here</option>
-                <option value="direct" ${state.scope === 'direct' ? 'selected' : ''}>Scope: Direct Here</option>
-                <option value="all" ${state.scope === 'all' ? 'selected' : ''}>Scope: All Folders</option>
-              </select>`
-            : ''
-        }
-        <select class="select" id="groupSelect" aria-label="Group by">
-          ${groupOptions[state.tab] || ''}
-        </select>
+      <div class="search-row">
+        <input class="input" id="searchInput" type="search" value="${esc(state.q)}" placeholder="Search ${esc(state.tab)}..." />
+        <button type="button" class="btn ${state.showFilters || state.filter !== 'all' || state.groupBy ? 'active-soft' : ''}" data-action="toggle-filters" aria-label="Toggle filters, sort, and group options">
+          ${ICONS.sliders}
+          <span>Filter</span>
+        </button>
       </div>
+
+      ${
+        state.showFilters
+          ? `<div class="toolbar-grid cols-4">
+              <select class="select" id="filterSelect" aria-label="Filter items">
+                ${filterOptions[state.tab] || ''}
+              </select>
+              <select class="select" id="sortSelect" aria-label="Sort items">
+                <option value="updated_desc" ${state.sort === 'updated_desc' ? 'selected' : ''}>Sort: Newest</option>
+                <option value="name_asc" ${state.sort === 'name_asc' ? 'selected' : ''}>Sort: Name A-Z</option>
+                <option value="updated_asc" ${state.sort === 'updated_asc' ? 'selected' : ''}>Sort: Oldest</option>
+              </select>
+              ${
+                state.tab !== 'folders' && state.tab !== 'activity'
+                  ? `<select class="select" id="scopeSelect" aria-label="Folder scope">
+                      <option value="effective" ${state.scope === 'effective' ? 'selected' : ''}>Scope: Effective Here</option>
+                      <option value="direct" ${state.scope === 'direct' ? 'selected' : ''}>Scope: Direct Here</option>
+                      <option value="all" ${state.scope === 'all' ? 'selected' : ''}>Scope: All Folders</option>
+                    </select>`
+                  : ''
+              }
+              <select class="select" id="groupSelect" aria-label="Group by">
+                ${groupOptions[state.tab] || ''}
+              </select>
+            </div>`
+          : ''
+      }
     </section>
   `;
 }
@@ -1152,24 +1151,37 @@ function renderItemCard(item) {
 }
 
 function renderListAreaHtml() {
-  const total = state.listData.total;
+  // In Folders tab, avoid repeating the already-selected root/current folder card unless searching/filtering
+  const visibleItems =
+    state.tab === 'folders' && !state.q && state.filter === 'all'
+      ? state.listData.items.filter((it) => it.id !== state.activeFolderId)
+      : state.listData.items;
+  const total = state.tab === 'folders' && !state.q && state.filter === 'all' ? Math.max(0, state.listData.total - 1) : state.listData.total;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const itemsHtml =
-    state.listData.items.length > 0
-      ? state.listData.items.map(renderItemCard).join('')
-      : `<div class="card"><p class="card-sub" style="text-align:center;">No ${esc(state.tab)} match this view yet.</p></div>`;
+    visibleItems.length > 0
+      ? visibleItems.map(renderItemCard).join('')
+      : `<div class="card"><p class="card-sub" style="text-align:center;">${
+          state.tab === 'folders'
+            ? 'No subfolders yet. Tap + New to organize Users, Browsers, and Permissions into folders.'
+            : `No ${esc(state.tab)} match this view yet.`
+        }</p></div>`;
 
   return `
     ${renderGroupSummary()}
     ${renderBatchBar()}
     ${itemsHtml}
-    <div class="card pager">
-      <span>Page ${state.page} of ${totalPages} (${total} total)</span>
-      <div class="action-group">
-        <button type="button" class="btn" data-page="${state.page - 1}" ${state.page <= 1 ? 'disabled' : ''}>Prev</button>
-        <button type="button" class="btn" data-page="${state.page + 1}" ${state.page >= totalPages ? 'disabled' : ''}>Next</button>
-      </div>
-    </div>
+    ${
+      total > PAGE_SIZE
+        ? `<div class="card pager">
+            <span>Page ${state.page} of ${totalPages} (${total} total)</span>
+            <div class="action-group">
+              <button type="button" class="btn" data-page="${state.page - 1}" ${state.page <= 1 ? 'disabled' : ''}>Prev</button>
+              <button type="button" class="btn" data-page="${state.page + 1}" ${state.page >= totalPages ? 'disabled' : ''}>Next</button>
+            </div>
+          </div>`
+        : ''
+    }
   `;
 }
 
@@ -1374,13 +1386,18 @@ function bindShellEvents() {
 
   document.querySelector('[data-action="pair-browser"]')?.addEventListener('click', handlePairThisBrowser);
   document.querySelector('[data-action="allow-active-site"]')?.addEventListener('click', handleAllowActiveSite);
+  document.querySelector('[data-action="toggle-filters"]')?.addEventListener('click', () => {
+    state.showFilters = !state.showFilters;
+    render();
+  });
   document.querySelector('[data-action="toggle-create"]')?.addEventListener('click', () => {
     state.editingItem = null;
     state.showCreate = !state.showCreate;
     render();
   });
   document.querySelector('[data-action="close-create"]')?.addEventListener('click', () => {
-    state.showCreate = false;
+    state.showFilters = false;
+  state.showCreate = false;
     render();
   });
   document.querySelector('[data-action="close-edit"]')?.addEventListener('click', () => {
@@ -1475,7 +1492,8 @@ function bindShellEvents() {
         };
       }
       const res = await apiFetch(`/api/v4/${state.tab}`, { method: 'POST', body: JSON.stringify(body) });
-      state.showCreate = false;
+      state.showFilters = false;
+  state.showCreate = false;
       if (res.item?.apiKey) {
         state.revealedSecret = { label: `API Key for ${res.item.name}`, value: res.item.apiKey };
       } else if (res.item?.browserToken) {
@@ -1572,7 +1590,8 @@ function bindListEvents(container) {
       const id = btn.getAttribute('data-edit-item');
       const item = state.listData.items.find((x) => x.id === id);
       if (!item) return;
-      state.showCreate = false;
+      state.showFilters = false;
+  state.showCreate = false;
       state.editingItem = { entity: state.tab, item };
       render();
       window.scrollTo({ top: 0, behavior: 'smooth' });

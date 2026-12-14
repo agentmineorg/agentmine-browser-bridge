@@ -5,13 +5,13 @@
   "updated_at": "2026-12-14",
   "zip": {
     "url": "https://bridge.agentmine.org/downloads/agentmine-browser-bridge.zip",
-    "size_bytes": 81046,
-    "sha256": "410ee8f32b0be7d312ad9210940252853baaa1676fee70fb0cedc67ec3c31531"
+    "size_bytes": 81287,
+    "sha256": "9fe39198fd2a38373428ee5afd26114a18526a97dde7f652be8be38e08b9078c"
   },
   "crx": {
     "url": "https://bridge.agentmine.org/downloads/agentmine-browser-bridge.crx",
     "updates_xml": "https://bridge.agentmine.org/updates.xml",
-    "size_bytes": 82815,
-    "sha256": "3c44b7c4ca06a9813099da1d1fd042c7081d4dce691d1b7f70b2f7aa00983327"
+    "size_bytes": 83049,
+    "sha256": "51dd2e5b0b9b7af3cc3f183cf7eba3314eafb657072bc28dc2b2dde97baed4dd"
   }
 }
