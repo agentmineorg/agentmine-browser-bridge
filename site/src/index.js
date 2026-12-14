@@ -13,7 +13,7 @@ import {
 
 export { BridgeCoreDO, WorkspaceRelayDO };
 
-const VERSION = '4.1.0';
+const VERSION = '4.1.1';
 
 function json(data, status = 200, cors = {}, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {

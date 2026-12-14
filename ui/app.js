@@ -470,6 +470,15 @@ function renderControlsPopover() {
       ${sharedSection}
 
       ${
+        IS_EXTENSION
+          ? `<div class="action-group" style="border-top:1px solid var(--border); padding-top:8px;">
+               <button type="button" class="btn" data-action="open-web" style="flex:1;">${ICONS.ext} Web Dashboard</button>
+               ${IS_POPUP ? `<button type="button" class="btn" data-action="open-full">Full Tab</button>` : ''}
+             </div>`
+          : ''
+      }
+
+      ${
         state.signedIn
           ? `<div class="action-group" style="border-top:1px solid var(--border); padding-top:8px; justify-content:space-between;">
                <a class="btn" href="${esc(state.accountUrl)}?ui=${encodeURIComponent(buildUiQueryParam(state.prefs))}" target="_blank" rel="noreferrer">Account</a>
@@ -491,8 +500,8 @@ function renderSignedOut() {
           </div>
           <div class="topbar-right">
             ${
-              IS_POPUP
-                ? `<button type="button" class="btn icon-only" data-action="open-full" aria-label="Open in full tab">${ICONS.ext}</button>`
+              IS_EXTENSION
+                ? `<button type="button" class="btn" data-action="open-web" aria-label="Open Web Dashboard" title="Open bridge.agentmine.org">${ICONS.ext}<span>Web</span></button>`
                 : ''
             }
             <button type="button" class="btn icon-only" data-action="toggle-controls" aria-label="Appearance and controls">${ICONS.sliders}</button>
@@ -558,8 +567,8 @@ function renderTopbar() {
         </div>
         <div class="topbar-right">
           ${
-            IS_POPUP
-              ? `<button type="button" class="btn icon-only" data-action="open-full" aria-label="Open in full tab">${ICONS.ext}</button>`
+            IS_EXTENSION
+              ? `<button type="button" class="btn" data-action="open-web" aria-label="Open Web Dashboard" title="Open bridge.agentmine.org">${ICONS.ext}<span>Web</span></button>`
               : ''
           }
           <button type="button" class="btn" data-action="toggle-controls" aria-label="Appearance and account controls">
@@ -1346,6 +1355,12 @@ function bindShellEvents() {
 
   document.querySelector('[data-action="switch-tenant"]')?.addEventListener('change', (e) => {
     void switchTenant(e.target.value);
+  });
+
+  document.querySelector('[data-action="open-web"]')?.addEventListener('click', () => {
+    const target = `${BRIDGE_ORIGIN}/?ui=${encodeURIComponent(buildUiQueryParam(state.prefs))}#${state.tab}`;
+    if (IS_EXTENSION) chrome.tabs.create({ url: target });
+    else window.open(target, '_blank', 'noopener,noreferrer');
   });
 
   document.querySelector('[data-action="open-full"]')?.addEventListener('click', () => {
